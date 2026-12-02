@@ -139,7 +139,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 - Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v16r since 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
   passing. A fix the simulator can't judge (the bots don't have the habit it reads) is decided on the logs and how the
   group plays: on if the log evidence is clear and the simulator shows no real loss (checkBetTilt, bigRaiseRange;
-  mwBetFold until its later hands disagreed, v1.8.42).
+  mwBetFold until its later hands disagreed, v1.8.42; its replacement MW_BET_SLOPE won on bots given the habit, v1.8.52).
   Per player (Marwin, 5 Nov: "never ever generalise, everything has to be player specific, unless data is insufficient"):
   every read, fix and exploit is built per player, with the group's number only as the starting point a player moves away
   from as their own hands come in (shrunk by how much data there is: deepShoveTrust, heroPotLearned, mwBetOdds,
@@ -1523,7 +1523,8 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   v12r bots 58% / 12%), so the simulator is a fair test. Second round (6 Nov night, v1.8.35, same settings; pooling
   rule set before the runs): heads-up -18.6 ± 20.3, 3-handed -27.6 ± 28.8, 4-handed +24.5 ± 24.1, 5-handed
   -5.7 ± 23.8; all six runs pooled about +1 ± 9. No win, so it stays off. Files: sims/2026-11-06-init2/.
-- Hero's multiway bets (v1.8.28, `MW_BET_FOLD` {odds 2, from 0.3, to 0.45}; off since v1.8.42, below: `input.mwBetFold:
+- Hero's multiway bets (v1.8.28, `MW_BET_FOLD` {odds 2, from 0.3, to 0.45}; off since v1.8.42, below, and replaced by
+  MW_BET_SLOPE in v1.8.52 (next note): `input.mwBetFold:
   true` turns it on, a number sets the odds): the first players to answer hero's bet into 2+ opponents (heads-up reads, before anyone stays) fold
   with odds x2 on the current street, ramped in from 30% to 45% of the pot (`statsHU.betOdds`, read in foldAtSize; Monte
   Carlo and the multiway turn and river solvers). All 113 of hero's postflop bets into 2+ friends in the logs to 5 Nov,
@@ -1581,6 +1582,47 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   below -1 SE): 3-handed +30.1 ± 27.5 (seed 11601), 4-handed +40.0 ± 27.7 (11602) and -76.5 ± 26.6 (11603; button
   -33 ± 11, strong and good hands), 5-handed +12.3 ± 28.6 (11604); pooled about 0 ± 14. Files:
   /mnt/project-files/patio-solver/sims/2026-11-11-mwoff/, scripts/2026-11-11-ledger/ (foldll.js, out/).
+- Hero's multiway bets by size and table size (v1.8.52, `MW_BET_SLOPE` {slope 0.35, slope3 0.61, from 0.4, cap 1.5, pa 0.3,
+  tau 0.6, max 40}; `input.mwBetSlope: false` is the v1.8.51 rule, an object replaces fields; `mwBetFold: true` still
+  wins over it): when hero opens the betting after the flop into 2+ players, the first players to answer (heads-up reads,
+  before anyone stays) fold with log-odds + (slope + slope3 with 3+ opponents) x ln(min(f, cap) / from), f = bet / pot,
+  on the current street (Monte Carlo, the lookahead's current street, the multiway turn and river solvers' fold lists).
+  Not when hero faces a bet (raises are COLD_RAISE's). Per player (`mwBetSlopeOwn`): the shift is x (1 + u), u from the
+  player's own first answers above `from` (tally.mwFolds, scored as predictAction's heads-up fold + pa + the shift x
+  (1 + u)), normal prior sd tau; advice reads carry `mwOdds` {mult, shift, n}.
+  - Why (Marwin, 2 Dec: "So luck?"; friends folded 0.37 to his 40%+ multiway bets since 21 Nov, read 0.24): all 265 of
+    hero's bets into 2+ friends with nothing to call (31 Oct - 2 Dec, frozen captures re-solved on main, 400 first
+    answers). Under 40% of the pot the read is on target (first answers 0.35 read, 0.34 done, n 224; everyone folded 0.087
+    of 161 bets, read 0.108); the gap grows with size and is far larger into 3+ players: first answers to 85%+ bets fold
+    0.63 into two (n 54) and 19 of 20 into three or more; everyone folded to bets of a pot or more into 3+ players 7 of 8
+    times, read about 0.19. Every period shows it. MW_BET_FOLD's flat x2 from 45% read medium bets into two players too
+    high (6-11 Nov, 18 bets of 40-75% pot folded 3 times, read 5.8 with it), which is why it went off in v1.8.42.
+  - Fit: on first answers relative to predictAction + 0.3 (the Monte Carlo's first answers fold 0.3 above predictAction in
+    log-odds), normal prior sd 0.4 on each slope, about the 10-answer pull toward the read that the habit bots below get.
+    Scored in order (fitted on the days before each day, 17 days, 226 bets), everyone-folds over main: sd 0.4 +5.6 nats,
+    sd 1 (0.32 / 1.24) +7.7, the 3+ term off +4.3, MW_BET_FOLD per player +1.7; per player sd 0.5-0.8 adds about +0.1.
+    In sample (log-likelihood of everyone folding, 265 bets): main -118.8, this -110.3; at 40%+ of the pot everyone
+    folded 0.365, read 0.246 / 0.342 (n 104); into 3+ players 0.643, read 0.159 / 0.413 (n 14); by period 0.47 / 0.28 /
+    0.37 (to 5 Nov, 34), 0.21 / 0.19 / 0.25 (6-11 Nov, 28), 0.38 / 0.25 / 0.38 (21 Nov - 2 Dec, 42).
+  - The sd 1 fit (slope3 1.24) was dropped before the runs: in quick default-budget runs against the habit bots it made
+    three times as many pot-and-a-half bets into 3+ players (68 against 21, nearly all air, equity 0.13), read
+    everyone-folded 0.64 where they folded 0.50.
+  - Log replay (frozen captures, live budget, mix off): 92 of 1,071 multiway postflop picks change (47 in kind), all where
+    hero opens the betting. Into 3+ players 13 checks with air become 1-1.5 pot bets (equity 0.05-0.20) and value bets
+    get smaller (2 Dec QdJd 108 -> 54 into 72); into two players 10 strong bets become checks and 18 medium bets change
+    size.
+  - Simulator bots: `cutFirstK` (bots.js; first answers to hero's flop and turn bets by opponents 2 / 3+ and size, on top
+    of cutShift), fitted with fit-v14.js --first-k on BOT_DUMP runs: plain v16r bots fold first answers to hero's 85%+
+    bets into 3+ players 0.54, fitted with the usual 10-answer shrink 0.81 (`{"2":[0.035,-0.064,0.037],
+    "3":[0.098,0.129,0.317]}`), unshrunk 0.92. Live budget, B on vs A `{"mwBetSlope":false}`, 16 cloud chunks, rule set
+    before the runs (on only if the habit tables pool above +1 SE and the plain ones not below -1 SE): habit bots 4-handed
+    +15.4 ± 26.1 (800 deals), 5-handed +22.1 ± 24.4 (800), 6-handed +73.8 ± 40.6 (300), pooled +27.8 ± 16.3 (1.7 SE);
+    plain v16r 4-handed -11.5 ± 34.6, 5-handed -24.6 ± 31.7, pooled -18.6 ± 23.4 (-0.8 SE); unshrunk bots (a second look)
+    5-handed +88.5 ± 40.3. On the habit bots, split by the first decision where A and B differ: flop bets into 3+ players
+    +8.9 ± 8.2 (air checks that become pot-and-a-half bets +11.2 ± 4.1, 103 hands), turn into 3+ +8.3 ± 3.9, flop into two
+    -5.1 ± 7.7; on the plain bots flop into 3+ -10.5 ± 10.2. Watch: friends calling hero's big bets into 3+ players
+    (the per-player multiplier follows each one's own answers). Files: /mnt/project-files/patio-solver/sims/
+    2026-12-02-mwslope/ (CHUNKS.md, RESULTS.md, pool.js, k3diff.js), scripts/2026-12-02-mwfold/ (README.md).
 - Multiway fold structure (logs, first bets of 25-110% pot answered by 2+ friends, 128 hands): the first to answer
   folds 47%, the last 52% when the rest folded but 69% when someone stayed, and two players both fold 21% (three:
   26%). Multiplying each player's multiway fold rate gave about 38% for two. Since v1.7.2 players answer a bet in turn

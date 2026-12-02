@@ -1564,7 +1564,8 @@
   // as predictAction's heads-up fold + `pa`, the Monte Carlo's first answers fold 0.3 above predictAction in log-odds,
   // + the shift x (1 + u)), normal prior sd `tau`. Scored in order, sd 0.5-0.8 gains about +0.1 nats over the group's
   // shift for everyone, a constant per-player offset (sd 0.3) loses 1.0. Monte Carlo, the multiway turn and river
-  // solvers (heads-up reads in fieldStats' fold list).
+  // solvers (heads-up reads in fieldStats' fold list). Only when hero opens the betting. Simulator (live budget, 2 Dec):
+  // bots given the friends' habit (bots.js cutFirstK) +27.8 ± 16.3 bb/100, plain v16r -18.6 ± 23.4 (CLAUDE.md).
   const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40 };
   function mwBetShift(cfg, f, k) {
     return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from));
