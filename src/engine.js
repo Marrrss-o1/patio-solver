@@ -1425,7 +1425,10 @@
     let p = foldAtSizeRead(stats, f, n);
     // Hero's multiway bets of about half the pot or more, first answers (stats.betOdds, MW_BET_FOLD; this street only).
     const bo = stats.betOdds;
-    if (bo && n === bo.street && f > bo.from) p = clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
+    // MW_BET_SLOPE (bo.shift: the log-odds per ln(min(f, cap) / from)), else MW_BET_FOLD's ramped odds.
+    if (bo && n === bo.street && f > bo.from) p = bo.shift != null
+      ? clamp(oddsScale(p, Math.exp(bo.shift * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
+      : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
     return stats.commitOdds != null && stats.commitOdds !== 1 ? clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98) : p;
   }
@@ -1540,6 +1543,56 @@
       u = clamp(u - g / h, -2, 2);
     }
     return { odds: cfg.odds * Math.exp(u), n: obs.length, u };
+  }
+  // Hero's big multiway bets by size and table (MW_BET_SLOPE, v1.8.52; input.mwBetSlope: false is the v1.8.51 rule, an
+  // object replaces fields; on, MW_BET_FOLD above is not used). The first players to answer hero's bet into 2+ opponents
+  // (heads-up reads, before anyone stays) fold with log-odds + (slope + slope3 if 3+ opponents) x ln(min(f, cap) / from)
+  // for a bet of f x the pot above `from`, on the current street. All 265 of hero's bets into 2+ friends with nothing to
+  // call in the logs (31 Oct - 2 Dec), re-solved on main from frozen captures (400 first answers): under 40% of the pot
+  // the read is on target (answers 0.35 read, 0.34 done, n 224; everyone folded 0.087 of 161 bets, read 0.108), and the
+  // gap grows with the size: two opponents at 0.9-1.2 pot 0.55 read / 0.63 done (32), 1.2+ 0.58 / 0.66 (29); three or
+  // more at 0.6+ 0.59 / 0.90 (30; everyone folded 9 of 11 such bets, read 0.18). MW_BET_FOLD's flat x2 from 45% read
+  // medium bets into two players too high: 6-11 Nov, 18 bets of 40-75% pot folded 3 times, read 5.8 with it, 2.8 off,
+  // 3.1 with this, which is why it went off in v1.8.42. Fitted on all first answers with prior sd 0.4 on each slope (0.35
+  // / 0.61), about the 10-answer pull toward the read that the simulator's habit bots get (cutFirstK, fit-v14.js
+  // --first-k). With prior sd 1 the 3+ term is 1.24 (sd 3: 1.64): against bots fitted that way it read hero's
+  // pot-and-a-half bets into three players everyone-folded 0.64 where they folded 0.50, and made three times as many of
+  // them, nearly all air. Scored in order (fitted on the days before each day, 17 days, 226 bets), everyone-folds over
+  // main: sd 0.4 +5.6 nats, sd 1 +7.7, MW_BET_FOLD per player +1.7; at 40%+ of the pot by period (sd 1), everyone folded
+  // / read here / main: to 5 Nov 0.47 / 0.39 / 0.28 (34), 6-11 Nov 0.21 / 0.25 / 0.19 (28), 21 Nov - 2 Dec 0.38 / 0.38 /
+  // 0.25 (42). Per player: the shift is x (1 + u), u from the player's own first answers above `from` (tally.mwFolds; scored
+  // as predictAction's heads-up fold + `pa`, the Monte Carlo's first answers fold 0.3 above predictAction in log-odds,
+  // + the shift x (1 + u)), normal prior sd `tau`. Scored in order, sd 0.5-0.8 gains about +0.1 nats over the group's
+  // shift for everyone, a constant per-player offset (sd 0.3) loses 1.0. Monte Carlo, the multiway turn and river
+  // solvers (heads-up reads in fieldStats' fold list).
+  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40 };
+  function mwBetShift(cfg, f, k) {
+    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from));
+  }
+  // A player's own multiplier on MW_BET_SLOPE's shift: the read's heads-up fold at each of their stored first answers above
+  // cfg.from (predictAction, as mwBetOdds), + cfg.pa + shift x (1 + u); u maximizes their answers' likelihood plus the
+  // normal prior (Newton steps). Returns { mult: 1 + u, n, u }.
+  function mwBetSlopeOwn(stats, cfg, list) {
+    if (!(cfg.tau > 0) || !Array.isArray(list) || !list.length) return { mult: 1, n: 0, u: 0 };
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0 });
+    const obs = [];
+    for (const a of list.slice(-(cfg.max || 40))) {
+      if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
+      const w = mwBetShift(cfg, a.f, a.k || 2);
+      if (!(w > 0)) continue;
+      const pa = predictAction(base, { kind: 'face', n: a.n, frac: a.f, mw: false, checked: a.ck ? true : false, aggLine: !!a.ag, reraised: !!a.rr });
+      const p = clamp(pa.fold / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.02, 0.98);
+      obs.push({ z: Math.log(p / (1 - p)) + (cfg.pa || 0) + w, w, y: a.y ? 1 : 0 });
+    }
+    if (!obs.length) return { mult: 1, n: 0, u: 0 };
+    const prec = 1 / (cfg.tau * cfg.tau);
+    let u = 0;
+    for (let it = 0; it < 10; it++) {
+      let g = -u * prec, h = -prec;
+      for (const o of obs) { const q = 1 / (1 + Math.exp(-(o.z + o.w * u))); g += o.w * (o.y - q); h -= o.w * o.w * q * (1 - q); }
+      u = clamp(u - g / h, -2, 2);
+    }
+    return { mult: 1 + u, n: obs.length, u };
   }
   // Players facing hero's raise after the flop who did not bet or raise the street themselves (COLD_RAISE, v1.8.44): they
   // checked earlier, called the bet before hero raised, or had not acted yet, and now face a bet and a raise. Every
@@ -6187,6 +6240,9 @@
     // slope, an object replaces fields ({ own: 0 }: the group's slope for everyone).
     const CHT = input.chipTilt === false || street < 3 ? null : Object.assign({}, CHIP_TILT, typeof input.chipTilt === 'number' ? { slope: input.chipTilt } : input.chipTilt && typeof input.chipTilt === 'object' ? input.chipTilt : {});
     const MWBF = input.mwBetFold == null || input.mwBetFold === false ? null : Object.assign({}, MW_BET_FOLD, typeof input.mwBetFold === 'number' ? { odds: input.mwBetFold } : input.mwBetFold && typeof input.mwBetFold === 'object' ? input.mwBetFold : {});
+    // Hero's big multiway bets by size and table (MW_BET_SLOPE, v1.8.52): on unless input.mwBetSlope is false or the old
+    // MW_BET_FOLD is turned on; an object replaces fields ({ tau: 0 }: the group's shift for everyone).
+    const MWBS = MWBF || input.mwBetSlope === false ? null : Object.assign({}, MW_BET_SLOPE, input.mwBetSlope && typeof input.mwBetSlope === 'object' ? input.mwBetSlope : {});
     // Answers to hero's raise after the flop (v1.8.44): COLD_RAISE (input.coldRaise: false is the v1.8.43 rule, a number
     // sets the table's odds, an object replaces fields) and RAISED_RR (input.raisedRR: false is the old 2x, a number sets
     // the table's mult, an object replaces fields).
@@ -6320,6 +6376,13 @@
         const own = mwBetOdds(stats, MWBF, o.tally && o.tally.mwFolds);
         statsHU.betOdds = Object.assign({ street }, MWBF, { odds: own.odds });
         stats.mwBet = { odds: own.odds, n: own.n };
+      }
+      // MW_BET_SLOPE: only when hero opens the betting (the answers it was fitted on); raises are COLD_RAISE's.
+      if (MWBS && statsHU && street >= 3 && !(toCall > 0)) {
+        const own = mwBetSlopeOwn(stats, MWBS, o.tally && o.tally.mwFolds);
+        const k = input.opponents.length;
+        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult };
+        stats.mwBet = { mult: own.mult, n: own.n, shift: statsHU.betOdds.shift };
       }
       if (INIT && pending) {
         const role = initR.now(o.name, street, input.heroName);
@@ -7793,7 +7856,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    INITIATIVE, initiativeRoles, MW_BET_FOLD, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

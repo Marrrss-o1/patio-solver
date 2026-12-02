@@ -1558,7 +1558,8 @@
           tilt: o.stats.tiltAgg != null ? [r2(o.stats.tiltAgg), r2(o.stats.tiltPas)] : undefined,
           tiltHero: o.stats.tiltHero ? r2(o.stats.tiltHero) : undefined,
           // The player's own numbers for the per-player reads (v1.8.29): multiway bet fold odds, river check-bet tilt.
-          mwOdds: o.stats.mwBet ? { odds: r2(o.stats.mwBet.odds), n: o.stats.mwBet.n } : undefined,
+          // Since v1.8.52 (MW_BET_SLOPE): mult (their multiplier on the group's shift), shift (log-odds per ln(size / 0.4)).
+          mwOdds: o.stats.mwBet ? (o.stats.mwBet.shift != null ? { mult: r2(o.stats.mwBet.mult), shift: r2(o.stats.mwBet.shift), n: o.stats.mwBet.n } : { odds: r2(o.stats.mwBet.odds), n: o.stats.mwBet.n }) : undefined,
           cbTilt: o.stats.tiltCheckBet ? { tilt: r2(o.stats.tiltCheckBet.tilt), n: o.stats.tiltCheckBet.n } : undefined,
           // v1.8.32: the player's own hero-pot tilt (heroPotOwn) and how many of their shows it rests on.
           hpOwn: o.stats.heroPotOwn ? { tilt: r2(o.stats.heroPotOwn.tilt), n: o.stats.heroPotOwn.n } : undefined,

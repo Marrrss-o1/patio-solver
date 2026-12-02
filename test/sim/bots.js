@@ -338,6 +338,12 @@ const HOME_DEFAULT = {
   // 3.5-5bb opens, all logs to 10 Nov: heads-up 0.38, 3-handed 0.57, 4-handed 0.79), which the bots' position rule
   // doesn't give and v14's one set for every table size averaged out (test/sim/fit-v14.js --by-size).
   pfContShiftN: null,
+  // v17 (2 Dec): cutFirstK { '2' | '3': [under 45%, 45-85%, 85%+ of the pot] }: the first answers (nobody has called or
+  // raised yet) to hero's first flop or turn bet with that many opponents at the bet (3 = 3 or more) move the continue
+  // cut by this on top of cutShift. Friends' first answers to Marwin's flop and turn bets of 85%+ of the pot fold 0.63
+  // into two players (n 54) and 0.95 into three or more (n 20); cutShift's one multiway row pools both (MW_BET_SLOPE,
+  // engine.js). Fitted by test/sim/fit-v14.js --first-k.
+  cutFirstK: null,
   // v16 (11 Nov): sizeSt [flop, turn, river] moves the bet-size target (log of the pot share) by street. The friends'
   // first bets after the flop by others than Marwin, all logs to 10 Nov, against v15r bots at the same pot (in big
   // blinds): flop +0.05, turn -0.04, river +0.33 (n 285; after calling the turn +0.45, n 51) in log size, so the bots'
@@ -525,6 +531,11 @@ function homeBot(params) {
         const row = cs && cs[huAtBet ? 'hu' : 'mw'];
         if (row) tc += row[bkt] || 0;
       }
+      const kAtBet = v.nLive + (v.foldsNow || 0) - 1, firstAns = first && v.callsNow === 0;
+      if (P.cutFirstK && firstAns && byHero && !huAtBet && (v.street === 3 || v.street === 4)) {
+        const row = P.cutFirstK[kAtBet >= 3 ? '3' : '2'];
+        if (row) tc += row[bkt] || 0;
+      }
       const wcEff = P.wc * (hpNow ? P.hpWc : 1);
       let pCont = sig((hpC - tc) / wcEff);
       const dc = P.drawCall * (hpNow ? P.hpDraw : 1);
@@ -556,7 +567,7 @@ function homeBot(params) {
       const pRaise = pRv + (1 - pCont) * pRb;
       if (BOT_DUMP && v.real && first) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
-        pRb, pRv, pCont });
+        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0 });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];
       // Raise sizes: min-raises, all-ins and bigger raises in the friends' mix (the old bots: always raiseX).
