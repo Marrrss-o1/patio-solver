@@ -1380,13 +1380,13 @@ test('multiway: the field folds only when every player folds', () => {
 test('multiway: until someone stays, everyone folds as often as each heads-up read folds, multiplied', () => {
   // #39: a bet into two players is answered with each one's heads-up read until one of them stays,
   // so the chance that both fold is the product of their heads-up fold rates (same pot, same bet).
-  // The multiway first answers' extra folds (mwBetFold, v1.8.28) are off for that; with them on, bets of
-  // 45% of the pot or more get folded more than the product, and a third of the pot about as often.
+  // The multiway first answers' extra folds (MW_BET_SLOPE since v1.8.52, mwBetFold before) are off for that; with
+  // them on, bets of 40% of the pot or more get folded more than the product, and a third of the pot as often.
   const T2 = { bet: 10, check: 20, call: 14, raise: 2, fold: 6 };
   const A = { name: 'A', tally: {}, actions: { pre: 'call', flop: '' }, committed: 6, stack: 300 };
   const B = { name: 'B', tally: T2, actions: { pre: 'raise', flop: '' }, committed: 6, stack: 300 };
   const spot = (opponents, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 5h'), board: C('Kc 7d 2s'), pot: 18, toCall: 0, stack: 300, bigBlind: 2,
-    inPosition: false, mix: false, seed: 7, iterations: 6000, lookahead: false, mwBetFold: false, opponents }, extra));
+    inPosition: false, mix: false, seed: 7, iterations: 6000, lookahead: false, mwBetFold: false, mwBetSlope: false, opponents }, extra));
   const ra = spot([A]), rb = spot([B]), rab = spot([A, B]), rabOn = spot([A, B], { mwBetFold: true });
   const fold = (r, amt) => r.ranked.find((s) => s.kind === 'bet' && s.amount === amt).foldPct;
   for (const amt of [6, 14, 27]) {
@@ -1395,6 +1395,51 @@ test('multiway: until someone stays, everyone folds as often as each heads-up re
   }
   assert.ok(Math.abs(fold(rabOn, 6) - fold(rab, 6)) < 0.04, `mwBetFold, bet 6: both fold ${fold(rabOn, 6)} vs ${fold(rab, 6)}`);
   for (const amt of [14, 27]) assert.ok(fold(rabOn, amt) > fold(rab, amt) + 0.08, `mwBetFold, bet ${amt}: both fold ${fold(rabOn, amt)} vs ${fold(rab, amt)}`);
+  // MW_BET_SLOPE (the default): a third of the pot exactly as the product, more folds the bigger the bet, and more
+  // again into three players (two of A plus B) than into two.
+  const rabS = spot([A, B], { mwBetSlope: true }), A2 = Object.assign({}, A, { name: 'A2' });
+  assert.strictEqual(fold(rabS, 6), fold(rab, 6), 'mwBetSlope, bet 6');
+  const g14 = fold(rabS, 14) - fold(rab, 14), g27 = fold(rabS, 27) - fold(rab, 27);
+  assert.ok(g14 > 0.02 && g27 > g14 + 0.02, `mwBetSlope: both fold +${g14} at 14, +${g27} at 27`);
+  const r3 = spot([A, B, A2]), r3S = spot([A, B, A2], { mwBetSlope: true });
+  assert.ok(fold(r3S, 27) / fold(r3, 27) > 2 * fold(rabS, 27) / fold(rab, 27), `mwBetSlope, three players at 27: ${fold(r3S, 27)} vs ${fold(r3, 27)}`);
+});
+
+test('mwBetSlope (v1.8.52): the shift grows with size from 40% of the pot, more into three players, per player', () => {
+  const cfg = E.MW_BET_SLOPE;
+  assert.strictEqual(E.mwBetShift(cfg, 0.4, 2), 0);
+  assert.strictEqual(E.mwBetShift(cfg, 0.25, 3), 0);
+  assert.ok(Math.abs(E.mwBetShift(cfg, 0.8, 2) - cfg.slope * Math.log(2)) < 1e-12);
+  assert.ok(Math.abs(E.mwBetShift(cfg, 0.8, 3) - (cfg.slope + cfg.slope3) * Math.log(2)) < 1e-12);
+  assert.strictEqual(E.mwBetShift(cfg, 3, 2), E.mwBetShift(cfg, cfg.cap, 2), 'capped');
+  // A player's own first answers (tally.mwFolds) scale the group's shift: none read as the group, folds at big sizes
+  // raise it, calls lower it; answers under 40% of the pot carry no shift, so they don't count.
+  const st = E.computeStats({}, 'typical');
+  const ans = (y, m, f, k) => Array.from({ length: m }, () => ({ y, f: f || 1, n: 3, ck: 0, ag: 0, rr: 0, k: k || 2 }));
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, []).mult, 1);
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, undefined).mult, 1);
+  assert.strictEqual(E.mwBetSlopeOwn(st, Object.assign({}, cfg, { tau: 0 }), ans(1, 10)).mult, 1);
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, ans(1, 10, 0.35)).n, 0, 'under 40% of the pot');
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, ans(1, 10).map((a) => Object.assign(a, { n: 1 }))).n, 0, 'preflop');
+  const folds = E.mwBetSlopeOwn(st, cfg, ans(1, 10)), calls = E.mwBetSlopeOwn(st, cfg, ans(0, 10));
+  assert.ok(folds.mult > 1.2 && folds.n === 10, 'ten folds: x' + folds.mult);
+  assert.ok(calls.mult < 0.8, 'ten calls: x' + calls.mult);
+  assert.ok(E.mwBetSlopeOwn(st, cfg, ans(0, 30)).mult < calls.mult, 'more calls move it further');
+  // Through the engine: hero opening the betting only (raises are COLD_RAISE's), the player's own answers move it.
+  const T2 = { bet: 10, check: 20, call: 14, raise: 2, fold: 6 };
+  const A = (mw) => ({ name: 'A', tally: Object.assign({}, T2, { mwFolds: mw }), actions: { pre: 'call', flop: '' }, committed: 6, stack: 300 });
+  const B = { name: 'B', tally: T2, actions: { pre: 'raise', flop: '' }, committed: 6, stack: 300 };
+  const spot = (mw, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 5h'), board: C('Kc 7d 2s'), pot: 18, toCall: 0, stack: 300, bigBlind: 2,
+    inPosition: false, mix: false, seed: 7, iterations: 6000, lookahead: false, opponents: [A(mw), B] }, extra));
+  const fold = (r) => r.ranked.find((s) => s.kind === 'bet' && s.amount === 27).foldPct;
+  const r0 = spot([]), rf = spot(ans(1, 12)), rc = spot(ans(0, 12)), roff = spot([], { mwBetSlope: false });
+  assert.ok(fold(r0) > fold(roff) + 0.02, `group shift at 27: ${fold(r0)} vs off ${fold(roff)}`);
+  assert.ok(fold(rf) > fold(r0) + 0.02 && fold(rc) < fold(r0) - 0.02, `all-fold at 27: folder ${fold(rf)}, none ${fold(r0)}, caller ${fold(rc)}`);
+  const mb = r0.opponents[0].stats.mwBet;
+  assert.ok(mb && mb.mult === 1 && mb.n === 0 && Math.abs(mb.shift - cfg.slope) < 1e-12, 'stats.mwBet ' + JSON.stringify(mb));
+  // Facing a bet (hero raising), the shift is off.
+  const raise = spot([], { toCall: 6, pot: 24, opponents: [Object.assign(A([]), { bet: 6 }), B] });
+  assert.ok(!raise.opponents[0].stats.mwBet, 'no shift facing a bet');
 });
 
 test('mwBetFold per player (v1.8.29): no answers read as the table, folds raise the odds, calls lower them', () => {
@@ -1908,11 +1953,15 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
   const qqSpot = (extra) => run(Object.assign({ hero: C('Qs Qc'), board: C('Qh 8d 3c'), pot: 24, toCall: 0, stack: 250, bigBlind: 2, inPosition: false, heroPotTilt: false,
     heroActions: { pre: 'call', flop: '' }, heroCommitted: 8,
     opponents: [0, 1].map((i) => ({ name: 'P' + i, tally: {}, actions: { pre: i ? 'call' : 'raise', flop: '' }, committed: 8, stack: 250 })) }, extra));
-  const qq = qqSpot({}), qqOn = qqSpot({ mwBetFold: true });
+  // MW_BET_SLOPE (v1.8.52, the default) reads the pot-and-a-half bet everyone-folded 49% of the time instead of 35%
+  // (two players; the logs' first answers to hero's 85%+ bets into two fold 0.63), the bet about 86% of checking.
+  const qq = qqSpot({ mwBetSlope: false }), qqOn = qqSpot({ mwBetFold: true }), qqS = qqSpot({});
   assert.ok(qq.ranked[0].ev > 50, 'top set EV ' + qq.ranked[0].ev);
   assert.ok(ev(qq, 'bet') >= 0.95 * qq.ranked[0].ev, 'top set bet EV ' + ev(qq, 'bet') + ' vs best ' + qq.ranked[0].ev);
   assert.ok(qqOn.ranked[0].ev > 0.95 * qq.ranked[0].ev, 'mwBetFold: top set EV ' + qqOn.ranked[0].ev + ' vs ' + qq.ranked[0].ev);
   assert.ok(ev(qqOn, 'bet') >= 0.7 * qqOn.ranked[0].ev, 'mwBetFold: top set bet EV ' + ev(qqOn, 'bet') + ' vs best ' + qqOn.ranked[0].ev);
+  assert.ok(qqS.ranked[0].ev > 0.95 * qq.ranked[0].ev, 'mwBetSlope: top set EV ' + qqS.ranked[0].ev + ' vs ' + qq.ranked[0].ev);
+  assert.ok(ev(qqS, 'bet') >= 0.8 * qqS.ranked[0].ev, 'mwBetSlope: top set bet EV ' + ev(qqS, 'bet') + ' vs best ' + qqS.ranked[0].ev);
 });
 
 test('multiway stabs from the logs: a stab alone loses, and the lookahead adds only a small edge', () => {
@@ -1929,18 +1978,31 @@ test('multiway stabs from the logs: a stab alone loses, and the lookahead adds o
   // to 5 Nov: at 40%+ of the pot everyone folded 47% of the time (n 34), the read without it said 28%, with it 46%.
   // With it the stabs alone are about even (flop king-high -0.01, the turns -0.2 and +0.16, flop seven-high -1.0) and
   // the king-high half-pot stab comes out 0.6 over checking with the lookahead; without it the old limits still hold.
+  // MW_BET_SLOPE (v1.8.52, the default): bets of half the pot or less read as before, and the two-player spot's stabs
+  // still lose on their own. Into three players a pot-and-a-half bet is everyone-folded 54-63% of the time, so those
+  // come out about even with checking (with slope3 1.24, fitted with a weaker prior, 72-76% and 2-3 chips over checking).
+  // In the logs everyone folded to hero's bets of a pot or more into three or more friends 7 of 8 times, and their first
+  // answers to 85%+ bets 19 of 20. The read may not go past what the logs show, and the lookahead may not add much on
+  // top of the spot.
   const spots = require('./fixtures/real-multiway-stabs.json');
   for (const [name, x] of Object.entries(spots)) {
     const run = (extra) => E.analyzeSync(Object.assign({}, x, { mix: false, seed: 1, iterations: 6000 }, extra));
-    const gap = (r) => Math.max(...r.ranked.filter((s) => s.kind === 'bet' || s.kind === 'allin').map((s) => s.ev)) - r.ranked.find((s) => s.kind === 'check').ev;
+    const gap = (r, most) => Math.max(...r.ranked.filter((s) => (s.kind === 'bet' && (!most || s.amount <= most)) || (!most && s.kind === 'allin')).map((s) => s.ev)) - r.ranked.find((s) => s.kind === 'check').ev;
     for (const mwBetFold of [false, true]) {
-      const now = run({ lookahead: false, mwBetFold }), later = run({ mwBetFold });
+      const now = run({ lookahead: false, mwBetFold, mwBetSlope: false }), later = run({ mwBetFold, mwBetSlope: false });
       const tag = mwBetFold ? ' (mwBetFold)' : '';
       assert.ok(gap(now) < (mwBetFold ? 0.5 : -1), `${name}${tag}: without the lookahead the best stab is ${gap(now).toFixed(2)} chips over checking`);
       assert.ok(gap(later) < 1.5, `${name}${tag}: with the lookahead the best stab is ${gap(later).toFixed(2)} chips over checking`);
       for (const s of later.ranked.filter((b) => b.kind === 'bet' && b.amount <= 0.5 * x.pot)) {
         assert.ok(s.foldPct < 0.35, `${name}${tag}: everyone folds ${s.foldPct} to ${s.amount} into ${x.pot}`);
       }
+    }
+    const now = run({ lookahead: false }), later = run({}), tag = ' (mwBetSlope)';
+    assert.ok(gap(now, 0.5 * x.pot) < -1, `${name}${tag}: without the lookahead the best stab up to half the pot is ${gap(now, 0.5 * x.pot).toFixed(2)} chips over checking`);
+    if (x.opponents.length < 3) assert.ok(gap(now) < -1, `${name}${tag}: two players, the best stab alone is ${gap(now).toFixed(2)} chips over checking`);
+    assert.ok(gap(later) < Math.max(0, gap(now)) + 1, `${name}${tag}: the lookahead adds ${(gap(later) - gap(now)).toFixed(2)} chips to the best stab`);
+    for (const s of later.ranked.filter((b) => b.kind === 'bet')) {
+      assert.ok(s.foldPct < (s.amount <= 0.5 * x.pot ? 0.35 : 0.85), `${name}${tag}: everyone folds ${s.foldPct} to ${s.amount} into ${x.pot}`);
     }
   }
 });
