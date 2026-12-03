@@ -1517,10 +1517,10 @@ test('checkBetTilt.tree (v1.8.40, off): after hero checks the river first, the r
   assert.strictEqual(evs(spot('Kh Jd', { checkBetTilt: { tree: false } })), evs(spot('Kh Jd', { checkBetTilt: { tilt: 0, learn: false, tree: true } })));
   assert.strictEqual(evs(spot('Kh Jd', {})), evs(spot('Kh Jd', { checkBetTilt: { tree: false } })), 'off by default');
   // Fewer bluffs after hero's check: a weaker check-back range, so hero's air shows down better. (+0.6 with the soft
-  // river answers, RIVER_ANSWER: hero's own bets are answered differently, so the opponent's adaptive part moves too.)
+  // river answers on, RIVER_ANSWER: hero's own bets are answered differently, so the opponent's adaptive part moves too.)
   const air = (x, ra) => chk(spot('7c 6d', { checkBetTilt: x, riverAnswer: ra }));
-  assert.ok(air({ tilt: 0.75, learn: false, tree: true }, false) > air({ tree: false }, false) + 1, `air check ${air({ tree: false }, false)} -> ${air({ tilt: 0.75, learn: false, tree: true }, false)}`);
-  assert.ok(air({ tilt: 0.75, learn: false, tree: true }) > air({ tree: false }) + 0.3, `air check ${air({ tree: false })} -> ${air({ tilt: 0.75, learn: false, tree: true })}`);
+  assert.ok(air({ tilt: 0.75, learn: false, tree: true }) > air({ tree: false }) + 1, `air check ${air({ tree: false })} -> ${air({ tilt: 0.75, learn: false, tree: true })}`);
+  assert.ok(air({ tilt: 0.75, learn: false, tree: true }, true) > air({ tree: false }, true) + 0.3, `air check ${air({ tree: false }, true)} -> ${air({ tilt: 0.75, learn: false, tree: true }, true)}`);
   // Hero facing the bet, or acting last: no change.
   const ip = (x) => evs(E.analyzeSync(riverSpot('Kh Jd', { seed: 1, checkBetTilt: x })));
   assert.strictEqual(ip({ tilt: 0.3, learn: false, tree: false }), ip({ tilt: 0.3, learn: false, tree: true }));
@@ -1941,8 +1941,8 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
   // Since v1.8.44 players facing the bet and hero's raise fold more (COLD_RAISE, as in the logs) and the bettor
   // re-raises less (RAISED_RR), so K-high's raise comes out about even; it must stay below the best option, and below 0
   // with both reads off. Averaged over 4 seeds (one seed's raise EV moves by about 1 chip either way at this budget).
-  // With the soft river answers (RIVER_ANSWER, v1.8.53) K-high's raise is about the same (+1.6 against +1.3) and its
-  // call about 1 chip lower (+2.7 against +3.7), so the margin to the best option is about 1.2 chips (2.4 before).
+  // With the soft river answers on (RIVER_ANSWER, v1.8.53, off by default) K-high's raise is about the same (+1.6 against
+  // +1.3) and its call about 1 chip lower (+2.7 against +3.7), so the margin to the best option is about 1.2 chips (2.4 off).
   const avg = (x) => {
     const acc = {};
     for (const seed of [1, 2, 3, 4]) {
@@ -1953,11 +1953,11 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
     return { best: list[0], raise: Math.max(...list.filter((s) => s.kind === 'raise').map((s) => s.ev)) };
   };
   for (const k of ['raiseMiddlePair', 'raiseKingHigh']) {
-    for (const extra of [{}, { riverAnswer: false }]) {
+    for (const extra of [{}, { riverAnswer: true }]) {
       const r = avg(Object.assign({}, spots[k], extra)), old = avg(Object.assign({}, spots[k], extra, { coldRaise: false, raisedRR: false }));
       const tag = k + ' ' + JSON.stringify(extra);
       assert.notStrictEqual(r.best.kind, 'raise', tag + ': best was raise ' + r.best.amount);
-      assert.ok(r.raise < r.best.ev - (extra.riverAnswer === false ? 2 : 0.75), tag + ': raise EV ' + r.raise + ' vs best ' + r.best.ev);
+      assert.ok(r.raise < r.best.ev - (extra.riverAnswer ? 0.75 : 2), tag + ': raise EV ' + r.raise + ' vs best ' + r.best.ev);
       assert.ok(old.raise < 0, tag + ': raise EV with the reads off ' + old.raise);
     }
   }
@@ -3041,9 +3041,9 @@ test('heroPotTilt: flop-passive opponents read stronger in hero\'s pots from 10b
   assert.strictEqual(flop({ heroPotTilt: { street: 4 } }), 0);
 });
 
-test('riverMadeCall (with riverAnswer false): made hands call hero\'s river bets, so bluffs into a strong range lose their folds (false: off)', () => {
+test('riverMadeCall (RIVER_ANSWER off): made hands call hero\'s river bets, so bluffs into a strong range lose their folds (false: off)', () => {
   // A player who check-called the flop and the turn: most of their range has a pair or better by the river.
-  // The made-hand floor acts only where the soft river answers (RIVER_ANSWER, v1.8.53) are off.
+  // The made-hand floor acts only where the soft river answers (RIVER_ANSWER, v1.8.53, off by default) are off.
   const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true, riverAnswer: false,
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }],
     heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
@@ -3063,7 +3063,7 @@ test('riverMadeCall (with riverAnswer false): made hands call hero\'s river bets
   assert.ok(Math.abs(rOn.foldP - rOff.foldP) < 1e-9, `${rOn.foldP} ${rOff.foldP}`);
 });
 
-test('riverAnswer (v1.8.53, on): hero\'s river bets are answered with a soft edge on the read\'s cut and no made-hand floor (false: old rule)', () => {
+test('riverAnswer (v1.8.53, off; true turns it on): hero\'s river bets answered with a soft edge on the read\'s cut and no made-hand floor', () => {
   assert.deepStrictEqual(E.RIVER_ANSWER, { edge: 0.2, own: 0.3, max: 40 });
   // The riverMadeCall spot: a player who check-called the flop and the turn, so most of the range is a pair or better.
   const spot = (hero, extra) => E.analyzeSync(riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
@@ -3071,12 +3071,14 @@ test('riverAnswer (v1.8.53, on): hero\'s river bets are answered with a soft edg
     heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra)));
   const pot = (r) => r.ranked.find((s) => s.kind === 'bet' && s.amount === 200) || r.ranked.find((s) => s.kind === 'bet' || s.kind === 'allin');
   const evs = (r) => r.ranked.map((s) => s.kind + s.amount + ':' + s.ev.toFixed(6)).join(' ');
+  // Off by default: the v1.8.52 rule.
+  assert.strictEqual(evs(spot('Qs Js')), evs(spot('Qs Js', { riverAnswer: false })), 'off by default');
   // An edge of 0.04 is the old sharp cut without the floor.
   assert.strictEqual(evs(spot('Qs Js', { riverAnswer: 0.04 })), evs(spot('Qs Js', { riverAnswer: false, riverMadeCall: false })));
   // Made hands fold some of the time again: a bluff gets more folds than with the floor, and AA's bet gets fewer calls.
-  const on = spot('Qs Js'), old = spot('Qs Js', { riverAnswer: false });
+  const on = spot('Qs Js', { riverAnswer: true }), old = spot('Qs Js', { riverAnswer: false });
   assert.ok(pot(on).foldP > pot(old).foldP + 0.05, `bluff fold ${pot(old).foldP} -> ${pot(on).foldP}`);
-  const vOn = spot('Ah Ad'), vOld = spot('Ah Ad', { riverAnswer: false });
+  const vOn = spot('Ah Ad', { riverAnswer: true }), vOld = spot('Ah Ad', { riverAnswer: false });
   assert.ok(pot(vOn).foldP > pot(vOld).foldP + 0.05, `value fold ${pot(vOld).foldP} -> ${pot(vOn).foldP}`);
   // A softer edge than the read's cut moves the fold share toward a half: with the floor off on both sides, edge 0.2
   // folds within 0.1 of the sharp cut's share, never the same answers.
@@ -3084,15 +3086,15 @@ test('riverAnswer (v1.8.53, on): hero\'s river bets are answered with a soft edg
   assert.ok(Math.abs(pot(on).foldP - pot(sharp).foldP) < 0.1 && evs(on) !== evs(sharp), `${pot(sharp).foldP} ${pot(on).foldP}`);
   // Facing a bet (hero raises: the bettor answers from their betting range), nothing changes.
   const facing = (extra) => E.analyzeSync(riverSpot('Qs Js', Object.assign({ seed: 5, heroPotTilt: false }, extra)));
-  assert.strictEqual(evs(facing({})), evs(facing({ riverAnswer: false })));
+  assert.strictEqual(evs(facing({ riverAnswer: true })), evs(facing({ riverAnswer: false })));
   // The turn solver's river subgames and the lookahead take it too; turn: false and plan: false leave them on the old rule.
   const ts = (extra) => E.analyzeSync(turnSpot('Ah Kd', Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false,
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'call', turn: '' } }], heroActions: { pre: 'raise', flop: 'bet' } }, extra)));
-  assert.ok(ts({}).solver && evs(ts({})) !== evs(ts({ riverAnswer: { turn: false } })), 'turn solver moves');
+  assert.ok(ts({ riverAnswer: true }).solver && evs(ts({ riverAnswer: true })) !== evs(ts({ riverAnswer: { turn: false } })), 'turn solver moves');
   const flop = (extra) => E.analyzeSync(Object.assign({ hero: C('Ah Kd'), board: C('Ts 9s 4d'), pot: 20, toCall: 0, stack: 200, bigBlind: 1, inPosition: false,
     mix: false, seed: 5, iterations: 3000, opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: '' } }], heroActions: { pre: 'raise', flop: '' } }, extra));
   assert.strictEqual(evs(flop({ riverAnswer: { plan: false } })), evs(flop({ riverAnswer: false })), 'plan: false is the old lookahead');
-  assert.notStrictEqual(evs(flop({})), evs(flop({ riverAnswer: false })), 'the lookahead moves');
+  assert.notStrictEqual(evs(flop({ riverAnswer: true })), evs(flop({ riverAnswer: false })), 'the lookahead moves');
 });
 
 test('overbetTilt: river bets and raises of 3x pot or more read stronger, not other streets or sizes (false: off)', () => {
@@ -3395,14 +3397,18 @@ test('riverAnswer per player (v1.8.53): answers to hero\'s heads-up river bets k
   // The closed form: an edge near 0 folds the cut, a wide one moves toward a half.
   near(E.riverAnswerFold(0.3, 0.001), 0.3);
   assert.ok(E.riverAnswerFold(0.3, 0.2) > 0.3 && E.riverAnswerFold(0.3, 0.2) < 0.36);
-  // Through the engine: a player whose shown callers sat far under the cut is read with a softer edge, which the advice
-  // reports (stats.riverAns) and the river solver uses; own: 0 is everyone at 0.2.
+  // Through the engine (on): a player whose shown callers sat far under the cut is read with a softer edge, which the
+  // advice reports (stats.riverAns) and the river solver uses; own: 0 is everyone at 0.2. Off (the default), the edge is
+  // still reported (on: false) and the advice is the old rule's.
   const spot = (list, extra) => E.analyzeSync(riverSpot('Qs Js', Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
     opponents: [{ name: 'V', tally: { rvAns: list }, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }],
     heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra)));
   const evs = (r) => r.ranked.map((s) => s.kind + s.amount + ':' + s.ev.toFixed(6)).join(' ');
-  const a = spot(soft), b = spot(soft, { riverAnswer: { own: 0 } }), c = spot([]);
-  assert.ok(a.opponents[0].stats.riverAns.edge > 0.3 && a.opponents[0].stats.riverAns.ns === 20, JSON.stringify(a.opponents[0].stats.riverAns));
+  const a = spot(soft, { riverAnswer: true }), b = spot(soft, { riverAnswer: { own: 0 } }), c = spot([], { riverAnswer: true });
+  assert.ok(a.opponents[0].stats.riverAns.edge > 0.3 && a.opponents[0].stats.riverAns.ns === 20 && a.opponents[0].stats.riverAns.on, JSON.stringify(a.opponents[0].stats.riverAns));
+  const d = spot(soft);
+  assert.ok(d.opponents[0].stats.riverAns.on === false && Math.abs(d.opponents[0].stats.riverAns.edge - a.opponents[0].stats.riverAns.edge) < 1e-12, 'off: reported');
+  assert.strictEqual(evs(d), evs(spot(soft, { riverAnswer: false })), 'off: the old rule');
   assert.strictEqual(evs(b), evs(c), 'own 0 reads every player at the group edge');
   assert.notStrictEqual(evs(a), evs(c), 'a softer edge moves the river solver');
   assert.strictEqual(spot(soft, { riverAnswer: false }).opponents[0].stats.riverAns, undefined);

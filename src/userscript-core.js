@@ -32,7 +32,7 @@ function slim(r) {
           vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
           betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
-          riverAns: o.stats.riverAns ? { edge: o.stats.riverAns.edge, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns } : undefined
+          riverAns: o.stats.riverAns ? { edge: o.stats.riverAns.edge, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns, on: !!o.stats.riverAns.on } : undefined
         },
         topClasses: o.grid.topClasses.slice(0, 8).map(function (c) { return c.name; }),
         heroVs: o.heroVs, foldToBest: o.foldToBest, summary: o.summary || '', bluffChance: o.bluffChance

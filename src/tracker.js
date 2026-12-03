@@ -1663,7 +1663,7 @@
           pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
           // v1.8.53: the player's own edge in answers to hero's river bets (RIVER_ANSWER), the answers and shown hands it
           // rests on.
-          ra: o.stats.riverAns ? { edge: Math.round(o.stats.riverAns.edge * 1000) / 1000, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns } : undefined,
+          ra: o.stats.riverAns ? { edge: Math.round(o.stats.riverAns.edge * 1000) / 1000, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns, on: !!o.stats.riverAns.on } : undefined,
           certainty: o.stats.certainty != null ? r2(o.stats.certainty) : undefined,
         }));
       }

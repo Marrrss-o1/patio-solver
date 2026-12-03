@@ -2726,8 +2726,8 @@
   // Every heads-up caller shown had a hand beating 59%+ of all hands (second pair or better). Fit on those 30: the read's
   // rule AIC 43.5, the read with this floor at 0.55-0.6 31.7, folding exactly the hands under 0.55 26.8.
   const RIVER_MADE_CALL = 0.55;
-  // Answers to hero's river bets (v1.8.53, input.riverAnswer: false is the v1.8.52 rule, a number sets the edge, an
-  // object replaces fields): facing hero's river bet the read's fixed strategy continues with
+  // Answers to hero's river bets (v1.8.53, off: input.riverAnswer true turns it on, a number turns it on and sets the edge,
+  // an object turns it on and replaces fields): facing hero's river bet the read's fixed strategy continues with
   // sigmoid((q - cut) / edge), q the hand's place in the read's range and cut the read's fold share at that size, with
   // edge 0.2 instead of 0.04 and no made-hand floor (RIVER_MADE_CALL; riverMadeCall / turnMadeCall / planMadeCall only
   // act where this is off). All logs to 3 Dec (178 heads-up river bets and raises of hero's, reads from earlier hands,
@@ -2738,7 +2738,13 @@
   // at 0.205). A floor at half strength or a soft floor scores less on both. Per-player fold offsets on top of it lose
   // out of sample (-0.7 to -2.9 nats at tau 0.3-0.8), and so does a per-player value/bluff term (-0.5 to -2.0); each
   // player's own edge ties the group's (below). `turn: false` keeps the turn solver's river subgames on the old rule,
-  // `plan: false` the lookahead's.
+  // `plan: false` the lookahead's. Log replay (frozen captures, live budget with 4,000 river iterations, mix off): the
+  // river solver's fold at hero's size +5.9 nats over the old rule (value bets +6.5, bluffs -0.8); 119 of 714 river picks
+  // change kind (89 checks become bets, half of them heads-up bluffs), 122 of 1,018 turn and 152 of 1,596 flop picks (mostly
+  // checks becoming bets through the lookahead's river). Off: simulator, v16r, B on vs A off, rule set before the runs (on
+  // only if bots given the friends' habit pool above +1 SE and the plain bots not below -1 SE): habit bots (heroRiverWc,
+  // heroRiverCut) heads-up, 3- and 4-handed +16.4 ± 20.4 over 2,000 deals, plain v16r -52.2 ± 29.1 over 1,000
+  // (sims/2026-12-03-riveranswer/).
   const RIVER_ANSWER = { edge: 0.2, own: 0.3, max: 40 };
   // Per player (RIVER_ANSWER.own, the prior sd of ln(edge / 0.2); 0 is the same edge for everyone): each player's edge is
   // the MAP from their own answers to hero's heads-up river bets (tally.rvAns, newest `max`: c the read's fold then, y 1
@@ -6302,11 +6308,14 @@
     const heroPotRamp = hpt && street > 0 && street >= (hpt.street || 3)
       ? clamp(((+input.pot || 0) / Math.max(1e-9, bigBlind) - hpt.from) / Math.max(1e-9, hpt.to - hpt.from), 0, 1) : 0;
     const RRF = input.riverRaiseFold === true ? RIVER_RAISE_FOLD : typeof input.riverRaiseFold === 'number' ? input.riverRaiseFold : 0;
-    // Answers to hero's river bets (RIVER_ANSWER): a soft edge on the read's cut in the river solver (RAE), the turn
-    // solver's river subgames (TAE) and the lookahead's river (PAE). Where it is on, the made-hand floor is off.
+    // Answers to hero's river bets (RIVER_ANSWER, off: input.riverAnswer true, a number or an object turns it on): a soft
+    // edge on the read's cut in the river solver (RAE), the turn solver's river subgames (TAE) and the lookahead's river
+    // (PAE). Where it is on, the made-hand floor is off. Off (left out), each player's edge is still worked out for the
+    // hand log (stats.riverAns, on: false); false doesn't compute it.
+    const raOn = input.riverAnswer === true || typeof input.riverAnswer === 'number' || !!(input.riverAnswer && typeof input.riverAnswer === 'object');
     const RA = input.riverAnswer === false ? null : Object.assign({}, RIVER_ANSWER,
       typeof input.riverAnswer === 'number' ? { edge: input.riverAnswer } : input.riverAnswer && typeof input.riverAnswer === 'object' ? input.riverAnswer : {});
-    const RAE = RA && RA.edge > 0 ? RA.edge : 0, TAE = RAE && RA.turn !== false ? RAE : 0, PAE = RAE && RA.plan !== false ? RAE : 0;
+    const RAE = raOn && RA && RA.edge > 0 ? RA.edge : 0, TAE = RAE && RA.turn !== false ? RAE : 0, PAE = RAE && RA.plan !== false ? RAE : 0;
     const RMC0 = input.riverMadeCall === false ? 0 : typeof input.riverMadeCall === 'number' ? input.riverMadeCall : RIVER_MADE_CALL;
     const RMC = RAE ? 0 : RMC0;
     // The turn solver's river subgames: the same rule unless input.turnMadeCall is false.
@@ -6515,7 +6524,7 @@
         W, sampler: buildSampler(W), qCont, grid: rangeGrid(displayW, dead),
         vsRaise: CR || RRR ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise)) : null,
         // The player's own edge in answers to hero's river bets (RIVER_ANSWER.own), heads-up.
-        riverAns: RAE ? (stats.riverAns = riverEdgeOwn(o.tally && o.tally.rvAns, Object.assign({}, RA, { edge: RAE }))) : null,
+        riverAns: RA && RA.edge > 0 ? (stats.riverAns = Object.assign(riverEdgeOwn(o.tally && o.tally.rvAns, RA), { on: !!RAE })) : null,
       };
     });
 
@@ -7324,7 +7333,7 @@
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC, riverEdge: o.riverAns ? o.riverAns.edge : RAE,
+        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC, riverEdge: RAE && o.riverAns ? o.riverAns.edge : RAE,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending,
         // Hero checks first: the player's own check-bet tilt shapes their bets after the check (CHECK_BET_TILT.tree, off).
