@@ -1340,56 +1340,14 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   -51.6; a constant -50.5); 16 of 84 river picks change. Of 1,045 postflop decisions 122 picks change (turn 67 of 326);
   where Marwin played one side's pick, what came back minus each side's EV was -6.1 ± 2.5 (on) against -5.4 ± 2.5 (off),
   a tie. So it stays on. Files: /mnt/project-files/patio-solver/scripts/2026-11-11-ledger/ (rm-ledger.txt, rivermade/).
-- Answers to hero's river bets by a soft edge (v1.8.53, `RIVER_ANSWER` {edge 0.2, own 0.3, max 40}; off: `input.riverAnswer:
-  true` turns it on, a number turns it on and sets the edge, an object turns it on and replaces fields; `false` doesn't
-  compute the per-player edge): facing hero's river bet, the read's fixed strategy continues with sigmoid((q - cut) / edge),
-  q the hand's place in the read's range and cut the read's fold share at that size. That is edge 0.2 instead of 0.04,
-  with no made-hand floor (riverMadeCall / turnMadeCall / planMadeCall act only where it is off). It covers the river
-  solver, the turn solver's heads-up river subgames (`turn: false` leaves them out) and the lookahead's river
-  (`plan: false`). Multiway field solves use the group's 0.2.
-  - Per player (`riverEdgeOwn`): the tracker keeps each player's answers to hero's heads-up river bets and raises, made
-    when they had not bet the river (`tally.rvAns`, newest 40, out of decay, merged over linked ids by time). Each entry
-    holds c (the predictor's P(fold) then), y (fold) and q (a shown hand's place in the read's range before the answer,
-    scoreShow's `rq` on shows marked `hrb`). Stored hands fill it in once (`tagRiverAns`, `db.raTagged`).
-  - The edge is the MAP of ln(edge / 0.2) with prior sd 0.3. It uses the closed-form fold 1 - e (sp((1 - c) / e) -
-    sp(-c / e)) and a shown caller's likelihood sigmoid((q - c) / e). Advice reads carry `ra` {edge, n, ns, on} either way.
-  - Why (Marwin approved the test after the 3 Dec morning review, where Mark folded 10 of 12 river bets). All logs to 3
-    Dec: 178 heads-up river bets of hero's (frozen captures, re-solved). The friends folded hero's value bets 0.442 where
-    the read said 0.317 (z 3.0), mostly made hands the floor kept calling: where the floor bound hard, 0.500 folded
-    against 0.276 read, n 42. Shown callers sat lower in the read's range than a sharp cut allows.
-  - Fit, edge with or without a floor: in sample +8.1 nats on folds and +25.0 on shown callers. Fitted on the days before
-    each day and scored from 5 Nov (154 answers): +10.2 and +14.5; the edge fitted that way ends at 0.205.
-  - What didn't help: a floor at half strength or a soft floor scored less. Per-player fold offsets lost out of sample
-    (-0.7 to -2.9 nats), and so did a value/bluff term on hero's equity (-0.5 to -2.0); bots that never see hero's hand
-    show the same value-vs-bluff gap, so it is selection, not a read of hero. The per-player edge as built (the tracker's
-    lists in the captures) ties: own 0.15 / 0.3 / 0.5 / 1 gave +0.05 / -0.05 / -0.65 / -4.4 nats. At the end of the logs
-    Mark reads 0.18, Jagger 0.24.
-  - Log replay (live budget with 4,000 river iterations, mix off): the river solver's own fold at hero's size against
-    what happened gained +5.9 nats over 178 bets. Value bets +6.5 (predicted 0.369 against 0.315, folded 0.439); bluffs
-    -0.8 (0.395 against 0.370, folded 0.314, n 51).
-  - Picks that change kind: 119 of 714 river, 89 of them checks becoming bets (45 heads-up bluffs, 35 thin). Turn 122 of
-    1,018 and flop 152 of 1,596, mostly checks becoming bets through the lookahead's river.
-  - Simulator bots: `heroRiverWc` / `heroRiverCut` (bots.js, v17 knobs). The bots answer hero's river bet with their own
-    rule, sigmoid((made-hand percentile - 0.5 - cut shift by size) / wc), in place of v16r's sharp heroRiverAbs line.
-    Fitted on dump runs (run.js `RIVERBETDUMP`, bots.js `BOT_DUMP`; scripts/2026-12-03-riveranswer/fitbots.js) at wc
-    0.112, shifts [0.094, -0.024, -0.068]:
-    - folds by size 0.34 / 0.37 / 0.54 (friends 0.34 / 0.33 / 0.56);
-    - value 0.44 and bluffs 0.34 (friends 0.44 / 0.31);
-    - on the read's scale, best edge 0.16 with no floor, and the floor 6.2 nats behind (friends 6.9).
-  - Simulator result, live budget with `--river-iters 4000`, B on vs A `{"riverAnswer":false}`, 15 cloud chunks. Rule set
-    before the runs: on only if the habit tables pool above +1 SE and the plain ones not below -1 SE.
-    - Habit bots: heads-up +19.6 ± 32.8 (800 deals), 3-handed -25.4 ± 37.0 (600), 4-handed +53.6 ± 36.7 (600), pooled
-      +16.4 ± 20.4 (0.8 SE).
-    - Plain v16r: heads-up -32.8 ± 37.4, 4-handed -82.0 ± 46.3, pooled -52.2 ± 29.1 (-1.8 SE).
-    - So it is off.
-  - By first difference (habit / plain):
-    - river bets +2.9 ± 4.4 / -15.1 ± 7.0;
-    - turn bets heads-up +9.0 ± 8.7 / +7.8 ± 13.1;
-    - flop bets heads-up -5.6 ± 9.8 / -22.3 ± 14.3.
-  - Watch: friends' folds to hero's river bluffs (the river solver over-reads them on both rules). More shown river
-    callers per player in `rvAns` would let the per-player edge separate players. Files:
-    /mnt/project-files/patio-solver/sims/2026-12-03-riveranswer/ (CHUNKS.md, RESULTS.md, pool.js, firstdiff.js),
-    scripts/2026-12-03-riveranswer/ (README.md).
+- Tried and dropped (3 Dec): answers to hero's river bets by a soft edge (`RIVER_ANSWER`, edge 0.2 per player instead of
+  the read's 0.04 cut, no made-hand floor). Logs: friends folded hero's heads-up river value bets 0.442 where the read said
+  0.317 (z 3.0, 178 bets to 3 Dec). But on, it made the solver bluff and value-bet the river thinner (89 of 714 logged river
+  picks became bets), and the simulator (rule set before the runs) said no: bots given the habit +16.4 ± 20.4 (0.8 SE),
+  plain v16r -52.2 ± 29.1. Merged off in v1.8.53, then reverted at Marwin's request (3 Dec: "we are not bluffing ...
+  especially on the river, we are staying on .52"); the code (and the bots' `heroRiverWc` / `heroRiverCut` knobs) is on
+  the history of PR #152 (f6e1908, 8086cbf). Files: /mnt/project-files/patio-solver/sims/2026-12-03-riveranswer/
+  (RESULTS.md), scripts/2026-12-03-riveranswer/.
 - River raises read stronger (v1.8.19, `RIVER_RAISE_TILT` {tilt 0.3, street 5}; `input.riverRaiseTilt: false` turns it
   (since v1.8.40 replaced by the chips-in tilt below, unless `input.chipTilt: false`)
   off, a number sets the tilt): a river raise of any size (raise, check-raise, re-raise lines) adds 0.3 of strength tilt

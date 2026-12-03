@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.53
+// @version      1.8.52
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1103,23 +1103,12 @@ function ENGINE() {
       else if (Math.abs(W[j] - W[k]) <= 1e-12) same += W[j];
     }
     if (!(total > 0)) return null;
-    const out = {
+    return {
       top: Math.round(((above + same / 2) / total) * 1000) / 1000,
       lr: Math.round((W[k] / (total / live)) * 100) / 100,
       sq: Math.round(sq * 1000) / 1000,
       tl, nl, agg, v: FIT_VERSION,
     };
-    // A hand shown after it answered hero's heads-up river bet without folding (show.hrb, RIVER_ANSWER's per-player edge):
-    // its place by river strength in the read's range before that answer (their river action up to it: a check or
-    // nothing), as the river solver ranks the hands it answers with.
-    const ra = (show.actions || {}).river;
-    if (show.hrb && board.length >= 5 && typeof ra === 'string' && /^(check|call|raise)/.test(ra)) {
-      const acts = Object.assign({}, show.actions);
-      if (/^check/.test(ra)) acts.river = 'check'; else delete acts.river;
-      const Wp = buildRange(stats, acts, strengths, board, show.sizes, show.pfAggressor, show.position);
-      out.rq = Math.round(rangeQuantiles(Wp, strengths[5].hs)[k] * 1000) / 1000;
-    }
-    return out;
   }
 
   // Percentile of each valid combo's score among all valid combos (ties share the middle).
@@ -2742,59 +2731,6 @@ function ENGINE() {
   // Every heads-up caller shown had a hand beating 59%+ of all hands (second pair or better). Fit on those 30: the read's
   // rule AIC 43.5, the read with this floor at 0.55-0.6 31.7, folding exactly the hands under 0.55 26.8.
   const RIVER_MADE_CALL = 0.55;
-  // Answers to hero's river bets (v1.8.53, off: input.riverAnswer true turns it on, a number turns it on and sets the edge,
-  // an object turns it on and replaces fields): facing hero's river bet the read's fixed strategy continues with
-  // sigmoid((q - cut) / edge), q the hand's place in the read's range and cut the read's fold share at that size, with
-  // edge 0.2 instead of 0.04 and no made-hand floor (RIVER_MADE_CALL; riverMadeCall / turnMadeCall / planMadeCall only
-  // act where this is off). All logs to 3 Dec (178 heads-up river bets and raises of hero's, reads from earlier hands,
-  // re-solved on main): the friends fold made hands to hero's value bets far more than the floor allows (value bets
-  // folded 0.442, read 0.317, z 3.0) and call more bluffs than a sharp cut gives, and the hands that do call sit lower in
-  // the read's range than the sharp cut says. Folds and shown callers (101), over the read: +8.1 and +25.0 nats; fitted
-  // on the days before each day and scored from 5 Nov on (154 answers) +10.2 and +14.5 (the edge fitted that way ends
-  // at 0.205). A floor at half strength or a soft floor scores less on both. Per-player fold offsets on top of it lose
-  // out of sample (-0.7 to -2.9 nats at tau 0.3-0.8), and so does a per-player value/bluff term (-0.5 to -2.0); each
-  // player's own edge ties the group's (below). `turn: false` keeps the turn solver's river subgames on the old rule,
-  // `plan: false` the lookahead's. Log replay (frozen captures, live budget with 4,000 river iterations, mix off): the
-  // river solver's fold at hero's size +5.9 nats over the old rule (value bets +6.5, bluffs -0.8); 119 of 714 river picks
-  // change kind (89 checks become bets, half of them heads-up bluffs), 122 of 1,018 turn and 152 of 1,596 flop picks (mostly
-  // checks becoming bets through the lookahead's river). Off: simulator, v16r, B on vs A off, rule set before the runs (on
-  // only if bots given the friends' habit pool above +1 SE and the plain bots not below -1 SE): habit bots (heroRiverWc,
-  // heroRiverCut) heads-up, 3- and 4-handed +16.4 ± 20.4 over 2,000 deals, plain v16r -52.2 ± 29.1 over 1,000
-  // (sims/2026-12-03-riveranswer/).
-  const RIVER_ANSWER = { edge: 0.2, own: 0.3, max: 40 };
-  // Per player (RIVER_ANSWER.own, the prior sd of ln(edge / 0.2); 0 is the same edge for everyone): each player's edge is
-  // the MAP from their own answers to hero's heads-up river bets (tally.rvAns, newest `max`: c the read's fold then, y 1
-  // fold, q the shown hand's place in the read's range before the answer, scoreShow's rq). The read's places are spread
-  // evenly by weight, so with cut c and edge e the answer folds F = 1 - e (sp((1 - c) / e) - sp(-c / e)) (sp = softplus),
-  // and a shown hand that continued at place q has likelihood sigmoid((q - c) / e). All logs to 3 Dec, the lists as the
-  // tracker kept them at each decision (frozen captures), scored from 5 Nov (154 answers) against the group's 0.2: own 0.15
-  // / 0.3 / 0.5 / 1 +0.05 / -0.05 / -0.65 / -4.4 nats. So players don't differ much yet: 0.3 lets a player's own answers
-  // move their edge (Mark ends at 0.18 from his newest 40 answers, 20 of them shown; Jagger at 0.24 from 12) at no cost.
-  function riverAnswerFold(c, e) {
-    const sp = (x) => (x > 30 ? x : Math.log1p(Math.exp(x)));
-    return clamp(1 - e * (sp((1 - c) / e) - sp(-c / e)), 1e-4, 1 - 1e-4);
-  }
-  function riverEdgeOwn(list, RA) {
-    const R = Object.assign({}, RIVER_ANSWER, RA || {});
-    const base = R.edge, tau = R.own > 0 ? R.own : 0;
-    const L = (Array.isArray(list) ? list : []).filter((a) => a && a.c > 0 && a.c < 1).slice(-(R.max || 40));
-    let ns = 0;
-    for (const a of L) if (!a.y && a.q != null) ns++;
-    if (!tau || !L.length || !(base > 0)) return { edge: base, u: 0, n: L.length, ns };
-    let best = 0, bv = -Infinity;
-    for (let g = -40; g <= 40; g++) {
-      const u = g * 0.05, e = base * Math.exp(u);
-      let s = (-u * u) / (2 * tau * tau);
-      for (const a of L) {
-        const c = clamp(a.c, 0.01, 0.99);
-        if (a.y) s += Math.log(riverAnswerFold(c, e));
-        else if (a.q != null) s += Math.log(Math.max(1e-6, sigmoid((clamp(+a.q, 0, 1) - c) / e)));
-        else s += Math.log(1 - riverAnswerFold(c, e));
-      }
-      if (s > bv + 1e-12) { bv = s; best = u; }
-    }
-    return { edge: base * Math.exp(best), u: best, n: L.length, ns };
-  }
   // The tilt the table's shows ask for. hps (the tracker's heroPotShows): summed TILTS log-likelihoods (scoreShow's
   // tl) of shows after a flop the player did not bet or raise, by players who put 15bb+ in: `hi` in hero's pots, `ho`
   // in pots hero had left. The tilt that fits hero's pots is measured on top of the one that fits the rest (`base`,
@@ -2910,40 +2846,15 @@ function ENGINE() {
       const cum = new Float64Array(n + 1);
       for (let j = 0; j < n; j++) cum[j + 1] = cum[j] + (x[j] >= vCut ? 1 : x[j] < airCut ? pBluff : 0);
       // Fold rate by bet size on a 5%-of-pot grid, so the hot loop does no allocation.
-      const grid = new Float64Array(61), gridQ = new Float64Array(61);
+      const grid = new Float64Array(61);
       const aggScale = ctx.aggro ? clamp(o.stats.foldAfterAgg / Math.max(0.05, o.stats.foldToBet), 0.15, 1) : 1;
-      for (let g = 0; g <= 60; g++) grid[g] = q((gridQ[g] = aggScale * foldAtSize(o.stats, g * 0.05, s)));
+      for (let g = 0; g <= 60; g++) grid[g] = q(aggScale * foldAtSize(o.stats, g * 0.05, s));
       const callCut = (f) => grid[Math.min(60, Math.round(f * 20))];
       // Made hands call hero's river bets (ctx.madeCall, RIVER_MADE_CALL): river strengths here are each hand's share
       // of all hands on the board it beats, so against hero's bet they continue from min(read's cut, madeCall).
       const madeA = s === 5 && ctx.madeCall > 0 ? ctx.madeCall : 0;
       const heroCallCut = madeA ? (f) => Math.min(callCut(f), madeA) : callCut;
       const c0 = lowerBound(x, heroCallCut(HERO_BET));
-      // Or (ctx.riverEdge, RIVER_ANSWER) they answer hero's river bet as the river solver's read does: a hand at
-      // place r in the range (here the hands that got to this line) continues with sigmoid((r - cut) / edge), cut the
-      // read's fold share at that size. `soft(mass, cutQ)` gives the callers' running weight over x (for the equity
-      // against callers, the fold share and hero's value cut) and the chance a hand of strength h folds.
-      const ra = s === 5 && ctx.riverEdge > 0 ? ctx.riverEdge : 0;
-      const soft = (mass, cutQ, gq) => {
-        const cw = new Float64Array(n + 1);
-        let M = 0;
-        for (let j = 0; j < n; j++) M += mass(j);
-        if (!(M > 0)) return null;
-        let acc = 0;
-        for (let j = 0; j < n; j++) { const w = mass(j); cw[j + 1] = cw[j] + (w > 0 ? w * sigmoid(((acc + w / 2) / M - cutQ) / ra) : 0); acc += w; }
-        const C = cw[n];
-        let jv = 0;
-        while (jv < n && cw[jv] < 0.55 * C) jv++;
-        return {
-          foldHero: 1 - C / M,
-          valueCut: C > 0 ? x[Math.min(n - 1, jv)] : 2,
-          eqVsCall: (h) => (C > 0 ? cw[lb(h)] / C : 1),
-          fold: (r, f) => 1 - sigmoid((r - gq[Math.min(60, Math.round(f * 20))]) / ra),
-        };
-      };
-      const sr = ra ? soft(() => 1, gridQ[Math.min(60, Math.round(HERO_BET * 20))], gridQ) : null;
-      // (r(h) = (lb(h) + 0.5) / n here: the hands below it plus half of one, as rangeQuantiles places a hand.)
-      const heroFold = sr ? (h, f, rng) => rng() < sr.fold((lb(h) + 0.5) / n, f) : null;
       // After they check a later street of the lookahead and face hero's bet, the answer comes from
       // the hands that checked (below vCut, less the bluffs that bet instead), at the read's
       // after-check fold rate (stats.line, #47). Cutting the whole street's range there instead made
@@ -2961,8 +2872,8 @@ function ENGINE() {
           return x[clamp(Math.floor(idx), 0, n - 1)];
         };
         const kf = (o.stats.line && o.stats.line.checkedFold) || 1;
-        const g2 = new Float64Array(61), g2Q = new Float64Array(61);
-        for (let g = 0; g <= 60; g++) g2[g] = qc((g2Q[g] = oddsScale(aggScale * foldAtSize(o.stats, g * 0.05, s), kf)));
+        const g2 = new Float64Array(61);
+        for (let g = 0; g <= 60; g++) g2[g] = qc(oddsScale(aggScale * foldAtSize(o.stats, g * 0.05, s), kf));
         const cut0 = (f) => g2[Math.min(60, Math.round(f * 20))];
         // Only hero bets into a checked later street of the heads-up lookahead, so the made-hand floor goes in here.
         const cut = madeA ? (f) => Math.min(cut0(f), madeA) : cut0;
@@ -2976,17 +2887,6 @@ function ENGINE() {
           valueCut: c < V ? x[c + Math.floor(0.55 * (V - 1 - c))] : vCut,
           eqVsCall: (h) => (c < V ? clamp((lb(h) - c) / (V - c), 0, 1) : 1),
         };
-        // Soft answers (ctx.riverEdge): places within the checked hands (weight keepA below airCut, 1 up to vCut).
-        const sc = ra && Wc > 0 ? soft((j) => (j < A ? keepA : j < V ? 1 : 0), g2Q[Math.min(60, Math.round(HERO_BET * 20))], g2Q) : null;
-        if (sc) {
-          chk.foldHero = sc.foldHero;
-          chk.valueCut = sc.valueCut;
-          chk.eqVsCall = sc.eqVsCall;
-          chk.heroFold = (h, f, rng) => {
-            const L = lb(h), w = L < A ? keepA : L < V ? 1 : 0;
-            return rng() < sc.fold((keepA * Math.min(L, A) + Math.max(0, Math.min(L, V) - A) + w / 2) / Wc, f);
-          };
-        }
         return chk;
       };
       // Raises: value raises from the top of their range, plus a few bluff-raises.
@@ -3002,11 +2902,11 @@ function ENGINE() {
         eqVsRaise: (h) => (cumR[n] > 0 ? cumR[lb(h)] / cumR[n] : 1),
         vCut, airCut, pBluff,
         betFrac: o.stats.betSize,
-        foldHero: sr ? sr.foldHero : madeA ? Math.min(aggScale * foldAtSize(o.stats, HERO_BET, s), lb(madeA) / n) : aggScale * foldAtSize(o.stats, HERO_BET, s),
-        callCut, heroCallCut, checked, heroFold,
+        foldHero: madeA ? Math.min(aggScale * foldAtSize(o.stats, HERO_BET, s), lb(madeA) / n) : aggScale * foldAtSize(o.stats, HERO_BET, s),
+        callCut, heroCallCut, checked,
         // Hero value-bets when it beats 55% of the hands that would call.
-        valueCut: sr ? sr.valueCut : c0 < n ? x[c0 + Math.floor(0.55 * (n - 1 - c0))] : 2,
-        eqVsCall: sr ? sr.eqVsCall : (h) => (c0 < n ? Math.max(0, lb(h) - c0) / (n - c0) : 1),
+        valueCut: c0 < n ? x[c0 + Math.floor(0.55 * (n - 1 - c0))] : 2,
+        eqVsCall: (h) => (c0 < n ? Math.max(0, lb(h) - c0) / (n - c0) : 1),
         eqVsBet: (h) => (cum[n] > 0 ? cum[lb(h)] / cum[n] : 1),
         eqAll: (h) => lb(h) / n,
       };
@@ -3859,9 +3759,8 @@ function ENGINE() {
             // They bet inside the tree: value hands continue, bluffs mostly fold.
             pCont = q >= 1 - bf * vrB ? 1 : q < bf * (1 - vrB) ? 0.1 : 0.5;
           } else {
-            // Facing hero's bet: with a soft edge (cfg.riverEdge, RIVER_ANSWER), else made hands call whatever the
-            // read's cut (RIVER_MADE_CALL).
-            pCont = sigmoid((q - foldCut) / (cfg.riverEdge > 0 ? cfg.riverEdge : 0.04));
+            pCont = sigmoid((q - foldCut) / 0.04);
+            // Facing hero's bet, made hands call whatever the read's cut (RIVER_MADE_CALL).
             if (qAll) pCont = 1 - (1 - pCont) * sigmoid((cfg.madeCall - qAll[idx[i]]) / 0.03);
           }
           // A short raise folds no more of the range than a bet of the same price would: an all-in for a chip
@@ -4431,9 +4330,8 @@ function ENGINE() {
           else {
             // Facing hero's turn bet: by answer strength (qr, RESP_DRAW).
             if (qr) qi = qr[i];
-            // Facing hero's river bet: a soft edge (cfg.riverEdge, RIVER_ANSWER), else made hands call whatever the
-            // read's cut (RIVER_MADE_CALL).
-            pCont = sigmoid((qi - foldQ) / (n5 === 5 && cfg.riverEdge > 0 ? cfg.riverEdge : 0.04));
+            pCont = sigmoid((qi - foldQ) / 0.04);
+            // Facing hero's river bet, made hands call whatever the read's cut (RIVER_MADE_CALL).
             if (abs) pCont = 1 - (1 - pCont) * sigmoid((cfg.madeCall - abs[i]) / 0.03);
           }
           // A short raise (an all-in a chip over the call) folds no more of the range than a bet of that price.
@@ -6324,20 +6222,11 @@ function ENGINE() {
     const heroPotRamp = hpt && street > 0 && street >= (hpt.street || 3)
       ? clamp(((+input.pot || 0) / Math.max(1e-9, bigBlind) - hpt.from) / Math.max(1e-9, hpt.to - hpt.from), 0, 1) : 0;
     const RRF = input.riverRaiseFold === true ? RIVER_RAISE_FOLD : typeof input.riverRaiseFold === 'number' ? input.riverRaiseFold : 0;
-    // Answers to hero's river bets (RIVER_ANSWER, off: input.riverAnswer true, a number or an object turns it on): a soft
-    // edge on the read's cut in the river solver (RAE), the turn solver's river subgames (TAE) and the lookahead's river
-    // (PAE). Where it is on, the made-hand floor is off. Off (left out), each player's edge is still worked out for the
-    // hand log (stats.riverAns, on: false); false doesn't compute it.
-    const raOn = input.riverAnswer === true || typeof input.riverAnswer === 'number' || !!(input.riverAnswer && typeof input.riverAnswer === 'object');
-    const RA = input.riverAnswer === false ? null : Object.assign({}, RIVER_ANSWER,
-      typeof input.riverAnswer === 'number' ? { edge: input.riverAnswer } : input.riverAnswer && typeof input.riverAnswer === 'object' ? input.riverAnswer : {});
-    const RAE = raOn && RA && RA.edge > 0 ? RA.edge : 0, TAE = RAE && RA.turn !== false ? RAE : 0, PAE = RAE && RA.plan !== false ? RAE : 0;
-    const RMC0 = input.riverMadeCall === false ? 0 : typeof input.riverMadeCall === 'number' ? input.riverMadeCall : RIVER_MADE_CALL;
-    const RMC = RAE ? 0 : RMC0;
+    const RMC = input.riverMadeCall === false ? 0 : typeof input.riverMadeCall === 'number' ? input.riverMadeCall : RIVER_MADE_CALL;
     // The turn solver's river subgames: the same rule unless input.turnMadeCall is false.
-    const TMC = TAE || input.turnMadeCall === false ? 0 : RMC0;
+    const TMC = input.turnMadeCall === false ? 0 : RMC;
     // And the Monte Carlo's lookahead (plans for the flop and the turn), unless input.planMadeCall is false.
-    const PMC = PAE || input.planMadeCall === false ? 0 : RMC0;
+    const PMC = input.planMadeCall === false ? 0 : RMC;
     // Draw weight in answers to hero's flop and turn bets (RESP_DRAW), off until the simulator has judged it:
     // input.respDraw true turns it on, a number sets the weight (1 = ehs, as when off).
     const RD = input.respDraw === true ? RESP_DRAW : typeof input.respDraw === 'number' ? input.respDraw : 1;
@@ -6539,8 +6428,6 @@ function ENGINE() {
         aggroFold: AGGRO_FOLD === 'none' ? false : street > 0 && ['flop', 'turn', 'river'].some((n) => /bet|raise/.test(actions[n] || '')) && !(AGGRO_FOLD === 'unacted' && now === 'check'),
         W, sampler: buildSampler(W), qCont, grid: rangeGrid(displayW, dead),
         vsRaise: CR || RRR ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise)) : null,
-        // The player's own edge in answers to hero's river bets (RIVER_ANSWER.own), heads-up.
-        riverAns: RA && RA.edge > 0 ? (stats.riverAns = Object.assign(riverEdgeOwn(o.tally && o.tally.rvAns, RA), { on: !!RAE })) : null,
       };
     });
 
@@ -6879,7 +6766,7 @@ function ENGINE() {
         st.foldShift = (VARIANTS[v].foldShift || 0) + (opps[i].stats.foldShift || 0);
         plans[key] = makePlan({ stats: st, sampler: opps[i].sampler },
           { street, dead, current, runouts, seed: (seed ^ (0x5bd1e995 + i * 7919)) >>> 0, samples: input.planSamples, aggro: opps[i].aggroFold,
-            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, riverEdge: PAE && opps[i].riverAns ? opps[i].riverAns.edge : PAE, resp: respNow, initiative: INIT, heroIP: heroIPvs[i] });
+            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, resp: respNow, initiative: INIT, heroIP: heroIPvs[i] });
       }
       return plans[key];
     }
@@ -6925,7 +6812,7 @@ function ENGINE() {
           const bluff = !value && s === 5 && c.eqVsCall(sh) < 0.2 && c.foldHero * P - (1 - c.foldHero) * B > 0.05 * P;
           if (!value && !bluff) return 'check';
           const raises = left > B && (so >= t.rCut || (so < t.airCut && rng() < t.pBluffR));
-          if (!raises && (c.heroFold ? c.heroFold(so, B / P, rng) : so < (c.heroCallCut || c.callCut)(B / P))) return 'won';
+          if (!raises && so < (c.heroCallCut || c.callCut)(B / P)) return 'won';
           if (raises) {
             raisedNow = true;
             const R = Math.min(left, roundChips(B + (P + 2 * B), bigBlind));
@@ -6980,13 +6867,8 @@ function ENGINE() {
     // chance against every live range beats the price. When hero checked and opponents are
     // still to act, the current street is played first, so checking isn't a free card.
     // Once a single opponent is left, the heads-up playout (with river bluffs) takes over.
-    // Whether an opponent continues against a bet of f x the pot: hero's river bets get the soft answer (heroFold,
-    // RIVER_ANSWER) or the made-hand floor (heroCallCut).
-    const respCont = (t, chk, heroBet, so, f, rng) => {
-      const c = chk ? t.checked() : t;
-      if (heroBet && c.heroFold) return !c.heroFold(so, f, rng);
-      return so >= (heroBet && c.heroCallCut ? c.heroCallCut : c.callCut)(f);
-    };
+    // The cut an opponent continues from against a bet: hero's bets get the made-hand floor (heroCallCut).
+    const respCut = (t, chk, heroBet) => { const c = chk ? t.checked() : t; return heroBet && c.heroCallCut ? c.heroCallCut : c.callCut; };
     const multiAlive = new Uint8Array(opps.length);
     const multiState = new Uint8Array(opps.length); // 0 checked/unknown, 1 bet, 2 called, 3 raised
     const multiPut = new Float64Array(opps.length);
@@ -7092,7 +6974,7 @@ function ENGINE() {
               if (raiser === -2 && so >= t.rCut && left > B) {
                 R = Math.min(left + heroPut, roundChips(B + (P + B), bigBlind));
                 raiser = a; multiState[a] = 3; P += R - multiPut[a]; multiPut[a] = R;
-              } else if (raiser === -2 ? respCont(t, laChecked && s !== street && multiLine[a] === LINE_CHECK, bettor === HERO, so, B / Math.max(1, P - B), rng) : so >= t.raiseCallCut) {
+              } else if (raiser === -2 ? so >= respCut(t, laChecked && s !== street && multiLine[a] === LINE_CHECK, bettor === HERO)(B / Math.max(1, P - B)) : so >= t.raiseCallCut) {
                 P += target - multiPut[a]; multiPut[a] = target; if (multiState[a] !== 1) multiState[a] = 2;
               } else multiAlive[a] = 0;
             }
@@ -7349,7 +7231,7 @@ function ENGINE() {
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC, riverEdge: RAE && o.riverAns ? o.riverAns.edge : RAE,
+        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending,
         // Hero checks first: the player's own check-bet tilt shapes their bets after the check (CHECK_BET_TILT.tree, off).
@@ -7370,7 +7252,7 @@ function ENGINE() {
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, riverEdge: TAE && o.riverAns ? o.riverAns.edge : TAE, respDraw: RD,
+        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, respDraw: RD,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
@@ -7396,7 +7278,7 @@ function ENGINE() {
         const ts = turnSolve({ raisePrice: input.raisePrice !== false,
           board, heroCombo, strengths4: strengths[4], bigBlind, heroW, oppW: field.W,
           oppStats: fieldStats(opps.map((x) => x.stats), o.stats, opps.map((x) => x.statsHU || x.stats)), p: Math.min(...opps.map((x) => x.stats.exploitWeight)),
-          aggScale: opps.some((x) => x.aggroFold) ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, riverEdge: TAE, respDraw: RD,
+          aggScale: opps.some((x) => x.aggroFold) ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, respDraw: RD,
           pot: potWin, toCall, stack: mwStackF,
           heroFirst: toCall <= 0 && opps.some((x) => x.pending), heroIP: inPosition,
           iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
@@ -7495,7 +7377,7 @@ function ENGINE() {
             return none < 1 ? Math.max(1, sum / (1 - none)) : 1;
           },
           p: Math.min(...opps.map((x) => x.stats.exploitWeight)),
-          aggScale: opps.some((x) => x.aggroFold) ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC, riverEdge: RAE,
+          aggScale: opps.some((x) => x.aggroFold) ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC,
           pot: potWin, toCall, stack: mwStackF,
           heroFirst: toCall <= 0 && opps.some((x) => x.pending),
           iterations: input.riverIterations,
@@ -7991,7 +7873,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, RIVER_ANSWER, riverEdgeOwn, riverAnswerFold, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -8042,7 +7924,6 @@ ENGINE();
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
   const MAX_PF_RECENT = 60;
-  const MAX_RIVER_ANS = 40;
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -8052,7 +7933,7 @@ ENGINE();
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -8123,10 +8004,6 @@ ENGINE();
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
-      // Answers to hero's heads-up river bets (v1.8.53, RIVER_ANSWER's per-player edge): { c: the read's P(fold) then, y: 1
-      // folded, q: the shown hand's place in the read's range before the answer (scoreShow's rq; none if not shown), t:
-      // time }. Newest MAX_RIVER_ANS.
-      rvAns: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -8156,7 +8033,7 @@ ENGINE();
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -8202,10 +8079,6 @@ ENGINE();
     for (const t of list) for (const a of t.pfRecent || []) pr.push(a);
     pr.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.pfRecent = pr.slice(-MAX_PF_RECENT);
-    const ra = [];
-    for (const t of list) for (const a of t.rvAns || []) ra.push(a);
-    ra.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
-    out.rvAns = ra.slice(-MAX_RIVER_ANS);
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -8799,10 +8672,6 @@ ENGINE();
       let potBefore = 0;
       for (const x of Object.values(h.players)) potBefore += x.total;
       const facing = Math.max(0, h.currentBet - p.stageBet);
-      // Who made the street's last bet or raise before this action, and whether this player had bet or raised it
-      // (answers to hero's river bets, tally.rvAns).
-      const aggBefore = h.streetAgg && h.streetAgg.st === street ? h.streetAgg.id : null;
-      const hadAgg = !!(key && p.seq[key].some((k) => k === 'bet' || k === 'raise'));
       // Three or more players still in when they act.
       const multiway = Object.values(h.players).filter((x) => !x.folded).length >= 3;
       h.currentBetBefore = h.currentBet;
@@ -8811,7 +8680,6 @@ ENGINE();
         if (street === 0) kind = h.preRaises >= 1 ? '3bet' : 'raise';
         else kind = h.currentBet > 0 ? 'raise' : 'bet';
       }
-      if (street > 0 && (kind === 'bet' || kind === 'raise')) h.streetAgg = { st: street, id: p.id };
       p.stageBet += added;
       p.total += added;
       if (p.stageBet > h.currentBet) h.currentBet = p.stageBet;
@@ -8834,11 +8702,6 @@ ENGINE();
           const rd = this.scorePrediction(r.tally, Object.assign(d, { pos: this.posGroup(p.id) }), this.readTally(p.auth));
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
-          // An answer to hero's heads-up river bet or raise, by a player who had not bet or raised the river, with the read's
-          // P(fold) before it (RIVER_ANSWER's per-player edge); a shown hand adds its place in the read's range (onReveal).
-          if (d.kind === 'face' && rd && street === 5 && !multiway && aggBefore != null && aggBefore === this.heroId() && !hadAgg && !p.rvAns) {
-            p.rvAns = PatioTracker.addRiverAns(r.tally, rd, kind === 'fold', this.now());
-          }
         }
       }
       if (r) this.extraStats(p, r.tally, kind, facing, key);
@@ -9431,75 +9294,6 @@ ENGINE();
       return n;
     }
 
-    // Answers to hero's heads-up river bets from hands stored before v1.8.53 (tally.rvAns, RIVER_ANSWER's per-player
-    // edge), oldest first, each with the current read's P(fold) (as tagBetRecent: the read at the time isn't stored) and,
-    // for a hand shown at the end, its place in the current read's range before the answer (its show, matched like
-    // tagCheckBet, scored again with `hrb`). Needs the predictor (and the scorer for the places). Meant to run once, before
-    // any hand of this version. Returns how many were added.
-    tagRiverAns(entries) {
-      if (!this.predictor) return 0;
-      const seen = this.db.seen || {};
-      const idFor = (name, t, raw) => {
-        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
-        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
-        if (ids.length === 1) return ids[0];
-        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
-        return at.length === 1 ? at[0] : null;
-      };
-      const ckey = (cards) => cards.slice().sort().join(',');
-      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && Array.isArray(e.board) && e.board.length >= 5)
-        .sort((a, b) => (a.t || 0) - (b.t || 0));
-      let n = 0;
-      for (const e of list) {
-        const hero = e.players.find((x) => x && x.hero);
-        if (!hero) continue;
-        const log = e.log.filter((x) => x && x.act);
-        const live = new Set(e.players.filter((x) => x).map((x) => x.name));
-        const aggLine = {}, riverAgg = {}, done = {};
-        let agg = null;
-        log.forEach((x, i) => {
-          const isAgg = x.act === 'bet' || x.act === 'raise';
-          if (x.st === 'river' && !x.hero && x.facing > 0 && agg === hero.name && live.size === 2 && !riverAgg[x.who] && !done[x.who] &&
-              (x.act === 'fold' || x.act === 'call' || x.act === 'raise')) {
-            done[x.who] = true;
-            const id = idFor(x.who, e.t || 0, e.raw);
-            const r = id && this.db.players[id];
-            if (r) {
-              const before = log.slice(0, i).filter((y) => y.st === 'river' && y.who === x.who);
-              const d = { kind: 'face', n: 5, out: x.act, frac: x.facing / Math.max(1, (x.pot || 0) - x.facing), aggLine: !!aggLine[x.who], mw: false,
-                reraised: log.slice(0, i).some((y) => y.st === 'pre' && y.who === x.who && /^\dbet$/.test(y.act)),
-                checked: before.length ? (before[0].act === 'check' ? true : null) : false };
-              try {
-                const read = this.readTally(id) || r.tally || blankTally();
-                const rd = this.predictor(read, d)[0];
-                const a = PatioTracker.addRiverAns(r.tally || (r.tally = blankTally()), rd, x.act === 'fold', (e.t || 0) + i);
-                if (a) {
-                  n++;
-                  const ep = x.act !== 'fold' && e.players.find((y) => y && y.name === x.who && Array.isArray(y.shown) && y.shown.length === 2);
-                  // Its show: the same cards on the same board with a river line that answered a bet (the one nearest in
-                  // time if the same cards were shown there more than once).
-                  const near = (y) => Math.abs((y.at || 0) - (e.t || 0));
-                  const sh = ep && ((r.tally && r.tally.shows) || []).filter((y) => y && !y.folded && Array.isArray(y.cards) && y.cards.length === 2 &&
-                    ckey(y.cards) === ckey(ep.shown) && Array.isArray(y.board) && y.board.length >= 5 && y.board.every((c, j) => e.board[j] === c) &&
-                    /^(check|call|raise)/.test((y.actions && y.actions.river) || '')).sort((u, v) => near(u) - near(v))[0];
-                  if (sh && this.scorer) {
-                    sh.hrb = 1;
-                    const fit = this.scorer(sh, read);
-                    if (fit && fit.rq != null) a.q = fit.rq;
-                  }
-                }
-              } catch (err) { /* optional */ }
-            }
-          }
-          if (x.act === 'fold') live.delete(x.who);
-          if (x.st !== 'pre' && isAgg) { agg = x.who; aggLine[x.who] = true; if (x.st === 'river') riverAgg[x.who] = true; }
-          // A new street: nobody's bet in yet.
-          if (i + 1 < log.length && log[i + 1].st !== x.st) agg = null;
-        });
-      }
-      return n;
-    }
-
     // More tendencies, counted before this action updates the hand state:
     // limps, fold to 3-bet, donk bets, check-raises, and how long they take for each kind of action.
     extraStats(p, t, kind, facing, key) {
@@ -9669,9 +9463,6 @@ ENGINE();
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
           pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
-          // v1.8.53: the player's own edge in answers to hero's river bets (RIVER_ANSWER), the answers and shown hands it
-          // rests on.
-          ra: o.stats.riverAns ? { edge: Math.round(o.stats.riverAns.edge * 1000) / 1000, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns, on: !!o.stats.riverAns.on } : undefined,
           certainty: o.stats.certainty != null ? r2(o.stats.certainty) : undefined,
         }));
       }
@@ -9752,12 +9543,8 @@ ENGINE();
       };
       // How well the range we would have put them on matches what they showed.
       // Folded hands are kept (bets before the fold were bluffs) but not scored against a range.
-      // It answered hero's heads-up river bet without folding: the fit adds its place in the read's range before the answer
-      // (rq), kept with the answer (tally.rvAns, RIVER_ANSWER's per-player edge).
-      if (!p.folded && p.rvAns && !p.rvAns.y) show.hrb = 1;
       if (p.folded) show.folded = true;
       else if (this.scorer) { try { show.fit = this.scorer(show, this.readTally(p.auth)); } catch (e) { /* scoring is optional */ } }
-      if (show.hrb && show.fit && show.fit.rq != null) p.rvAns.q = show.fit.rq;
       r.tally.shows.push(show);
       // Hand log: how well this read fit, and the player's running accuracy.
       if (show.fit) {
@@ -9830,18 +9617,6 @@ ENGINE();
       const R = (x) => Math.round((x / s) * 10000) / 10000;
       t.pfRecent.push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
       if (t.pfRecent.length > MAX_PF_RECENT) t.pfRecent.splice(0, t.pfRecent.length - MAX_PF_RECENT);
-    }
-
-    // An answer to hero's heads-up river bet (tally.rvAns, RIVER_ANSWER): the read's probabilities `rd` ({ fold, call,
-    // raise }), whether they folded, and when. Returns the entry (its `q` is filled in if the hand is shown).
-    static addRiverAns(t, rd, fold, time) {
-      const f = Math.max(0, rd.fold || 0), s = f + Math.max(0, rd.call || 0) + Math.max(0, rd.raise || 0);
-      if (!(s > 0)) return null;
-      if (!t.rvAns) t.rvAns = [];
-      const a = { c: Math.round((f / s) * 10000) / 10000, y: fold ? 1 : 0, t: time || 0 };
-      t.rvAns.push(a);
-      if (t.rvAns.length > MAX_RIVER_ANS) t.rvAns.splice(0, t.rvAns.length - MAX_RIVER_ANS);
-      return a;
     }
 
     static addBetRecent(t, rd, bet, time) {
@@ -10054,7 +9829,7 @@ ENGINE();
   // hand from the first one that differs on goes back to where it stood before it, and the hands from there that stay
   // in are replayed. Every count shrinks by the same factor each hand (DECAY) and what a hand adds to it depends only on
   // its events, so a count then = (count now - what those hands added, replayed from zero) / the shrink they applied,
-  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, rvAns; newest kept) lose the entries those hands added at
+  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent; newest kept) lose the entries those hands added at
   // their end, and get back the older ones they pushed out of a full list from the stored hands before. The read's own
   // accuracy (pred.read / pred.pop) is what the read predicted at the time, so it is matched by replaying the same hands
   // from the state then with the reads as they were, until the replay ends where the reads are now.
@@ -10069,7 +9844,7 @@ ENGINE();
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'rvAns'];
+    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent'];
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -10128,7 +9903,7 @@ ENGINE();
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, rvAns: MAX_RIVER_ANS };
+    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT };
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;
@@ -10526,7 +10301,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.53";
+var PATIO_VERSION = "1.8.52";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -10561,8 +10336,7 @@ function slim(r) {
           chipTilt: o.stats.chipTilt ? { tilt: o.stats.chipTilt.tilt, slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
           vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
           betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
-          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
-          riverAns: o.stats.riverAns ? { edge: o.stats.riverAns.edge, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns, on: !!o.stats.riverAns.on } : undefined
+          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined
         },
         topClasses: o.grid.topClasses.slice(0, 8).map(function (c) { return c.name; }),
         heroVs: o.heroVs, foldToBest: o.foldToBest, summary: o.summary || '', bluffChance: o.bluffChance
@@ -11663,7 +11437,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.raTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -11675,7 +11449,6 @@ function slim(r) {
       if (!d.brTagged) { tracker.tagBetRecent(hands); d.brTagged = 1; }
       if (!d.stTagged) { tracker.tagShowTimes(hands); d.stTagged = 1; }
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
-      if (!d.raTagged) { tracker.tagRiverAns(hands); d.raTagged = 1; }
       saveDb(true);
     });
   }
