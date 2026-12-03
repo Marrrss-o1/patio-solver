@@ -321,6 +321,12 @@ const HOME_DEFAULT = {
   potCall: 0,
   heroRiverAbs: 0, heroRiverW: 0.02, heroRiverHU: 0,   // v9: answers to hero's river bets by absolute strength (0: off)
   heroRiverFloor: 0,   // v13: 1 = heroRiverAbs is a floor only (made hands call; the rest answer as read)
+  // v17 (3 Dec; 0 / null: off): with heroRiverAbs 0, answers to hero's first river bet use the bot's own rule with
+  // softness heroRiverWc instead of wc and the cut moved by heroRiverCut[size] (under 45%, 45-85%, 85%+ of the pot).
+  // All logs to 3 Dec (178 heads-up answers): the friends' made hands fold to hero's value bets far more than the
+  // absolute-strength rule allows, and the hands that call sit lower in the read's range than a sharp cut says (the read
+  // with a soft edge of 0.2 and no made-hand floor fits best; engine RIVER_ANSWER).
+  heroRiverWc: 0, heroRiverCut: null,
   jam: 0, jamK: 1.52, jamTop: 0.7, jamMax: 0.3,        // v10: wide all-in re-raises over one raise, by stack depth (0: off)
   heroHuCut: 0,                                       // v11: heads-up flop and turn answers to hero's bets fold more (0: off)
   leadHu: null,                                       // v12: [flop, turn] scale on heads-up leads into the aggressor (null: off)
@@ -560,6 +566,14 @@ function homeBot(params) {
         const shift = P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0;
         abs = sig((hp - P.heroRiverAbs - shift) / (P.heroRiverW || 0.02));
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
+      } else if (P.heroRiverWc && v.street === 5 && byHero && first) {
+        // v17: the bot's own rule, softer, with its own cut shift by size; the commitment habit (above) on the new answer.
+        const sh = P.heroRiverCut && bkt >= 0 ? P.heroRiverCut[bkt] || 0 : 0;
+        pCont = sig((hpC - tc - sh) / P.heroRiverWc);
+        if (P.commit && v.put > 0) {
+          const c = v.put / Math.max(1e-9, v.put + v.stack), fo = clamp(1 - pCont, 1e-4, 1 - 1e-4), m = Math.exp(P.commit * c);
+          pCont = 1 - (fo * m) / (fo * m + 1 - fo);
+        }
       }
       const reR = P.reRaise !== 1 && (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise') ? P.reRaise : 1;
       const pRv = v.raises < 4 ? Math.min(pCont, reR * P.raiseProb * sig((hpC - (P.raise[si] + P.mw * k)) / (P.w * 0.6))) : 0;

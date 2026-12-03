@@ -254,8 +254,25 @@ function playBlock(cfg, block) {
             }
           };
         }
+        // Env RIVERBETDUMP=<file>: every heads-up river bet of hero's with nothing to call, with the solver input (copied
+        // when taken), every seat's hole cards and the hand's log afterwards (the bot's answer), one JSON line each, for
+        // fitting how the bots answer hero's river bets against the solver's read of them (bots.js heroRiverWc).
+        const bdump = process.env.RIVERBETDUMP && hero.tracker ? [] : null;
+        if (bdump) {
+          const prev = diag || rdump ? hero.onDecision : null;
+          hero.onDecision = (vw, input, res) => {
+            if (prev) prev(vw, input, res);
+            if (vw.street === 5 && !(input.toCall > 0) && input.opponents.length === 1 && res.best && (res.best.kind === 'bet' || res.best.kind === 'allin'))
+              bdump.push({ v: v.name, d, rot, input: JSON.parse(JSON.stringify(input)), best: { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev },
+                eq: res.equity ? res.equity.share : null, hands: dl.hands, names: NAMES.slice(0, n) });
+          };
+        }
         const res = playHand(Object.assign({ n, stacks, sb: cfg.sb, bb: cfg.bb, seats: [hero].concat(botSets[vi]), hero: 0, names: NAMES, uidBase: 1000 + rot * 100,
           aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, emit: hero.onEvent ? (ev, data, snapFn) => hero.onEvent(ev, data, snapFn) : null, watchers: watchersOf(botSets[vi]) }, dl));
+        if (bdump && bdump.length) {
+          const hist = hero.tracker.db.history || [], last = hist[hist.length - 1];
+          for (const x of bdump) { x.log = last ? last.log : null; x.board = last ? last.board : null; fs.appendFileSync(process.env.RIVERBETDUMP, JSON.stringify(x) + '\n'); }
+        }
         if (rdump && rdump.length) {
           const hist = hero.tracker.db.history || [], last = hist[hist.length - 1];
           for (const x of rdump) { x.log = last ? last.log : null; x.board = last ? last.board : null; x.net = res.net; fs.appendFileSync(process.env.RIVERDUMP, JSON.stringify(x) + '\n'); }
