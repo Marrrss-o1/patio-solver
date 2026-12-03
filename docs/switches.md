@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; riverAnswer, off, in v1.8.53). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52). Update a row
 when its switch changes.
 
 Columns:
@@ -64,7 +64,6 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | `mwBetFold` | off (was odds x2, per player; replaced by mwBetSlope) | v1.8.28 (v1.8.29); off since v1.8.42 | on: logs to 5 Nov, everyone-folds at 40%+ pot 0.28 to 0.47 predicted, 0.47 done (n 34). Off: the 28 such bets after the merge (6-11 Nov) folded 0.21, read 0.38 on, 0.20 off (-17.1 against -15.0); sim on v15r, off vs on, about -0.2 ± 13.8 | friends folding to your big multiway bets as often as before 6 Nov |
 | `mwBetSlope` (first answers to hero's opening bets into 2+ players fold more by size, more into 3+, per player) | on (slope 0.35, slope3 0.61, from 40% of the pot) | v1.8.52 | logs: 265 bets to 2 Dec, read on target under 40%, gap grows with size and into 3+ players (everyone folded to pot-size+ bets into 3+ 7 of 8, read 0.19); in order +5.6 nats over main; sim on bots given the habit (cutFirstK) +27.8 ± 16.3, plain v16r -18.6 ± 23.4 | friends calling your big bets into 3+ players (the per-player multiplier follows each one's answers) |
 | `riverMadeCall` (`turnMadeCall`, `planMadeCall`) | 0.55 | v1.8.19 | logs: hero's heads-up river bets -21.8 to -13.5 (n 30); sim on bots with the habit +31 ± 13 | |
-| `riverAnswer` (hero's river bets answered with a soft edge on the read's cut, no made-hand floor, each player's own edge) | off (edge 0.2, own 0.3) | v1.8.53, off | logs: 178 heads-up river bets to 3 Dec, value bets folded 0.442, read 0.317 (z 3.0); fitted on the days before each day +10.2 / +14.5 nats on folds / shown callers; the river solver's fold at hero's size +5.9 nats. Sim (rule set before): bots given the habit +16.4 ± 20.4 (0.8 SE, needed +1), plain v16r -52.2 ± 29.1 (-1.8 SE) | friends' river folds to your bluffs matching the read (the log replay over-reads them: 0.395 vs 0.314, n 51), or bots that fold your river bluffs as the friends do and still win with it on |
 | `checkLine` | on | #47 | logs: face log-loss 0.895 to 0.877; sim neutral | |
 | `aggroFold` | 'unacted' | | sim +9.9 ± 17.7 against 'all' | |
 | `overcallFold` | 1.3 | v1.7.7 | logs (37 spots); sim +16.6 ± 9.9 | |

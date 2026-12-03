@@ -34,7 +34,6 @@
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
   const MAX_PF_RECENT = 60;
-  const MAX_RIVER_ANS = 40;
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -44,7 +43,7 @@
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -115,10 +114,6 @@
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
-      // Answers to hero's heads-up river bets (v1.8.53, RIVER_ANSWER's per-player edge): { c: the read's P(fold) then, y: 1
-      // folded, q: the shown hand's place in the read's range before the answer (scoreShow's rq; none if not shown), t:
-      // time }. Newest MAX_RIVER_ANS.
-      rvAns: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -148,7 +143,7 @@
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -194,10 +189,6 @@
     for (const t of list) for (const a of t.pfRecent || []) pr.push(a);
     pr.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.pfRecent = pr.slice(-MAX_PF_RECENT);
-    const ra = [];
-    for (const t of list) for (const a of t.rvAns || []) ra.push(a);
-    ra.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
-    out.rvAns = ra.slice(-MAX_RIVER_ANS);
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -791,10 +782,6 @@
       let potBefore = 0;
       for (const x of Object.values(h.players)) potBefore += x.total;
       const facing = Math.max(0, h.currentBet - p.stageBet);
-      // Who made the street's last bet or raise before this action, and whether this player had bet or raised it
-      // (answers to hero's river bets, tally.rvAns).
-      const aggBefore = h.streetAgg && h.streetAgg.st === street ? h.streetAgg.id : null;
-      const hadAgg = !!(key && p.seq[key].some((k) => k === 'bet' || k === 'raise'));
       // Three or more players still in when they act.
       const multiway = Object.values(h.players).filter((x) => !x.folded).length >= 3;
       h.currentBetBefore = h.currentBet;
@@ -803,7 +790,6 @@
         if (street === 0) kind = h.preRaises >= 1 ? '3bet' : 'raise';
         else kind = h.currentBet > 0 ? 'raise' : 'bet';
       }
-      if (street > 0 && (kind === 'bet' || kind === 'raise')) h.streetAgg = { st: street, id: p.id };
       p.stageBet += added;
       p.total += added;
       if (p.stageBet > h.currentBet) h.currentBet = p.stageBet;
@@ -826,11 +812,6 @@
           const rd = this.scorePrediction(r.tally, Object.assign(d, { pos: this.posGroup(p.id) }), this.readTally(p.auth));
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
-          // An answer to hero's heads-up river bet or raise, by a player who had not bet or raised the river, with the read's
-          // P(fold) before it (RIVER_ANSWER's per-player edge); a shown hand adds its place in the read's range (onReveal).
-          if (d.kind === 'face' && rd && street === 5 && !multiway && aggBefore != null && aggBefore === this.heroId() && !hadAgg && !p.rvAns) {
-            p.rvAns = PatioTracker.addRiverAns(r.tally, rd, kind === 'fold', this.now());
-          }
         }
       }
       if (r) this.extraStats(p, r.tally, kind, facing, key);
@@ -1423,75 +1404,6 @@
       return n;
     }
 
-    // Answers to hero's heads-up river bets from hands stored before v1.8.53 (tally.rvAns, RIVER_ANSWER's per-player
-    // edge), oldest first, each with the current read's P(fold) (as tagBetRecent: the read at the time isn't stored) and,
-    // for a hand shown at the end, its place in the current read's range before the answer (its show, matched like
-    // tagCheckBet, scored again with `hrb`). Needs the predictor (and the scorer for the places). Meant to run once, before
-    // any hand of this version. Returns how many were added.
-    tagRiverAns(entries) {
-      if (!this.predictor) return 0;
-      const seen = this.db.seen || {};
-      const idFor = (name, t, raw) => {
-        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
-        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
-        if (ids.length === 1) return ids[0];
-        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
-        return at.length === 1 ? at[0] : null;
-      };
-      const ckey = (cards) => cards.slice().sort().join(',');
-      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && Array.isArray(e.board) && e.board.length >= 5)
-        .sort((a, b) => (a.t || 0) - (b.t || 0));
-      let n = 0;
-      for (const e of list) {
-        const hero = e.players.find((x) => x && x.hero);
-        if (!hero) continue;
-        const log = e.log.filter((x) => x && x.act);
-        const live = new Set(e.players.filter((x) => x).map((x) => x.name));
-        const aggLine = {}, riverAgg = {}, done = {};
-        let agg = null;
-        log.forEach((x, i) => {
-          const isAgg = x.act === 'bet' || x.act === 'raise';
-          if (x.st === 'river' && !x.hero && x.facing > 0 && agg === hero.name && live.size === 2 && !riverAgg[x.who] && !done[x.who] &&
-              (x.act === 'fold' || x.act === 'call' || x.act === 'raise')) {
-            done[x.who] = true;
-            const id = idFor(x.who, e.t || 0, e.raw);
-            const r = id && this.db.players[id];
-            if (r) {
-              const before = log.slice(0, i).filter((y) => y.st === 'river' && y.who === x.who);
-              const d = { kind: 'face', n: 5, out: x.act, frac: x.facing / Math.max(1, (x.pot || 0) - x.facing), aggLine: !!aggLine[x.who], mw: false,
-                reraised: log.slice(0, i).some((y) => y.st === 'pre' && y.who === x.who && /^\dbet$/.test(y.act)),
-                checked: before.length ? (before[0].act === 'check' ? true : null) : false };
-              try {
-                const read = this.readTally(id) || r.tally || blankTally();
-                const rd = this.predictor(read, d)[0];
-                const a = PatioTracker.addRiverAns(r.tally || (r.tally = blankTally()), rd, x.act === 'fold', (e.t || 0) + i);
-                if (a) {
-                  n++;
-                  const ep = x.act !== 'fold' && e.players.find((y) => y && y.name === x.who && Array.isArray(y.shown) && y.shown.length === 2);
-                  // Its show: the same cards on the same board with a river line that answered a bet (the one nearest in
-                  // time if the same cards were shown there more than once).
-                  const near = (y) => Math.abs((y.at || 0) - (e.t || 0));
-                  const sh = ep && ((r.tally && r.tally.shows) || []).filter((y) => y && !y.folded && Array.isArray(y.cards) && y.cards.length === 2 &&
-                    ckey(y.cards) === ckey(ep.shown) && Array.isArray(y.board) && y.board.length >= 5 && y.board.every((c, j) => e.board[j] === c) &&
-                    /^(check|call|raise)/.test((y.actions && y.actions.river) || '')).sort((u, v) => near(u) - near(v))[0];
-                  if (sh && this.scorer) {
-                    sh.hrb = 1;
-                    const fit = this.scorer(sh, read);
-                    if (fit && fit.rq != null) a.q = fit.rq;
-                  }
-                }
-              } catch (err) { /* optional */ }
-            }
-          }
-          if (x.act === 'fold') live.delete(x.who);
-          if (x.st !== 'pre' && isAgg) { agg = x.who; aggLine[x.who] = true; if (x.st === 'river') riverAgg[x.who] = true; }
-          // A new street: nobody's bet in yet.
-          if (i + 1 < log.length && log[i + 1].st !== x.st) agg = null;
-        });
-      }
-      return n;
-    }
-
     // More tendencies, counted before this action updates the hand state:
     // limps, fold to 3-bet, donk bets, check-raises, and how long they take for each kind of action.
     extraStats(p, t, kind, facing, key) {
@@ -1661,9 +1573,6 @@
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
           pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
-          // v1.8.53: the player's own edge in answers to hero's river bets (RIVER_ANSWER), the answers and shown hands it
-          // rests on.
-          ra: o.stats.riverAns ? { edge: Math.round(o.stats.riverAns.edge * 1000) / 1000, n: o.stats.riverAns.n, ns: o.stats.riverAns.ns, on: !!o.stats.riverAns.on } : undefined,
           certainty: o.stats.certainty != null ? r2(o.stats.certainty) : undefined,
         }));
       }
@@ -1744,12 +1653,8 @@
       };
       // How well the range we would have put them on matches what they showed.
       // Folded hands are kept (bets before the fold were bluffs) but not scored against a range.
-      // It answered hero's heads-up river bet without folding: the fit adds its place in the read's range before the answer
-      // (rq), kept with the answer (tally.rvAns, RIVER_ANSWER's per-player edge).
-      if (!p.folded && p.rvAns && !p.rvAns.y) show.hrb = 1;
       if (p.folded) show.folded = true;
       else if (this.scorer) { try { show.fit = this.scorer(show, this.readTally(p.auth)); } catch (e) { /* scoring is optional */ } }
-      if (show.hrb && show.fit && show.fit.rq != null) p.rvAns.q = show.fit.rq;
       r.tally.shows.push(show);
       // Hand log: how well this read fit, and the player's running accuracy.
       if (show.fit) {
@@ -1822,18 +1727,6 @@
       const R = (x) => Math.round((x / s) * 10000) / 10000;
       t.pfRecent.push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
       if (t.pfRecent.length > MAX_PF_RECENT) t.pfRecent.splice(0, t.pfRecent.length - MAX_PF_RECENT);
-    }
-
-    // An answer to hero's heads-up river bet (tally.rvAns, RIVER_ANSWER): the read's probabilities `rd` ({ fold, call,
-    // raise }), whether they folded, and when. Returns the entry (its `q` is filled in if the hand is shown).
-    static addRiverAns(t, rd, fold, time) {
-      const f = Math.max(0, rd.fold || 0), s = f + Math.max(0, rd.call || 0) + Math.max(0, rd.raise || 0);
-      if (!(s > 0)) return null;
-      if (!t.rvAns) t.rvAns = [];
-      const a = { c: Math.round((f / s) * 10000) / 10000, y: fold ? 1 : 0, t: time || 0 };
-      t.rvAns.push(a);
-      if (t.rvAns.length > MAX_RIVER_ANS) t.rvAns.splice(0, t.rvAns.length - MAX_RIVER_ANS);
-      return a;
     }
 
     static addBetRecent(t, rd, bet, time) {
@@ -2046,7 +1939,7 @@
   // hand from the first one that differs on goes back to where it stood before it, and the hands from there that stay
   // in are replayed. Every count shrinks by the same factor each hand (DECAY) and what a hand adds to it depends only on
   // its events, so a count then = (count now - what those hands added, replayed from zero) / the shrink they applied,
-  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, rvAns; newest kept) lose the entries those hands added at
+  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent; newest kept) lose the entries those hands added at
   // their end, and get back the older ones they pushed out of a full list from the stored hands before. The read's own
   // accuracy (pred.read / pred.pop) is what the read predicted at the time, so it is matched by replaying the same hands
   // from the state then with the reads as they were, until the replay ends where the reads are now.
@@ -2061,7 +1954,7 @@
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'rvAns'];
+    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent'];
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -2120,7 +2013,7 @@
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, rvAns: MAX_RIVER_ANS };
+    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT };
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;
