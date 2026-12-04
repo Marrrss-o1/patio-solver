@@ -1,11 +1,17 @@
 {
-  "note": "Hands left out of every log study (test/merge-logs.js loadHands drops them unless opts.keepExcluded). hands: matched by the hand's start time t (ms) and hero's cards, as keyOf in merge-logs.js. ranges: every hand with from <= t <= to. Only hands that say nothing about how anyone plays: Marwin giving chips away on purpose, sessions the friends didn't play for real, and the like. Exports from v1.8.47 also mark the hands a session's \"Leave out\" took out of the reads (excluded: true), which loadHands drops the same way.",
+  "note": "Hands left out of every log study (test/merge-logs.js loadHands drops them unless opts.keepExcluded). hands: matched by the hand's start time t (ms) and hero's cards, as keyOf in merge-logs.js. ranges: every hand with from <= t <= to. Only hands that say nothing about how anyone plays (Marwin giving chips away on purpose, sessions the friends didn't play for real, and the like) or that Marwin asked to leave out. Exports from v1.8.47 also mark the hands a session's \"Leave out\" took out of the reads (excluded: true), which loadHands drops the same way.",
   "hands": [
     {
       "t": 1794318883077,
       "hero": "2s2d",
       "date": "2026-11-10 20:54 Bangkok",
       "why": "Deliberate chip dump (Marwin, 11 Nov): raise to 41bb where 6bb was advised, fold the flop where check was advised. Dew345 called."
+    },
+    {
+      "t": 1796370347003,
+      "hero": "6c5s",
+      "date": "2026-12-04 14:45 Bangkok",
+      "why": "Left out at Marwin's request (4 Dec: \"that was just me being stupid and going all in with air\"): river all-in bluff-raise to 120.5bb with a pair of fives on Kd Ts 5c Jc Qh over Mark's (Primechoo) 14bb bet, where the panel folded; Mark folded. Afternoon #237 (hand 62 of the session)."
     }
   ],
   "ranges": [

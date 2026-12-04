@@ -1973,7 +1973,7 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
   // re-raises less (RAISED_RR), so K-high's raise comes out about even (+0.4 chips, call +3.4); with the v1.8.52 bettor
   // fold (raisedFold false) it must stay well below the best option, and below 0 with those reads off.
   // Since v1.8.54 the bettor folds at the read (RAISED_FOLD x1, not x0.55): on all logs to 4 Dec everyone folded to
-  // hero's 46 raises into a multiway flop bet 0.435 of the time, where v1.8.52 read 0.164 and x1 reads 0.294, so a
+  // hero's 45 raises into a multiway flop bet 0.444 of the time, where v1.8.52 read 0.164 and x1 reads 0.293, so a
   // raise that wins on folds is no longer a pay-off artefact. K-high's raise then ties the call (+3.5 against +3.4,
   // everyone folding 21%); it may tie, not beat the call by more than a chip. Middle pair's raise stays far below.
   for (const k of ['raiseMiddlePair', 'raiseKingHigh']) {

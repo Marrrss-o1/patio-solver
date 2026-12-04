@@ -1639,17 +1639,17 @@ function ENGINE() {
   // hero's raise after the flop folds at their read's fold-to-bet curve at the raise's price times `mult` (0.55 since
   // v1.7.4, fitted on 6 folds in 19 spots), moved per player by a log-odds offset on their own answers as the bettor
   // (tally.vsRaise role b: hero's raises and everyone's) against predictAction's fold there, which reads the table at
-  // `fitOdds` (all logs to 4 Dec, 369 answers: 0.390 folded where it says 0.342), normal prior sd `tau`. All logs to
-  // 4 Dec, hero's 172 raises after the flop re-solved on v1.8.52 (frozen captures): the Monte Carlo read the all-fold at
-  // 0.207 where 0.390 happened (z 6.0); heads-up 0.228 against 0.389 (n 113; first half of the logs 0.240 against 0.357,
-  // second half 0.217 against 0.421; Mark 0.209 against 0.373, Jagger 0.246 against 0.444, everyone else 0.244 against
-  // 0.375), flop 0.198 against 0.313 (n 64). With x1 the heads-up read is 0.379 (Mark 0.357, Jagger 0.388, the rest
-  // 0.408), flop 0.332; log-likelihood -125.0 -> -110.2. The read itself (predictAction, the tracker's predictor) is
-  // on target there (hero's heads-up raises 0.387 against 0.410, n 144): the 0.55 was the gap. Per player, each answer
+  // `fitOdds` (all logs to 4 Dec, 367 answers: 0.390 folded where it says 0.342), normal prior sd `tau`. All logs to
+  // 4 Dec, hero's 170 raises after the flop re-solved on v1.8.52 (frozen captures): the Monte Carlo read the all-fold at
+  // 0.207 where 0.388 happened (z 6.0); heads-up 0.228 against 0.384 (n 112; first half of the logs 0.240 against 0.357,
+  // second half 0.217 against 0.411; Mark 0.208 against 0.360, Jagger 0.246 against 0.444, everyone else 0.244 against
+  // 0.375), flop 0.198 against 0.313 (n 64). With x1 the heads-up read is 0.380 (Mark 0.359, Jagger 0.388, the rest
+  // 0.408), flop 0.332; log-likelihood -123.4 -> -108.5. The read itself (predictAction, the tracker's predictor) is
+  // on target there (hero's heads-up raises 0.386 against 0.408, n 142): the 0.55 was the gap. Per player, each answer
   // scored with the offset from the same player's earlier answers: +0.9 nats over none at sd 0.3 with the table at 1
   // (-1.0 at the table's 1.26), so a player's own answers move them only as far as the prior lets them. Only the
   // Monte Carlo reads it (the turn and river solvers play their own bettor answers). Log replay (frozen captures, live
-  // budget, mix off): 76 of 551 decisions facing a flop bet change, 55 in kind: 24 value raises (equity 0.5-0.9) become
+  // budget, mix off): 76 of 550 decisions facing a flop bet change, 55 in kind: 24 value raises (equity 0.5-0.9) become
   // calls, 25 calls or folds with draws and weak hands (equity 0.1-0.45) become raises, 3 calls or folds become all-ins
   // and 3 all-ins raises or calls; 21 raises change size. On the turn 1 of 311 (a multiway spot the Monte Carlo
   // decides). Simulator and merge: CLAUDE.md, "Raised bettors fold at the read".
