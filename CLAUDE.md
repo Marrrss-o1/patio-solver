@@ -929,7 +929,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     0.83, table check) and re-raise them about twice as often (flop heads-up 0.18 vs 0.12), which the per-player
     multiplier learns from their answers. Files: sims/2026-11-21-vsraise/.
   - Not changed: the bettor's own fold to hero's raise (raiseAggFold 0.55): the Monte Carlo said 0.26 where 0.355
-    folded (n 76), but the first half of the logs is on target (odds x1.05) and the second half x2.45. Watch it.
+    folded (n 76), but the first half of the logs is on target (odds x1.05) and the second half x2.45. Watch it. (4 Dec: RAISED_FOLD, x1 per player, lost on bots with the habit; off, see "Raised bettors fold at the read".)
 - Recent betting (v1.8.45, `BET_RECENT` {lam 0.95, sd 0.5, max 60}; off: `input.betRecent: true` turns it on, an object
   turns it on and replaces fields, `false` doesn't compute it): a player's bet rate when they can open the betting after
   the flop (check or bet, no bet in yet) moves with their newest such chances. The tracker keeps the newest 60 per player with the read's P(bet) before
@@ -1002,7 +1002,39 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   about 45-50% at the usual raise sizes, so hero's raises (weak ones most) looked better than they are. Simulator
   against 0.75: 4-handed +22.6 ± 20.6 (1,000 deals), heads-up +11.7 ± 18.6 (1,500 deals). This is the cause behind
   the audit thread's flop-raise gate (pooled about +15 ± 9 on 3+ handed tables, -17 ± 13 heads-up), which is not merged:
-  on top of 0.55 a multiway-only gate lost -18.6 ± 14.4.
+  on top of 0.55 a multiway-only gate lost -18.6 ± 14.4. With more hands the logs say 0.55 is too low (next note).
+- Raised bettors fold at the read (v1.8.54, `RAISED_FOLD` {mult 1, fitOdds 1.26, tau 0.3, max 40}; off: `input.raisedFold:
+  true` turns it on, an object turns it on and replaces fields, `false` doesn't compute it; `input.raiseAggFold`, a number,
+  still wins): on, a player who bet the street and faces hero's raise after the flop folds at x1 of their fold-to-bet
+  curve instead of x0.55, moved per player by a log-odds offset on their own answers as the bettor (tally.vsRaise role b,
+  scored against predictAction's fold there with the table at x1.26, normal prior sd 0.3). Off, the odds are still
+  computed, and advice reads carry `vr.bf` / `vr.nBf` either way. Only the Monte Carlo reads it.
+  - Why (4 Dec review, analysis/2026-12-04-session.md): all logs to 4 Dec, hero's 170 raises after the flop (#237 left
+    out, test/exclude-hands.json), re-solved on v1.8.52 from frozen captures: everyone folded 0.388 where the Monte Carlo
+    read 0.207 (z 6.0); heads-up flop 0.313 against 0.198 (n 64), multiway flop 0.444 against 0.164 (n 45), heads-up
+    river 0.571 against 0.292 (n 28; the river solver decides those, so this doesn't touch them). Both halves of the logs,
+    Mark (0.360 against 0.208, n 50) and Jagger (0.444 against 0.246, n 36). The read itself is on target: raised bettors
+    fold to hero's heads-up raises 0.408 where predictAction says 0.386 (n 142); x0.55 was the gap. At x1 the Monte Carlo
+    reads 0.351 (heads-up flop 0.332, multiway flop 0.293; log-likelihood -123.4 -> -108.5).
+  - Per player: each answer scored with the offset from the same player's earlier answers, +0.9 nats over none at sd 0.3
+    with the table at x1, -1.0 at the table's x1.26 (367 answers, scripts/2026-12-04-review/fitbf04.js).
+  - Log replay (frozen captures, live budget, mix off): 76 of 550 decisions facing a flop bet change, 55 in kind. 26 value
+    raises with top pair, sets and two pair become calls; 28 calls or folds become raises or all-ins, 20 of them
+    bluff-raises (13 air, 7 gutshot only; equity against the bettor's range about 0.27), 4 with 8+ out draws, 4 with a
+    weak pair of hero's own (newraises04.js). On the turn 1 of 311 changes.
+  - Simulator bots: `heroRaisedCut` (bots.js; first answers of a bot that bet the street to hero's raise, by street and
+    heads-up or multiway, on top of the cut), fitted with fit-v14.js --raised on BOT_DUMP runs (10-answer shrink):
+    `{"hu":[0.064,0.057,0],"mw":[0.189,0,0]}`, the bots then fold on the flop 0.30 heads-up and 0.55 multiway (plain
+    v16r 0.24 / 0.34, friends 0.31 / 0.60). Fitted with #237 in (one multiway flop call of 45).
+  - Simulator (v16r regulars, live budget, B on vs A off, 50 cloud chunks; rule set before the runs: on only if the habit
+    tables pool above +1 SE and the plain ones not below -1 SE): habit bots heads-up -19.5 ± 14.2 (1,600 deals), 3-handed
+    +13.7 ± 17.5 (800), 4-handed -14.3 ± 32.9 (300); pooled -7.1 ± 10.5 (-0.7 SE, 2,700 deals), so it is off. The plain
+    chunks hadn't landed when this was written; they can't turn the result. Split by the first decision where A and B
+    differ: heads-up flop facing a bet (the spot itself) -10.1 ± 4.6 (73 hands), heads-up flop with nothing to call (the
+    lookahead's check-raises) -12.7 ± 6.4, everything else +16 together (bb/100 of all 6,800 hands). The habit bots fold to
+    hero's flop raises about as the friends do, so the loss isn't a habit the bots lack. B in later runs is
+    `{"raisedFold":true}` (the runs above were on d9e4fb9, where it was on by default).
+    Files: /mnt/project-files/patio-solver/sims/2026-12-04-raisedfold/ (CHUNKS50.md, RESULTS.md, pool.js, firstdiff.js).
 - Friends' big bets are not stronger (`READ_PRIORS.home.bigBetMedium` {size 0.9, floor 1}; `input.bigBetMedium:
   false` turns it off): on bets of 0.9 pot or more every hand of medium strength or better (hs >= 0.35) bets at
   least at the player's bet rate (the `MEDIUM_BET` floor elsewhere is 0.3 of it), so a pot-size bet is no longer read

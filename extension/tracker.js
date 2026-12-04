@@ -1568,7 +1568,7 @@
           chTilt: o.stats.chipTilt && o.stats.chipTilt.tilt ? { tilt: r2(o.stats.chipTilt.tilt), slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
           // v1.8.44: answers to hero's raise after the flop (COLD_RAISE, RAISED_RR): cold fold odds and the bettor's
           // re-raise multiplier, with the answers each rests on; v1.8.54 adds bf, the bettor's own fold odds (RAISED_FOLD,
-          // 1 = the table's), and nBf, the answers as the bettor it rests on.
+          // 1 = the table's; logged whether RAISED_FOLD is on or off), and nBf, the answers as the bettor it rests on.
           vr: o.stats.vsRaiseRead ? { cold: r2(o.stats.vsRaiseRead.odds), nCold: o.stats.vsRaiseRead.nCold, rr: o.stats.vsRaiseRead.mult != null ? r2(o.stats.vsRaiseRead.mult) : undefined, nBet: o.stats.vsRaiseRead.nBet, bf: o.stats.vsRaiseRead.foldOdds != null ? r2(o.stats.vsRaiseRead.foldOdds) : undefined, nBf: o.stats.vsRaiseRead.nBetFold || undefined } : undefined,
           // v1.8.45: the player's recent-betting odds (BET_RECENT) and how many chances to bet they rest on.
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
