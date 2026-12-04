@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.52
+// @version      1.8.54
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1634,6 +1634,26 @@ function ENGINE() {
   // `mult` replaces 2, moved per player by a log-odds offset on their own answers as bettors (tally.vsRaise role b)
   // against predictAction's raise share times `fitMult`, sd `tau`. input.raisedRR: false is the old 2x (reraiseAgg).
   const RAISED_RR = { mult: 0.7, fitMult: 0.6, tau: 0.5, max: 40 };
+  // Raised bettors' folds (RAISED_FOLD, v1.8.54; input.raisedFold: false is the v1.8.52 rule, an object replaces fields,
+  // and input.raiseAggFold, a number, still sets one flat multiplier for everyone): a player who bet the street and faces
+  // hero's raise after the flop folds at their read's fold-to-bet curve at the raise's price times `mult` (0.55 since
+  // v1.7.4, fitted on 6 folds in 19 spots), moved per player by a log-odds offset on their own answers as the bettor
+  // (tally.vsRaise role b: hero's raises and everyone's) against predictAction's fold there, which reads the table at
+  // `fitOdds` (all logs to 4 Dec, 369 answers: 0.390 folded where it says 0.342), normal prior sd `tau`. All logs to
+  // 4 Dec, hero's 172 raises after the flop re-solved on v1.8.52 (frozen captures): the Monte Carlo read the all-fold at
+  // 0.207 where 0.390 happened (z 6.0); heads-up 0.228 against 0.389 (n 113; first half of the logs 0.240 against 0.357,
+  // second half 0.217 against 0.421; Mark 0.209 against 0.373, Jagger 0.246 against 0.444, everyone else 0.244 against
+  // 0.375), flop 0.198 against 0.313 (n 64). With x1 the heads-up read is 0.379 (Mark 0.357, Jagger 0.388, the rest
+  // 0.408), flop 0.332; log-likelihood -125.0 -> -110.2. The read itself (predictAction, the tracker's predictor) is
+  // on target there (hero's heads-up raises 0.387 against 0.410, n 144): the 0.55 was the gap. Per player, each answer
+  // scored with the offset from the same player's earlier answers: +0.9 nats over none at sd 0.3 with the table at 1
+  // (-1.0 at the table's 1.26), so a player's own answers move them only as far as the prior lets them. Only the
+  // Monte Carlo reads it (the turn and river solvers play their own bettor answers). Log replay (frozen captures, live
+  // budget, mix off): 76 of 551 decisions facing a flop bet change, 55 in kind: 24 value raises (equity 0.5-0.9) become
+  // calls, 25 calls or folds with draws and weak hands (equity 0.1-0.45) become raises, 3 calls or folds become all-ins
+  // and 3 all-ins raises or calls; 21 raises change size. On the turn 1 of 311 (a multiway spot the Monte Carlo
+  // decides). Simulator and merge: CLAUDE.md, "Raised bettors fold at the read".
+  const RAISED_FOLD = { mult: 1, fitOdds: 1.26, tau: 0.3, max: 40 };
   // Log-odds offset u for a player's answers: obs [{ l: log-odds as read, y }], table offset b0, normal prior sd tau.
   function fitOffset(obs, b0, tau) {
     if (!(tau > 0) || !obs.length) return 0;
@@ -1646,15 +1666,16 @@ function ENGINE() {
     }
     return u;
   }
-  // A player's own cold-fold odds and bettor re-raise multiplier from tally.vsRaise ({ y: 'f'|'c'|'r', f: price as a
-  // share of the pot before it, n: street, role: 'b' bet or raised the street | 'k' checked | 'c' called | 'u' had not
-  // acted, ck: first action on the street a check }). Returns { odds, nCold, mult, nBet }.
-  function vsRaiseReads(stats, cold, rrc, list) {
-    const out = { odds: cold ? cold.odds : 1, nCold: 0, mult: rrc ? rrc.mult : null, nBet: 0 };
+  // A player's own cold-fold odds, bettor re-raise multiplier and bettor fold odds (RAISED_FOLD, `rf`; relative to the
+  // table, 1 = the table's) from tally.vsRaise ({ y: 'f'|'c'|'r', f: price as a share of the pot before it, n: street,
+  // role: 'b' bet or raised the street | 'k' checked | 'c' called | 'u' had not acted, ck: first action on the street a
+  // check }). Returns { odds, nCold, mult, nBet, foldOdds, nBetFold }.
+  function vsRaiseReads(stats, cold, rrc, list, rf) {
+    const out = { odds: cold ? cold.odds : 1, nCold: 0, mult: rrc ? rrc.mult : null, nBet: 0, foldOdds: rf ? 1 : null, nBetFold: 0 };
     if (!Array.isArray(list) || !list.length) return out;
     const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0, coldOdds: null });
-    const oc = [], ob = [];
-    for (const a of list.slice(-Math.max(cold ? cold.max || 40 : 0, rrc ? rrc.max || 40 : 0))) {
+    const oc = [], ob = [], obf = [];
+    for (const a of list.slice(-Math.max(cold ? cold.max || 40 : 0, rrc ? rrc.max || 40 : 0, rf ? rf.max || 40 : 0))) {
       if (!a || !(a.n >= 3 && a.n <= 5) || !(a.f > 0)) continue;
       if (a.role === 'x') continue;
       const pa = predictAction(base, { kind: 'face', n: a.n, frac: a.f, mw: true, checked: a.role === 'u' ? false : a.ck ? true : null, aggLine: !!a.ag, reraised: !!a.rr });
@@ -1662,6 +1683,8 @@ function ENGINE() {
       if (a.role === 'b') {
         const p = clamp(pa.raise / sum, 0.005, 0.95);
         ob.push({ l: Math.log(p / (1 - p)), y: a.y === 'r' ? 1 : 0 });
+        const pf = clamp(pa.fold / sum, 0.02, 0.98);
+        obf.push({ l: Math.log(pf / (1 - pf)), y: a.y === 'f' ? 1 : 0 });
       } else {
         const p = clamp(pa.fold / sum, 0.02, 0.98);
         oc.push({ l: Math.log(p / (1 - p)), y: a.y === 'f' ? 1 : 0 });
@@ -1669,6 +1692,7 @@ function ENGINE() {
     }
     if (cold && oc.length) { out.nCold = oc.length; out.odds = cold.odds * Math.exp(fitOffset(oc.slice(-(cold.max || 40)), Math.log(cold.odds), cold.tau)); }
     if (rrc && ob.length) { out.nBet = ob.length; out.mult = rrc.mult * Math.exp(fitOffset(ob.slice(-(rrc.max || 40)), Math.log(rrc.fitMult || rrc.mult), rrc.tau)); }
+    if (rf && obf.length) { out.nBetFold = obf.length; out.foldOdds = Math.exp(fitOffset(obf.slice(-(rf.max || 40)), Math.log(rf.fitOdds || 1), rf.tau)); }
     return out;
   }
   // Recent betting (v1.8.45, BET_RECENT; off: input.betRecent true turns it on, an object turns it on and replaces fields;
@@ -2338,15 +2362,18 @@ function ENGINE() {
     }
     const f = 1 / Math.max(0.05, mdf) - 1;
     let fold = foldAtSize(s, f, ctx.street);
-    // A bettor who gets raised folds less than their fold-to-bet curve: in the logs 6 of 19 (32%), where
-    // x0.75 said about 45-50% at the usual raise sizes (0.55: simulator +22.6 +- 20.6 4-handed, +11.7 +- 18.6
-    // heads-up against 0.75).
+    // A bettor who gets raised: their fold-to-bet curve times ctx.raiseAggFold (RAISED_FOLD.mult, 1 since v1.8.54; 0.55
+    // from v1.7.4, from 6 folds in 19 spots, where x0.75 said about 45-50%), and their own fold odds (ctx.raisedFoldOdds,
+    // RAISED_FOLD per player).
     // A raiser facing hero's re-raise (v1.8.10, input.reraiseRaiserFold, false for the old rule): friends folded 0 of 9
     // times in all logs (read 32%; re-raised 2), so fold x 0.25 and no value-share cap. The bettor rule below had them
     // folding about 35% (1 - value share - 0.1): on 2 Nov the solver re-raised king-high into meww's flop raise.
     const rrRaiser = kind.raiseOverRaiser && ctx.reraiseRaiserFold !== false;
     if (rrRaiser) fold *= ctx.reraiseRaiserFold != null ? +ctx.reraiseRaiserFold : 0.25;
-    else if (kind.raiseOverAggressor) fold *= ctx.raiseAggFold != null ? ctx.raiseAggFold : 0.55;
+    else if (kind.raiseOverAggressor) {
+      fold *= ctx.raiseAggFold != null ? ctx.raiseAggFold : 0.55;
+      if (ctx.raisedFoldOdds != null && ctx.raisedFoldOdds !== 1) fold = oddsScale(fold, ctx.raisedFoldOdds);
+    }
     let cont = 1 - fold;
     if (kind.raiseOverAggressor && !rrRaiser) cont = Math.min(cont, valueShare(s) + (ctx.street < 5 ? 0.1 : 0));
     // A player who bet and got raised re-raises more often than one facing a first bet (logs:
@@ -6265,6 +6292,10 @@ function ENGINE() {
     // the table's mult, an object replaces fields).
     const CR = street >= 3 && toCall > 0 && input.coldRaise !== false ? Object.assign({}, COLD_RAISE, typeof input.coldRaise === 'number' ? { odds: input.coldRaise } : input.coldRaise && typeof input.coldRaise === 'object' ? input.coldRaise : {}) : null;
     const RRR = street >= 3 && toCall > 0 && input.raisedRR !== false ? Object.assign({}, RAISED_RR, typeof input.raisedRR === 'number' ? { mult: input.raisedRR } : input.raisedRR && typeof input.raisedRR === 'object' ? input.raisedRR : {}) : null;
+    // Raised bettors' folds (RAISED_FOLD, v1.8.54): input.raisedFold false is the v1.8.52 rule (x0.55 for everyone), an
+    // object replaces fields; input.raiseAggFold (a number) is one flat multiplier for everyone, as before.
+    const RFC = input.raisedFold === false || input.raiseAggFold != null ? null : Object.assign({}, RAISED_FOLD, input.raisedFold && typeof input.raisedFold === 'object' ? input.raisedFold : {});
+    const RF = RFC && street >= 3 && toCall > 0 ? RFC : null;
     const BRon = input.betRecent === true || (!!input.betRecent && typeof input.betRecent === 'object');
     const BRC = input.betRecent === false ? null : Object.assign({}, BET_RECENT, input.betRecent && typeof input.betRecent === 'object' ? input.betRecent : {});
     const PRon = input.pfRecent === true || (!!input.pfRecent && typeof input.pfRecent === 'object');
@@ -6427,7 +6458,7 @@ function ENGINE() {
         // Whether the plans and solvers fold them at foldAfterAgg (see AGGRO_FOLD).
         aggroFold: AGGRO_FOLD === 'none' ? false : street > 0 && ['flop', 'turn', 'river'].some((n) => /bet|raise/.test(actions[n] || '')) && !(AGGRO_FOLD === 'unacted' && now === 'check'),
         W, sampler: buildSampler(W), qCont, grid: rangeGrid(displayW, dead),
-        vsRaise: CR || RRR ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise)) : null,
+        vsRaise: CR || RRR || RF ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise, RF)) : null,
       };
     });
 
@@ -6513,7 +6544,7 @@ function ENGINE() {
     // is fixed, so that is one choice). The old rule folded everything below 0.8 strength and
     // played the rest as if just called, so re-raises only ever cost hero chips.
     const rrModel = street >= 3 && input.reraiseModel !== false && (!hasSidePots(input, stack) || multiwayStack(input, stack, street) != null);
-    const ctx = { street, bigBlind, heroBet: +input.heroBet || 0, raisedRead: input.pfRaisedRead !== false, raisedReadBB: input.pfRaisedReadBB, reraiserRead: input.pfReraiserRead !== false, raiseAggFold: input.raiseAggFold, reraiseRaiserFold: input.reraiseRaiserFold, pfCommit: input.pfCommit, pfCommitCall: input.pfCommitCall, pfCommitRamp: input.pfCommitRamp, vsOpenSplit: input.vsOpenSplit, pfLimpCurve: pfLimpCurveIn === true ? PF_LIMP_CURVE : pfLimpCurveIn && typeof pfLimpCurveIn === 'object' ? pfLimpCurveIn : null, rrAgg: rrModel ? (input.reraiseAgg != null ? +input.reraiseAgg : 2) : 1 };
+    const ctx = { street, bigBlind, heroBet: +input.heroBet || 0, raisedRead: input.pfRaisedRead !== false, raisedReadBB: input.pfRaisedReadBB, reraiserRead: input.pfReraiserRead !== false, raiseAggFold: input.raiseAggFold != null ? +input.raiseAggFold : RFC ? RFC.mult : 0.55, reraiseRaiserFold: input.reraiseRaiserFold, pfCommit: input.pfCommit, pfCommitCall: input.pfCommitCall, pfCommitRamp: input.pfCommitRamp, vsOpenSplit: input.vsOpenSplit, pfLimpCurve: pfLimpCurveIn === true ? PF_LIMP_CURVE : pfLimpCurveIn && typeof pfLimpCurveIn === 'object' ? pfLimpCurveIn : null, rrAgg: rrModel ? (input.reraiseAgg != null ? +input.reraiseAgg : 2) : 1 };
     let bigBlindSeat = -1;
     if (street === 0 && toCall > 0 && toCall <= bigBlind) {
       for (let i = opps.length - 1; i >= 0; i--) if (opps[i].pending) { bigBlindSeat = i; break; }
@@ -6525,7 +6556,13 @@ function ENGINE() {
     const unmatched = (i) => opps[i].pending || facing[i];
     // COLD_RAISE / RAISED_RR on hero's raises after the flop (see there): the bettor's re-raise rate through ctx.rrAgg,
     // the cold players' folds and re-raises on the rule.
-    const rrCtx = (o) => (RRR && o.aggressor && !o.raiser && o.vsRaise && o.vsRaise.mult != null && rrModel ? Object.assign({}, ctx, { rrAgg: o.vsRaise.mult }) : ctx);
+    // RAISED_FOLD's per-player fold odds for the bettor (ctx.raisedFoldOdds, on top of ctx.raiseAggFold).
+    const rrCtx = (o) => {
+      const rr = RRR && o.aggressor && !o.raiser && o.vsRaise && o.vsRaise.mult != null && rrModel;
+      const bf = RF && o.aggressor && !o.raiser && o.vsRaise && o.vsRaise.foldOdds != null && o.vsRaise.foldOdds !== 1;
+      if (!rr && !bf) return ctx;
+      return Object.assign({}, ctx, rr ? { rrAgg: o.vsRaise.mult } : {}, bf ? { raisedFoldOdds: o.vsRaise.foldOdds } : {});
+    };
     const vsRaiseAdjust = (o, rule) => {
       if (!CR || o.aggressor || !o.vsRaise) return rule;
       const cont = clamp(1 - oddsScale(1 - rule.cont, o.vsRaise.odds), 0.03, 0.97);
@@ -7873,7 +7910,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, RAISED_FOLD, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -9457,8 +9494,9 @@ ENGINE();
           // v1.8.40: the chips-in tilt this player's range got (slope x ln(bb in / 15)), their slope and the shows it rests on.
           chTilt: o.stats.chipTilt && o.stats.chipTilt.tilt ? { tilt: r2(o.stats.chipTilt.tilt), slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
           // v1.8.44: answers to hero's raise after the flop (COLD_RAISE, RAISED_RR): cold fold odds and the bettor's
-          // re-raise multiplier, with the answers each rests on.
-          vr: o.stats.vsRaiseRead ? { cold: r2(o.stats.vsRaiseRead.odds), nCold: o.stats.vsRaiseRead.nCold, rr: o.stats.vsRaiseRead.mult != null ? r2(o.stats.vsRaiseRead.mult) : undefined, nBet: o.stats.vsRaiseRead.nBet } : undefined,
+          // re-raise multiplier, with the answers each rests on; v1.8.54 adds bf, the bettor's own fold odds (RAISED_FOLD,
+          // 1 = the table's), and nBf, the answers as the bettor it rests on.
+          vr: o.stats.vsRaiseRead ? { cold: r2(o.stats.vsRaiseRead.odds), nCold: o.stats.vsRaiseRead.nCold, rr: o.stats.vsRaiseRead.mult != null ? r2(o.stats.vsRaiseRead.mult) : undefined, nBet: o.stats.vsRaiseRead.nBet, bf: o.stats.vsRaiseRead.foldOdds != null ? r2(o.stats.vsRaiseRead.foldOdds) : undefined, nBf: o.stats.vsRaiseRead.nBetFold || undefined } : undefined,
           // v1.8.45: the player's recent-betting odds (BET_RECENT) and how many chances to bet they rest on.
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
@@ -10301,7 +10339,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.52";
+var PATIO_VERSION = "1.8.54";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -10334,7 +10372,7 @@ function slim(r) {
           heroPotOwn: o.stats.heroPotOwn ? { tilt: o.stats.heroPotOwn.tilt, n: o.stats.heroPotOwn.n } : undefined,
           tiltRaise: o.stats.tiltRaise ? { tilt: o.stats.tiltRaise.tilt, n: o.stats.tiltRaise.n } : undefined,
           chipTilt: o.stats.chipTilt ? { tilt: o.stats.chipTilt.tilt, slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
-          vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
+          vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet, foldOdds: o.stats.vsRaiseRead.foldOdds, nBetFold: o.stats.vsRaiseRead.nBetFold } : undefined,
           betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined
         },

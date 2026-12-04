@@ -344,6 +344,12 @@ const HOME_DEFAULT = {
   // into two players (n 54) and 0.95 into three or more (n 20); cutShift's one multiway row pools both (MW_BET_SLOPE,
   // engine.js). Fitted by test/sim/fit-v14.js --first-k.
   cutFirstK: null,
+  // v18 (4 Dec): heroRaisedCut { hu | mw: [flop, turn, river] }: a bot that bet or raised the street and now faces
+  // hero's raise moves its continue cut by this, by heads-up or multiway at hero's raise. Friends fold to Marwin's raises
+  // as the bettor on the flop 0.31 heads-up (n 64) and 0.60 multiway (n 45), turn heads-up 0.35 (n 20), where the v16r
+  // bots fold 0.24 / 0.34 / 0.26 (BOT_DUMP runs at 2-5 handed, 4 Dec; RAISED_FOLD in engine.js). Fitted by
+  // test/sim/fit-v14.js --raised --streets flop,turn (10-answer shrink): {"hu":[0.064,0.057,0],"mw":[0.189,0,0]}.
+  heroRaisedCut: null,
   // v16 (11 Nov): sizeSt [flop, turn, river] moves the bet-size target (log of the pot share) by street. The friends'
   // first bets after the flop by others than Marwin, all logs to 10 Nov, against v15r bots at the same pot (in big
   // blinds): flop +0.05, turn -0.04, river +0.33 (n 285; after calling the turn +0.45, n 51) in log size, so the bots'
@@ -352,8 +358,9 @@ const HOME_DEFAULT = {
   // every bot: v16r has [0, 0, 0.55] (0.55 to move the bots' log size by about 0.3, since the size grid is capped).
   sizeSt: null,
 };
-// BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
-// what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
+// BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop, per answer to a preflop raise and (v18, rz)
+// per bettor's answer to hero's raise after the flop, with what decided it, so the shifts can be fitted offline
+// (test/sim/fit-v14.js).
 const BOT_DUMP = process.env.BOT_DUMP || null;
 const dump = (o) => { if (BOT_DUMP) require('fs').appendFileSync(BOT_DUMP, JSON.stringify(o) + '\n'); };
 const sizeBucket = (f) => (f < 0.45 ? 0 : f < 0.85 ? 1 : 2);
@@ -536,6 +543,13 @@ function homeBot(params) {
         const row = P.cutFirstK[kAtBet >= 3 ? '3' : '2'];
         if (row) tc += row[bkt] || 0;
       }
+      // v18: a bettor (or raiser) facing hero's raise on this street
+      const raisedByHero = byHero && v.raises >= 2 && (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise');
+      const tcRz = tc;
+      if (P.heroRaisedCut && raisedByHero) {
+        const row = P.heroRaisedCut[huAtBet ? 'hu' : 'mw'];
+        if (row) tc += row[v.street - 3] || 0;
+      }
       const wcEff = P.wc * (hpNow ? P.hpWc : 1);
       let pCont = sig((hpC - tc) / wcEff);
       const dc = P.drawCall * (hpNow ? P.hpDraw : 1);
@@ -568,6 +582,11 @@ function homeBot(params) {
       if (BOT_DUMP && v.real && first) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
         pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0 });
+      // v18: bettors facing hero's raise (rz), tc before heroRaisedCut, for fit-v14.js --raised
+      if (BOT_DUMP && v.real && raisedByHero) dump({ rz: 1, st: v.street, hero: 1, hu: huAtBet ? 1 : 0, hpC, hp, tc: tcRz, wc: wcEff, floor,
+        commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
+        abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
+        pRb, pRv, pCont });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];
       // Raise sizes: min-raises, all-ins and bigger raises in the friends' mix (the old bots: always raiseX).

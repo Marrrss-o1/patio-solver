@@ -80,6 +80,19 @@ function realTargets(hands, sizes) {
           if (isRaise(y.act)) break;
         }
       }
+      // --raised (v18): hero's raises after the flop, answered by the players who bet or raised the street before it, by
+      // heads-up or multiway at the raise
+      if (['flop', 'turn', 'river'].includes(x.st) && x.hero && isRaise(x.act)) {
+        const hu = live === 2 ? 'hu' : 'mw';
+        const agg = new Set();
+        for (let j = 0; j < i; j++) if (log[j].st === x.st && !log[j].hero && (log[j].act === 'bet' || isRaise(log[j].act))) agg.add(log[j].who);
+        for (let j = i + 1; j < log.length && log[j].st === x.st; j++) {
+          const y = log[j];
+          if (y.hero) break;
+          if (!agg.has(y.who) || !['fold', 'call'].includes(y.act) && !isRaise(y.act)) continue;
+          add(`raised.${hu}.${x.st}`, y.act === 'fold');
+        }
+      }
       if (x.act === 'fold') folded.add(x.who);
     }
   }
@@ -113,6 +126,7 @@ function rrWith(d, m, cs) {
 }
 const pbOf = (d) => (d.pb != null ? d.pb : PB(d.toBB));
 function cellOf(d) {
+  if (d.rz) return null; // --raised
   if (d.pf) return d.hero ? `pf.${d.limpers > 0 ? 'limp' : 'open'}.${pbOf(d)}` : null;
   const hu = d.hu ? 'hu' : 'mw';
   if (d.hero) return d.abs ? `abs.${d.b}` : d.st === 5 ? null : `hero.${hu}.${d.b}`;
@@ -192,7 +206,44 @@ function fitFirstK(dumps, T, K, minN) {
   return { fit, rows };
 }
 
-if (require.main === module && args.includes('--first-k')) {
+// --raised (v18): heroRaisedCut { hu | mw: [flop, turn, river] }, the answers of bettors (and raisers) facing hero's raise
+// after the flop, fitted on dumps (rz lines; tc before heroRaisedCut, so the fit replaces the dumped bots' own). The target
+// is the friends' share shrunk toward the bots' own by --k (10) answers. --streets (flop,turn,river) limits the cells fitted.
+function fitRaised(dumps, T, K, minN, streets) {
+  const cells = {};
+  const ST = { 3: 'flop', 4: 'turn', 5: 'river' };
+  for (const D of dumps) {
+    for (const ln of fs.readFileSync(D.dump, 'utf8').trim().split('\n')) {
+      const d = JSON.parse(ln);
+      if (!d.rz) continue;
+      const key = `raised.${d.hu ? 'hu' : 'mw'}.${ST[d.st]}`;
+      (cells[key] || (cells[key] = [])).push(d);
+    }
+  }
+  const fit = { hu: [0, 0, 0], mw: [0, 0, 0] }, rows = [];
+  const mean = (arr, f) => arr.reduce((a, d) => a + f(d), 0) / Math.max(1, arr.length);
+  for (const hu of ['hu', 'mw']) for (let si = 0; si < 3; si++) {
+    const st = ['flop', 'turn', 'river'][si], key = `raised.${hu}.${st}`, arr = cells[key] || [], t = T[key] || { n: 0, k: 0 };
+    if (!streets.includes(st)) { rows.push(`${key.padEnd(18)} real ${t.k}/${t.n}, ${arr.length} bot answers (bots ${arr.length ? mean(arr, (d) => foldWith(d, 0)).toFixed(3) : '-'}): not fitted, left at 0`); continue; }
+    if (t.n < minN || arr.length < 30) { rows.push(`${key.padEnd(18)} real ${t.k}/${t.n}, ${arr.length} bot answers: too few, left at 0`); continue; }
+    const before = mean(arr, (d) => foldWith(d, 0));
+    const target = (t.k + K * before) / (t.n + K);
+    const x = solve((c) => mean(arr, (d) => foldWith(d, c)), target, -1.5, 1.5);
+    const xr = Math.round(x * 1000) / 1000;
+    fit[hu][si] = xr;
+    rows.push(`${key.padEnd(18)} real ${(t.k / t.n).toFixed(3)} (${t.n}), target ${target.toFixed(3)}  bots ${before.toFixed(3)} (${arr.length}) -> ${mean(arr, (d) => foldWith(d, xr)).toFixed(3)}  shift ${xr >= 0 ? '+' : ''}${xr}`);
+  }
+  return { fit, rows };
+}
+
+if (require.main === module && args.includes('--raised')) {
+  const dumps = list('dump').map((s) => { const [n, d] = s.split(':'); return { n: +n, dump: d }; });
+  const real = loadHands(list('real'), { quiet: true });
+  const T = realTargets(real, [2, 3, 4, 5, 6, 7, 8, 9]);
+  const { fit, rows } = fitRaised(dumps, T, +opt('k', 10), +opt('min', 10), (opt('streets', 'flop,turn,river')).split(','));
+  console.log(rows.join('\n'));
+  console.log(JSON.stringify({ heroRaisedCut: fit }));
+} else if (require.main === module && args.includes('--first-k')) {
   const dumps = list('dump').map((s) => { const [n, d] = s.split(':'); return { n: +n, dump: d }; });
   const real = loadHands(list('real'), { quiet: true });
   const T = realTargets(real, [3, 4, 5, 6, 7, 8, 9]);

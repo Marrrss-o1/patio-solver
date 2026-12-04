@@ -1658,6 +1658,38 @@ test('vsRaise (v1.8.44, on): answers to raises after the flop by role, the same 
   assert.strictEqual(JSON.stringify(spot({ coldRaise: false, raisedRR: false, reraiseAgg: 2 }).ranked.map((x) => x.ev)), JSON.stringify(off.ranked.map((x) => x.ev)), 'off is the old rule');
 });
 
+test('raisedFold (v1.8.54): a raised bettor folds at the read, moved by their own answers as the bettor', () => {
+  // Per-player odds: none read as the table (1); folds as the bettor raise them, calls lower them; cold answers leave them.
+  const st = E.computeStats({}, 'typical');
+  const bet = (y, m) => Array.from({ length: m }, () => ({ y, f: 0.6, n: 3, role: 'b', ck: 0, ag: 1, rr: 0 }));
+  const cold = (y, m) => Array.from({ length: m }, () => ({ y, f: 0.8, n: 3, role: 'u', ck: 0, ag: 0, rr: 0 }));
+  const R = (list) => E.vsRaiseReads(st, E.COLD_RAISE, E.RAISED_RR, list, E.RAISED_FOLD);
+  assert.strictEqual(R([]).foldOdds, 1);
+  assert.strictEqual(E.vsRaiseReads(st, E.COLD_RAISE, E.RAISED_RR, bet('f', 10)).foldOdds, null, 'not asked for, not computed');
+  assert.ok(R(bet('f', 15)).foldOdds > 1.3 && R(bet('f', 15)).nBetFold === 15, 'folds: x' + R(bet('f', 15)).foldOdds);
+  assert.ok(R(bet('c', 15)).foldOdds < 1 / 1.3, 'calls: x' + R(bet('c', 15)).foldOdds);
+  assert.strictEqual(R(cold('f', 15)).foldOdds, 1, 'cold answers leave the bettor odds');
+  assert.strictEqual(R(bet('f', 15)).odds, E.COLD_RAISE.odds, 'bettor answers leave the cold odds');
+  // A tight prior: 3 folds move a player less than 15.
+  assert.ok(R(bet('f', 3)).foldOdds < R(bet('f', 15)).foldOdds && R(bet('f', 3)).foldOdds > 1);
+  // Through the engine: hero raises a heads-up flop bet. On, the bettor folds at the read (x1), more than at x0.55;
+  // raisedFold false is exactly raiseAggFold 0.55 (the v1.8.52 rule), and a raiseAggFold number still wins.
+  const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6 };
+  const spot = (extra, tally) => E.analyzeSync(Object.assign({ hero: C('Ah Kh'), board: C('Qh 8h 3c'), pot: 24, toCall: 8, stack: 300, bigBlind: 2,
+    inPosition: true, mix: false, seed: 7, iterations: 6000, lookahead: false, turnSolver: false,
+    opponents: [{ name: 'A', tally: Object.assign({}, T2, tally || {}), actions: { pre: 'call', flop: 'bet' }, committed: 12, stack: 290 }] }, extra));
+  const raise = (r) => r.ranked.filter((x) => x.kind === 'raise').sort((a, b) => a.amount - b.amount)[0];
+  const on = spot(), off = spot({ raisedFold: false });
+  assert.ok(raise(on).foldPct > raise(off).foldPct * 1.3, `bettor folds ${raise(off).foldPct} -> ${raise(on).foldPct}`);
+  const evs = (r) => JSON.stringify(r.ranked.map((x) => [x.kind, x.amount, x.ev]));
+  assert.strictEqual(evs(off), evs(spot({ raiseAggFold: 0.55 })), 'off is the old rule');
+  assert.strictEqual(evs(spot({ raiseAggFold: 0.55, raisedFold: { mult: 2 } })), evs(off), 'raiseAggFold wins');
+  // A player who folded as the bettor before folds more again; one who called folds less.
+  const folder = spot({}, { vsRaise: bet('f', 15) }), caller = spot({}, { vsRaise: bet('c', 15) });
+  assert.ok(raise(folder).foldPct > raise(on).foldPct && raise(caller).foldPct < raise(on).foldPct,
+    `folds ${raise(caller).foldPct} < ${raise(on).foldPct} < ${raise(folder).foldPct}`);
+});
+
 test('betRecent (v1.8.45): chances to bet after the flop kept per player, the same from stored hands; the offset', () => {
   // Live tracker and stored hands agree (tagBetRecent): the same chances, in order, with the read's P(bet).
   const live = new T({ players: {} });
@@ -1806,7 +1838,7 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   const i0 = us.indexOf('function slim(r) {');
   const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
   const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6, pred: { n: 40, read: 30, pop: 33 },
-    vsRaise: [{ y: 'f', f: 0.8, n: 3, role: 'u', ck: 0, ag: 0, rr: 0 }], betRecent: [{ p: 0.4, y: 1, t: 1 }, { p: 0.4, y: 1, t: 2 }],
+    vsRaise: [{ y: 'f', f: 0.8, n: 3, role: 'u', ck: 0, ag: 0, rr: 0 }, { y: 'f', f: 0.6, n: 4, role: 'b', ck: 0, ag: 1, rr: 0 }], betRecent: [{ p: 0.4, y: 1, t: 1 }, { p: 0.4, y: 1, t: 2 }],
     pfRecent: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 2, t: 2 }] };
   const r = E.analyzeSync({ hero: C('Qd Jc'), board: C('Qh 8h 3c 2s'), pot: 120, toCall: 30, stack: 200, bigBlind: 2, inPosition: true, mix: false,
     seed: 7, iterations: 4000, lookahead: false, turnSolver: false,
@@ -1819,6 +1851,7 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   };
   const full = reads(r);
   for (const k of ['chTilt', 'vr', 'br', 'pr', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
+  assert.ok(full[0].vr.bf !== undefined && full[0].vr.nBf === 1, 'the bettor fold odds in vr: ' + JSON.stringify(full[0].vr));
   assert.deepStrictEqual(reads(extSlim(r)), full, 'extension');
   assert.deepStrictEqual(reads(usSlim(r)), full, 'userscript');
 });
@@ -1937,14 +1970,22 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
     assert.ok(b.ev - chk.ev <= fe + 1.5 * (b.se || 0), `J-high 4-way: bet ${b.amount} EV ${b.ev} vs check ${chk.ev}, fold equity ${fe} (SE ${b.se})`);
   }
   // Since v1.8.44 players facing the bet and hero's raise fold more (COLD_RAISE, as in the logs) and the bettor
-  // re-raises less (RAISED_RR), so K-high's raise comes out about even (+0.8 chips, call +3.8); it must stay well
-  // below the best option, and below 0 with both reads off.
+  // re-raises less (RAISED_RR), so K-high's raise comes out about even (+0.4 chips, call +3.4); with the v1.8.52 bettor
+  // fold (raisedFold false) it must stay well below the best option, and below 0 with those reads off.
+  // Since v1.8.54 the bettor folds at the read (RAISED_FOLD x1, not x0.55): on all logs to 4 Dec everyone folded to
+  // hero's 46 raises into a multiway flop bet 0.435 of the time, where v1.8.52 read 0.164 and x1 reads 0.294, so a
+  // raise that wins on folds is no longer a pay-off artefact. K-high's raise then ties the call (+3.5 against +3.4,
+  // everyone folding 21%); it may tie, not beat the call by more than a chip. Middle pair's raise stays far below.
   for (const k of ['raiseMiddlePair', 'raiseKingHigh']) {
-    const r = run(spots[k]), old = run(Object.assign({}, spots[k], { coldRaise: false, raisedRR: false }));
-    assert.notStrictEqual(r.best.kind, 'raise', k + ': best was raise ' + r.best.amount);
-    assert.ok(ev(r, 'raise') < r.best.ev - 2, k + ': raise EV ' + ev(r, 'raise') + ' vs best ' + r.best.ev);
+    const r = run(spots[k]), was = run(Object.assign({}, spots[k], { raisedFold: false }));
+    const old = run(Object.assign({}, spots[k], { coldRaise: false, raisedRR: false, raisedFold: false }));
+    const call = r.ranked.find((s) => s.kind === 'call');
+    assert.ok(ev(r, 'raise') < call.ev + 1, k + ': raise EV ' + ev(r, 'raise') + ' vs call ' + call.ev);
+    assert.notStrictEqual(was.best.kind, 'raise', k + ': best was raise ' + was.best.amount);
+    assert.ok(ev(was, 'raise') < was.best.ev - 2, k + ': raise EV ' + ev(was, 'raise') + ' vs best ' + was.best.ev);
     assert.ok(ev(old, 'raise') < 0, k + ': raise EV with the reads off ' + ev(old, 'raise'));
   }
+  assert.ok(ev(run(spots.raiseMiddlePair), 'raise') < -3, 'middle pair raise');
   // A strong hand still wins a lot, and betting it is about as good as anything (the lookahead alone: with
   // heroPotTilt the bet is about 93% of checking here). With the multiway first answers' extra folds (mwBetFold,
   // v1.8.28: in the logs everyone folded to hero's multiway bets of 40%+ of the pot 47% of the time, read 28%)
