@@ -674,9 +674,10 @@ function ENGINE() {
   // pull on a player's learned range tilts (READ_PRIORS' tilt k and kUp) x scale. The shows' likelihoods are nearly flat
   // between the grid's -0.15 and 0, so with k 30 a few tenths of a nat (the same shows scored against slightly different
   // reads on the panel and in a rebuild) moved Mark's passive tilt between -0.15 and -0.075 and flipped a 49bb river bet
-  // (8 Dec #123). Every logged show predicted from earlier shows (2,038, 31 Oct - 8 Dec): x8 ties the old rule on passive
-  // lines (-0.2 nats over 767) and beats it on betting lines (+5.6 over 1,271, both halves of the logs up); a player's
-  // tilt still moves with 40 shows that lean the same way (offset = slope / (2 k scale)).
+  // (8 Dec #123). Every logged show predicted from earlier shows at the tilt the engine plays (learned tilt plus CHIP_TILT's;
+  // 2,038 shows, 31 Oct - 8 Dec): x8 +4.0 nats over the old rule on passive lines (767) and +10.2 on betting lines (1,271),
+  // both halves of the logs and every regular up. Players' own tilts don't beat the group's yet (no learning scores about
+  // the same), but a player's still moves with many shows that lean the same way (40 of 0.2 nats each: about 0.11).
   const TILT_FIT = { scale: 8 };
   const tiltFitScale = (v) => (v === false ? 1 : typeof v === 'number' && v > 0 ? v : TILT_FIT.scale);
   function computeStats(tally, tableStyle, pool, ctx) {

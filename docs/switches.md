@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54). Update a row
 when its switch changes.
 
 Columns:
@@ -45,6 +45,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 
 | switch | default | since | decided on | would change it |
 | --- | --- | --- | --- | --- |
+| `tiltFit` (a player's learned passive and betting-line tilts pulled to the group's centre 8x harder) | on (`TILT_FIT` scale 8: k 240, kUp 800) | v1.8.54 | shows (2,038, each from earlier shows, at the learned plus chips tilt): passive +4.0 ± 4.2, betting +10.2 ± 3.2 nats over the old fit, both halves and every regular up; the old fit flipped 8 Dec #123's 49bb river bet on 0.06 nats; sim no-loss (rule: not below -1 SE) -5.2 ± 12.3 over 3,800 deals (sims/2026-12-08-tiltfit) | plain 300-warm-up tables pooled -19.3 ± 15.0 (1,200 warm-up +33.2 ± 26.6): a loss where reads are young; players whose shows lean one way steadily |
 | `chipTilt` | on, per player (`CHIP_TILT` slope 0.14) | v1.8.40 | shows: +20.2 nats over the narrow tilts (778); sim no-loss, about +12 ± 11; at 60bb and 300bb about +6 ± 9 | shown hands in big pots; replaces the three below |
 | `heroPotTilt` | replaced by chipTilt | v1.8.9 (per player v1.8.32) | logs: shows in hero's pots at 0.74 (n 23); sim -4 ± 5 on bots that don't trap | only with `chipTilt: false` |
 | `overbetTilt` | replaced by chipTilt | v1.8.14 | logs: 9 shown 3x+ river bets at 0.68 | only with `chipTilt: false` |
