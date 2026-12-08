@@ -3723,8 +3723,17 @@
       // fold-to-bet curve is not a betting range's answer to a full raise.
       const raiseCut = facingFrac != null && facingFrac < 0.25 && vsRaise && cfg.raisePrice !== false ? (cfg.aggScale || 1) * foldAtSize(oppStats, facingFrac, 5) : null;
       const raiseQ = 1 - clamp(st5.raiseFreq, 0.02, 0.3);
-      const hasRaise = acts.some((a) => a.kind === 'raise');
       const kinds = acts.map((a) => a.kind);
+      // Facing a bet, the action after the fold is the call (kind 'allin' when it takes their stack) and the one after it
+      // the raise, also when that raise is all-in (kind 'allin'). Until v1.8.52 only kind 'raise' counted as one
+      // (cfg.allinRaise false, input.riverAllinRaise: false): whenever the pot-size raise over hero's bet was all-in (a
+      // stack of up to 4 pots for a pot-size bet, 3 for two thirds, 2 for a third), the call and the all-in each got the
+      // whole continuing range, so the read shoved half of every hand it continued with. The turn and flop solvers
+      // mark the call (isCall) and never had this.
+      const allinRaise = cfg.allinRaise !== false;
+      const callIdx = allinRaise && facingFrac != null ? kinds.findIndex((k) => k !== 'fold') : -1;
+      const isRaise = (j) => (allinRaise ? j > callIdx : kinds[j] === 'raise');
+      const hasRaise = allinRaise ? callIdx >= 0 && nA > callIdx + 1 : kinds.includes('raise');
       const pr = new Float64Array(nA);
       const bluffM = afterCheck ? checkBetBluffs(cfg.checkBet || 0, vr) : 1;
       for (let i = 0; i < N; i++) {
@@ -3754,7 +3763,7 @@
           const pRaise = sigmoid((q - raiseQ) / 0.03);
           for (let j = 0; j < nA; j++) {
             if (kinds[j] === 'fold') pr[j] = 1 - pCont;
-            else if (kinds[j] === 'raise') pr[j] = pCont * pRaise;
+            else if (isRaise(j)) pr[j] = pCont * pRaise;
             else pr[j] = pCont * (hasRaise ? 1 - pRaise : 1);
           }
         }
@@ -7210,7 +7219,7 @@
       const o = opps[0], oi = input.opponents[0];
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call', turn: 'call' }, input.heroActions || {});
-      solved = riverSolve({ raisePrice: input.raisePrice !== false,
+      solved = riverSolve({ raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
         board, heroCombo, strengths: strengths[5], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
@@ -7350,7 +7359,7 @@
         const o = opps[pick];
         const heroStats = computeStats({}, HERO_STYLE);
         const heroActs = Object.assign({ pre: 'call', flop: 'call', turn: 'call' }, input.heroActions || {});
-        solved = riverSolve({ raisePrice: input.raisePrice !== false,
+        solved = riverSolve({ raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
           board, heroCombo, strengths: strengths[5], bigBlind,
           heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
           oppW: W,

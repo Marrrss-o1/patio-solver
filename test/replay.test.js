@@ -1119,6 +1119,29 @@ test('river solver: riverRaiseFold (off): a bettor facing a pot-size raise folds
   assert.ok(ev(short({}), 'allin') - ev(short({ riverRaiseFold: true }), 'allin') < 0.03 * 320);
 });
 
+test('river solver: an all-in raise over hero\'s bet is read at the raise rate, so a bet\'s EV has no step where the raise becomes all-in (riverAllinRaise)', () => {
+  // Hero bets the pot (200) in position. The read's pot-size raise over it is to 800: a raise with 840 behind, all-in with
+  // 780. Before, the read's call and all-in each got the whole continuing range there (half of every continuing hand
+  // shoved), so the nuts' bet was paid far more and a bluff was raised far more than a few chips deeper.
+  const spot = (hero, stack, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, stack, inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'check', river: 'check' } }],
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'check', river: '' } }, extra));
+  const potBet = (r) => r.ranked.find((s) => (s.kind === 'bet' || s.kind === 'allin') && s.amount === 200).ev;
+  for (const hero of ['As Ah', '7c 6d']) {
+    const deep = potBet(E.analyzeSync(spot(hero, 840))), shallow = potBet(E.analyzeSync(spot(hero, 780)));
+    assert.ok(Math.abs(shallow - deep) < 0.02 * 200, `${hero}: ${deep} with 840 behind, ${shallow} with 780`);
+    // Where the raise is a raise either way, the switch changes nothing.
+    near(potBet(E.analyzeSync(spot(hero, 840, { riverAllinRaise: false }))), deep);
+  }
+  // The old rule (riverAllinRaise: false): the set's pot bet jumps by over a fifth of the pot, the bluff's drops.
+  const old = (hero, stack) => potBet(E.analyzeSync(spot(hero, stack, { riverAllinRaise: false })));
+  assert.ok(old('As Ah', 780) - old('As Ah', 840) > 0.2 * 200, `${old('As Ah', 840)} -> ${old('As Ah', 780)}`);
+  assert.ok(old('7c 6d', 840) - old('7c 6d', 780) > 0.04 * 200, `${old('7c 6d', 840)} -> ${old('7c 6d', 780)}`);
+  // When the call itself is all-in (60 behind: every bet is the all-in) there is no raise to read, and nothing changes.
+  const jam = (o) => E.analyzeSync(spot('As Ah', 60, o)).ranked.find((s) => s.kind === 'allin').ev;
+  near(jam({}), jam({ riverAllinRaise: false }));
+});
+
 test('river solver: checking it down is worth equity x pot (showdown math with blockers)', () => {
   const spot = riverSpot('Ah Qd', { toCall: 0, pot: 200, inPosition: true, iterations: 20000,
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'check', river: 'check' } }] });

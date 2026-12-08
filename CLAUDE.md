@@ -1298,6 +1298,37 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   there after v1.8.13's flop edge. The bots continue against a 30bb shove 43% (35bb: 22%, their cliff). The same
   overrating may hold for shoves at 20-25bb (hero had 25bb or less in 2 of 499 logged preflop decisions). Files:
   sims/2026-11-05-leakhunt/SHOVE-GATE.md. The other steps have too few logged spots to place a ramp.
+- All-in raises over hero's river bets (v1.8.55; `input.riverAllinRaise: false` is the v1.8.52 rule): in the river
+  solver's fixed strategy (the read's answer to hero's bet, heads-up and against the field) the raise share went only to
+  actions of kind 'raise', and the tree names a raise that takes the stack 'allin'. So whenever the read's pot-size
+  raise over hero's bet was all-in (an effective stack of up to about 2 / 3 / 4 pots for hero's 33 / 66 / 100% bet), the
+  call and the all-in each got the whole continuing range: the read shoved half of every hand it continued with, weak
+  calls included. Now the action after the fold is the call and the one after it the raise, whatever their kinds, so an
+  all-in comes at the read's raise share like any raise. The turn and flop solvers mark the call (`isCall`) and never
+  had this; nothing changes where the call itself is all-in, or where hero faces a bet.
+  - Found in the 8 Dec review of play against Mark (analysis/2026-12-08-mark.md: every logged hero decision, 31 Oct - 8
+    Dec, frozen captures re-solved on main at the live budget). Raises over hero's heads-up river bets, as the solver
+    read them, as they came, and as read with the fix: Mark 0.205 / 0.110 / 0.114 (n 118), everyone else 0.197 / 0.131 /
+    0.138 (n 84). The all-in raise was in the tree at 264 of the 539 river decisions with nothing to call that the river
+    solver ran on, and at 119 of the 122 in pots of 40bb+.
+  - What it did to the advice: a strong hand's bet was paid by shoves that don't come, most of all a small bet, which
+    nearly every hand continues against (5 Nov, QQ on 5h 6d 7c Th 2s against Mark with 117bb behind in a 67.5bb pot: a
+    third of the pot rated +111.7bb; with the fix the pot-size bet at +92.5), and first to act a strong hand led where
+    the fixed read prefers a check.
+  - Log replay (all 830 river decisions, live budget, mix off): with the switch off every decision is byte-identical to
+    main. On, EVs move at 259 of the 546 with nothing to call and at none of the 284 facing a bet; 52 picks change, 23
+    in kind. First to act (33): 19 bets become checks (15 with 0.8+ equity), 10 bets get bigger, 3 smaller, 1 check a
+    bet. Checked to in position (19): 15 bets get bigger, 2 checks become bets, 1 bet a check, 1 smaller. Heads-up
+    against Mark 32 of 351 (bets 117 -> 108, 19 bigger). By the fixed read's own EVs main's picks give up 181.1bb over
+    the 811 river decisions the solver ran on (6.0bb per 100 hands dealt), 103.3bb of it with Mark in the pot.
+  - Limit: the bets it turns into checks did not lose at the table. Of the 77 heads-up river value bets made into Mark
+    the fix checks 14, which made -29.5bb against a check-down; of the 61 into everyone else 18, which made +82.2bb. So
+    the case is the read's calibration, not results, and the simulator decides (its bots raise hero's river bets at
+    their fitted rates, so it can judge this).
+  - Simulator (v16r regulars, live budget, on vs `{"riverAllinRaise":false}`; rule set before the runs: it stays on
+    unless the six tables pooled are below -1 SE; heads-up, 3-, 4- and 5-handed at 150bb, heads-up and 4-handed at 60bb,
+    1,000 deals each): running. Files: /mnt/project-files/patio-solver/sims/2026-12-08-riverallin/ (CHUNKS.md),
+    scripts/2026-12-08-mark/ (README.md; out/an2-riv*, an7, an16-riv-rivfix, an36).
 - River raise fold (`RIVER_RAISE_FOLD` 0.5, off: `input.riverRaiseFold: true` turns it on, a number sets it): in
   riverSolve's fixed strategy a bettor facing hero's root raise folds at least that share of its betting range, x
   min(1, raise / pot). The read folds only the bluffs, 0.9 x (1 - value share), about 25-35%; in the logs river bettors

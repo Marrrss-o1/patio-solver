@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; riverAllinRaise in v1.8.55). Update a row
 when its switch changes.
 
 Columns:
@@ -78,6 +78,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | `pfRecent` (a player's preflop raise and fold rates move with their newest 60 hands, per player) | off | v1.8.48 | logs: +31.1 nats over 5,281 hands (26 Nov: Mark raised 0.36 against a read of 0.20); sim: v16r regulars -3.1 ± 13.8, preflop switchers (`xp:switchpf`) -7.5 ± 18.5, all -4.7 ± 11.0 (needed +1 SE) | a sim win, or the friends' preflop drift costing chips in the logs |
 | `raisePrice` | on | v1.8.13 | the 4 Nov QQ spot (a 1-chip all-in read as a full raise); 2 of 1,017 decisions change | |
 | `shortRaise` (the Monte Carlo's answers to a raise that costs a player under a quarter of the pot: no more folds than to a bet of that price, always a call under 2%) | on | v1.8.48 | logs: 26 Nov #145 (a 2-chip all-in read +17 over the call) and #140; 3 of 52 short spots change; sim: no loss, +0.5 ± 0.5 over 4,200 deals (only short-stacked tables differ, +2.7 ± 2.6) | |
+| `riverAllinRaise` (the river solver reads an all-in raise over hero's bet at the raise rate; false: the call and the all-in each got the whole continuing range, so half of every continuing hand shoved) | on | v1.8.55 | logs: raises over hero's heads-up river bets read 0.205, came 0.110, with it 0.114 (Mark, n 118); 0.197 / 0.131 / 0.138 for the others (n 84); 52 of 830 river picks change, 23 in kind; sim (no-loss rule, sims/2026-12-08-riverallin): running | the bets it turns into checks winning at the table (so far -29.5bb against a check-down into Mark, +82.2bb into the others) |
 | `riverRaiseFold` | off | | sim about neutral; changes no logged decision | |
 | `respDraw` | off | | logs fit better; sim pooled -6 ± 12 (v9), +13 ± 16 (v12) | |
 | `mwRaiseEq` | unset | sim only | three runs about neutral | |
