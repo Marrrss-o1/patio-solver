@@ -46,7 +46,10 @@ function solverAgent(opts = {}) {
   // Wired like the overlay: shows scored against the pooled table prior, per-action read accuracy (engines that have them).
   const style = opts.tableStyle || 'typical';
   const pool = () => (typeof tracker.poolTally === 'function' ? tracker.poolTally() : undefined);
-  tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool());
+  // The variant's tilt fit (input.tiltFit) for the tilted range a show is scored on, so an A/B of it scores like each side.
+  const tfOpt = opts.solver && opts.solver.tiltFit;
+  const scoreCtx = tfOpt !== undefined && typeof E.tiltFitScale === 'function' ? { tiltFit: E.tiltFitScale(tfOpt) } : undefined;
+  tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool(), scoreCtx);
   if (typeof E.makePredictor === 'function') { tracker.predictor = E.makePredictor(() => style, pool); tracker.fitVersion = E.FIT_VERSION; }
   tracker.rawKeep = 0;
   const fallback = bots.baseline();

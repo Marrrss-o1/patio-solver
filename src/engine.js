@@ -654,6 +654,15 @@
   // The table's showdown hit factor for read trust (input.trustShows false): shown hands sat in the likelier half of the
   // read's range 0.447 of the time over all logs to 24 Nov (993 shows), so 0.447 / 0.5.
   const TRUST_HIT = 0.9;
+  // Steadier tilt fit (v1.8.54, TILT_FIT; input.tiltFit false is the v1.8.52 rule, a number sets the scale): the prior's
+  // pull on a player's learned range tilts (READ_PRIORS' tilt k and kUp) x scale. The shows' likelihoods are nearly flat
+  // between the grid's -0.15 and 0, so with k 30 a few tenths of a nat (the same shows scored against slightly different
+  // reads on the panel and in a rebuild) moved Mark's passive tilt between -0.15 and -0.075 and flipped a 49bb river bet
+  // (8 Dec #123). Every logged show predicted from earlier shows (2,038, 31 Oct - 8 Dec): x8 ties the old rule on passive
+  // lines (-0.2 nats over 767) and beats it on betting lines (+5.6 over 1,271, both halves of the logs up); a player's
+  // tilt still moves with 40 shows that lean the same way (offset = slope / (2 k scale)).
+  const TILT_FIT = { scale: 8 };
+  const tiltFitScale = (v) => (v === false ? 1 : typeof v === 'number' && v > 0 ? v : TILT_FIT.scale);
   function computeStats(tally, tableStyle, pool, ctx) {
     const mwCtx = !!(ctx && ctx.multiway);
     const t = Object.assign({}, EMPTY_TALLY, tally || {});
@@ -834,6 +843,8 @@
     // a stiffer penalty for reading a betting line stronger than the population (shown hands
     // over-sample value: bluffs that win uncontested are never seen).
     const tp = prior.tilt || { agg: 0, pas: 0, k: 6, kUp: 20 };
+    // TILT_FIT: the pull toward the population's tilt x scale (ctx.tiltFit from input.tiltFit; the default elsewhere).
+    const tks = ctx && ctx.tiltFit != null ? ctx.tiltFit : TILT_FIT.scale;
     const fitTilt = (agg) => {
       const mu = agg ? tp.agg : tp.pas;
       const fl = fits.filter((f) => f.tl && f.tl.length === TILTS.length && !!f.agg === agg);
@@ -846,7 +857,7 @@
         while (i < TILTS.length - 2 && tau > TILTS[i + 1]) i++;
         const w = (tau - TILTS[i]) / (TILTS[i + 1] - TILTS[i]);
         const d = tau - mu;
-        const v = sum[i] * (1 - w) + sum[i + 1] * w - (agg && d > 0 ? tp.kUp : tp.k) * d * d;
+        const v = sum[i] * (1 - w) + sum[i + 1] * w - (agg && d > 0 ? tp.kUp : tp.k) * tks * d * d;
         if (v > bestV) { bestV = v; best = tau; }
       }
       return Math.round(best * 1000) / 1000;
@@ -1052,11 +1063,12 @@
   // computeStats can learn this player's tilt and noise from their showdowns.
   const FIT_VERSION = 2;
   const NOISES = [0.1, 0.25, 0.4, 0.55, 0.7, 0.85];
-  function scoreShow(show, tally, tableStyle, pool) {
+  // ctx (optional) goes to computeStats: { tiltFit } sets the tilt fit's scale for the tilted range W (top, lr, sq).
+  function scoreShow(show, tally, tableStyle, pool, ctx) {
     const hole = show.cards.map(parseCard), board = show.board.map(parseCard);
     if (hole.length !== 2 || hole.some((x) => x < 0) || board.some((x) => x < 0) || board.length < 3) return null;
     if (foldedShow(show)) return null;
-    const stats = computeStats(tally, tableStyle, pool);
+    const stats = computeStats(tally, tableStyle, pool, ctx);
     const strengths = { 0: boardStrength([]) };
     for (const n of [3, 4, 5]) if (board.length >= n) strengths[n] = boardStrength(board.slice(0, n));
     const args = [show.actions || {}, strengths, board, show.sizes, show.pfAggressor, show.position];
@@ -6263,6 +6275,8 @@
         // Read trust from the table's showdown hit rate instead of the player's own (off: input.trustShows false, a number
         // sets the hit factor; TRUST_HIT).
         hitTrust: input.trustShows === false ? TRUST_HIT : typeof input.trustShows === 'number' ? input.trustShows : undefined,
+        // How hard a player's learned range tilts are pulled to the population's (TILT_FIT; false is the v1.8.52 rule).
+        tiltFit: tiltFitScale(input.tiltFit),
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
       // Heads-up fold rates for the lookahead once everyone else has folded (playOut).
@@ -7856,7 +7870,7 @@
     parseCard, cardToString, evaluate, describeScore, describeHero,
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
-    READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
+    READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
