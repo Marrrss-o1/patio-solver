@@ -953,9 +953,10 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         fits him again and the part goes off.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js).
-  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off: its first simulator run fell just short
-    of the bar and the run of the value-only version is pending; `input.markMode: { checkedTo: true }` turns it on, an
-    object sets `k` and `guard`): with hero first to act against Mark alone after the flop, holding a made hand ahead of
+  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off until Marwin's OK: its first simulator
+    run fell just short of the bar and the value-only version's run passed it; `input.markMode: { checkedTo: true }`
+    turns it on, an object sets `k` and `guard`): with hero first to act against Mark alone after the flop, holding a
+    made hand ahead of
     his range, the rate he bets the street at after hero's check (the lookahead's current street, the river, turn and
     flop solvers' fixed strategies) is his own count for that street with `MARK_CHECKED.k` 10 chances at the read's
     rate behind it (`markCheckedRate`), and only when that is lower than the read's. His ranges and the rest of the read
@@ -1026,8 +1027,27 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       - A part of this size (4-5 bb/100 against him) needs about four times the deals to stand 2 SE clear.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markchecked/ (RESULTS.md, CHUNKS.md, pool.js,
       firstdiff.js, ownspots.js, tdcheck.js, botrate.js).
-    - Simulator, second run (the value-only version, v1.8.59, fresh seeds, twice the deals): PENDING
-      (sims/2026-12-09-markchecked2/).
+    - Simulator, second run (the value-only version, v1.8.59; live budget, 50 cloud chunks on fresh seeds, twice the
+      deals, B the part on vs A main; the same rule, set before the runs, these chunks alone, and whatever it says
+      stands: no third version): Mark bot heads-up 150bb +13.5 ± 6.6 (12,000 deals), 3-handed with friends
+      +1.3 ± 9.8 (5,000), 4-handed -2.1 ± 10.7 (2,400), heads-up 300bb +16.3 ± 24.4 (2,400), heads-up 60bb
+      +4.5 ± 7.9 (3,000); pooled +6.8 ± 4.1 (+1.7 SE, 24,800 deals; by hands +7.2 ± 4.6). Plain v16r heads-up
+      +7.2 ± 4.9, 3-handed +4.4 ± 7.1; pooled +6.3 ± 4.0 (+1.6 SE, 5,200 deals). So it passes the rule: a simulator
+      win, on with Marwin's OK.
+      - The part's own spots add +3.3 ± 2.8 on the Mark-bot tables (2,954 of 59,400 hands; flop +5.5 ± 2.1, turn
+        -1.9 ± 1.7, river -0.3 ± 0.6): checks that become bets +2.4 ± 2.3 (1,766; flop +3.9 ± 1.6, turn -1.5 ± 1.5),
+        bets that become checks -0.4 ± 1.0 (432), smaller bets +0.5 ± 0.8 (333), bigger +0.8 ± 1.0 (423). The rest of
+        the tables' gain is drift the same way. On the plain tables the own spots are 86 hands (-0.1 ± 1.9).
+      - The guard held: of the 1,766 checks that became bets 41 had under 0.5 equity by main's number (the first run
+        202 of 1,076) and none under 0.3 (94).
+      - The EVs against what followed: where both check with 0.7+ equity main's EV of the check was 4.88 ± 0.38bb
+        above what came back and the part's 3.18 ± 0.37 (n 1,962); where the part bets and main checks with 0.7+
+        equity (1,202) main's check came back 1.59 ± 0.44bb under its EV and the part's bet 2.08 ± 0.66 over. The rate
+        it used: flop read 0.318, own 0.226; turn 0.379 and 0.280; river 0.514 and 0.475.
+      - Size: the own spots stand at +1.2 SE, so read it as a few bb/100 against him, probably positive, with the
+        mechanism confirmed in both runs. Watch the turn: the two runs disagree there (+3.5 ± 2.8, then -1.5 ± 1.5),
+        while his logs have the turn as the biggest leak.
+      Files: /mnt/project-files/patio-solver/sims/2026-12-09-markchecked2/ (RESULTS.md, CHUNKS.md, out/).
   - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, off: no win in its simulator run, and the
     bot it ran on can't judge its folds, below; `input.markMode: { riverBets: true }` turns it on, an object replaces
     `MARK_RIVER_BETS` {k 10, cut 0.4, from 15, sd false, folds true} fields): facing Mark's river first bet heads-up,
