@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57; markMode.checkedTo in v1.8.58). Update a row
 when its switch changes.
 
 Columns:
@@ -100,6 +100,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | --- | --- | --- | --- | --- |
 | `markMode` (Mark mode: settings for Mark alone, on when an opponent's read is tagged as his, `opponents[].profile` 'mark'; an object switches parts on or off, false ignores the tag) | on, with part 1 (`riverAnswer`) since v1.8.57; with every part off the advice is identical | v1.8.56 | Marwin, 9 Dec: a profile custom to Mark, on for his account and any account linked to it; each part goes in on its own sim win | each part's own evidence (CLAUDE.md, Mark mode) |
 | `markMode.riverAnswer` (Mark mode part 1: his answers to hero's heads-up river bets without RIVER_MADE_CALL's floor, under the no-bluff guard `MARK_RIVER.guard` 0.5) | on | v1.8.57 | logs: his 118 heads-up river bets -84.9 -> -80.6 nats (1-8 Dec -27.0 -> -21.5, 25bb+ -23.0 -> -18.5); 7 of 242 logged picks change, none adds a bet, and in 4 of them he held the better hand. Sim (rule set before the runs): Mark-bot tables +7.2 ± 5.5 (+1.3 SE), plain v16r -10.2 ± 11.1 (-0.9 SE); a pass by a hair, the part's own spots -2.2 ± 4.4 and -0.9 ± 5.7, so no real loss and no win of its own | his calls of big river bets with medium hands coming back (the floor fitted him to 11 Nov); a bigger simulator sample on its own spots |
+| `markMode.checkedTo` (Mark mode part 2: with hero first to act against him alone after the flop, his bet rate after hero's check is his own count on that street, `tally.chkTo`, with `MARK_CHECKED.k` 10 chances at the read's rate behind it; only when lower than the read's, so it adds value bets and no bluffs) | off (PENDING its simulator result) | v1.8.58 | logs: on the flop and turn since 21 Nov he bet 17 of 78 after Marwin's check, read 0.41; in time order +4.7 ± 2.2 nats over 242 chances; 36 of 632 logged first-to-act picks change, 27 checks become bets, all with 0.56+ equity. Sim: PENDING | his bets after hero's check coming back up (the count follows, one way only); the simulator result |
 
 ## Not built
 

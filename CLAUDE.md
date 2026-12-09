@@ -953,6 +953,48 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         fits him again and the part goes off.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js).
+  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off until its simulator result;
+    `input.markMode: { checkedTo: true }` turns it on, an object sets `k`): with hero first to act against Mark alone
+    after the flop, the rate he bets the street at after hero's check (the lookahead's current street, the river, turn
+    and flop solvers' fixed strategies) is his own count for that street with `MARK_CHECKED.k` 10 chances at the read's
+    rate behind it (`markCheckedRate`), and only when that is lower than the read's. His ranges and the rest of the read
+    stay. The result's `markMode.used.checkedTo` is { rate, read, n } where it applied.
+    - One way only: a lower rate takes value from checking strong hands (they bet instead) and adds none to betting
+      weak ones, so the part adds value bets and no bluffs (Marwin, 3 Dec). The two-way version also added small stabs
+      with weak hands where he bet more than read (11 of its new bets to 6 Nov had 0.18-0.48 equity).
+    - The list: `tally.chkTo` { n street, y 1 bet / 0 check, t }, kept for every player, newest 240, out of decay,
+      merged over linked ids by time: a chance to bet (nobody's bet in) after hero checked that street with only the
+      two of them left. Stored hands fill it in once (`tagChkTo`, `db.ctTagged`, both panels; the phone and the
+      computer keep the newest 1,000 hands). All logs: 459 chances over 29 accounts, the same from the stored hands as
+      recorded live for every account; Mark 242 (flop 15 of 69, turn 27 of 96, river 33 of 77).
+    - Why (analysis/2026-12-08-mark.md finding 4; scripts/2026-12-09-markmode/p2/): the read keeps one bet rate a
+      street. His first-to-act turn bets went 0.17 -> 0.60 -> 0.51 -> 0.53 of his chances by period and took the read
+      with them, while his bets after Marwin's check stayed low: on the flop and turn since 21 Nov he bet 17 of 78
+      (0.22) against a read of 0.41 (z -3.5); to 11 Nov 25 of 90 against 0.21; the river is on target throughout (0.43
+      against 0.45, n 77). So strong hands were checked to him for a bet that seldom came: after Marwin's 19 turn checks
+      with 0.7+ equity he bet once.
+    - In time order (each of his 242 chances from his earlier ones, p2cell.js): +4.7 ± 2.2 nats over the read (flop
+      +1.8, turn +2.9, river 0.0; to 11 Nov -0.7, 21-30 Nov +1.8, December +3.6). k 5 / 20 score +4.6 / +4.6, the
+      newest 60 a street +4.4, a log-odds offset on the read -1.7 to +3.1.
+    - Not built: his own bet odds by street and by who bet the street before (INITIATIVE's table fitted on his hands,
+      marktable.js). They predict his next chance to open the betting far better (+51.5 nats over 2,545 in time order;
+      the group's fixed odds -0.6), but not in the engine: his shown hands score -1.3 ± 4.6 nats (794 shows), and of his
+      1,475 heads-up decisions after the flop 206 picks change with what came back no closer to the EVs (-0.92 ± 0.83
+      -> -0.83 ± 0.82 a decision) and more strong hands checked on the turn, not fewer (21 -> 26 of 50; solvem.js,
+      p2an.js). The leak is the one cell, his bets after hero's check, which the role odds barely move.
+    - Log replay in time order (solvec.js, p2can.js: the 632 heads-up decisions after the flop where Marwin is first to
+      act against him with nothing to call, frozen captures, live budget, mix off, his list from earlier hands only):
+      the part applies at 384 and 36 picks change. 27 checks become bets, every one with 0.56+ equity (flop 11, turn
+      14, river 2; all since 26 Nov); 7 bets become checks (equity 0.21-0.59); 2 turn bets get bigger. By the part's
+      EVs the changed picks gain 0.82 ± 0.17bb each, by main's they lose 1.01 ± 0.21. What came back against the
+      check's EV, over Marwin's 245 checks there: +0.20 ± 1.57 (main) and +0.70 ± 1.53 (the part); with 0.7+ equity
+      (n 50) -6.41 ± 6.49 and -3.88 ± 6.32; on the turn (n 19) -20.04 ± 10.74 and -17.21 ± 10.31. Of the turn checks
+      with 0.7+ equity 9 of 21 become bets; the 7 of those Marwin checked came back 15.9 ± 5.5bb under the check's EV.
+    - Limit: it closes a small part of that gap. With 0.7+ equity on the flop and turn since 21 Nov he bet 3 of 31
+      after Marwin's check where his own rate says 0.30. Not card removal (blk.js: taking his cut-offs from his whole
+      range and removing hero's cards afterwards moves the modelled bet rate by 0.01), and too few hands to build
+      on. Watch it.
+    - Simulator: PENDING (sims/2026-12-09-markchecked/).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

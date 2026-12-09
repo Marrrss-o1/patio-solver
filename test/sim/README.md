@@ -421,6 +421,8 @@ bots, seed and block size), so a third arm can be added later without replaying 
      bet yet, first to act / checked to by Marwin / checked to by someone else, heads-up or multiway, by street
      (`openShift`, log-odds on the bet rate). Three passes, then `sizeSt` [0.5, 0.45, 0.55]: he bets bigger than the base
      bot on the flop and turn.
+  `--diag` decision records end with what a Mark mode part did on that decision (the result's `markMode.used`, e.g.
+  `{"checkedTo":{"rate":0.31,"read":0.44,"n":63}}`), only where a part shaped the advice (9 Dec, part 2).
   Knobs (bots.js, off by default and bit-identical off): `tag` (names the bot's BOT_DUMP lines; the open and raised
   lines are written only for a tagged bot), `openShift`, `riverAbsBB`, `sizeTellSt` (a bet-size tell by street),
   `heroRaiseCut`. game.js's bot view gains `actedNow` (actions so far on the street). run.js and fold-cal.js `--mark ID`:

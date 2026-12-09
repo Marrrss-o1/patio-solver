@@ -1740,8 +1740,25 @@
   //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
   //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
   //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
-  const MARK_MODE = { parts: { riverAnswer: true } };
+  // - checkedTo (part 2, off until its simulator result): how often he bets when hero checks to him heads-up. The read
+  //   keeps one bet rate a street, and his went up with his first-to-act betting while his bets after hero's check did
+  //   not (turn, 21 Nov on: read 0.43, he bet 0.25 of 48). With hero first to act against him alone, the rate he bets
+  //   the street at after hero's check (the lookahead's current street, the river, turn and flop solvers' fixed
+  //   strategies) is his own count for that street (tally.chkTo, kept by the tracker), with MARK_CHECKED.k chances at the
+  //   read's rate behind it, and only when that is lower than the read's: a lower rate takes value from checking strong
+  //   hands (so they bet) and adds none to betting weak ones, so the part adds value bets and no bluffs (Marwin, 3 Dec).
+  //   Nothing else of the read moves, his ranges neither.
+  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: false } };
   const MARK_RIVER = { guard: 0.5 };
+  const MARK_CHECKED = { k: 10 };
+  // His bet rate after hero's check on `street` from his own chances (list of { n street, y 1 bet / 0 check }), k chances
+  // at the read's rate `base` behind it.
+  function markCheckedRate(list, street, base, cfg) {
+    let n = 0, y = 0;
+    for (const e of list || []) if (e && e.n === street) { n++; if (e.y) y++; }
+    const k = cfg && cfg.k > 0 ? cfg.k : MARK_CHECKED.k;
+    return { rate: (y + k * base) / (n + k), n, bets: y };
+  }
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
     const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
@@ -6460,6 +6477,18 @@
           }
         }
       }
+      // Mark mode's part 2 (MARK_MODE.parts.checkedTo): hero first to act against him alone, so a check hands him the
+      // bet; he bets at his own rate after hero's checks on this street, when that is lower than the read's.
+      if (MM && MM.parts.checkedTo && o.profile === 'mark' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
+        const base = streetStats(stats, street).betFreq;
+        const own = markCheckedRate(o.tally && o.tally.chkTo, street, base, typeof MM.parts.checkedTo === 'object' ? MM.parts.checkedTo : null);
+        if (own.n > 0 && own.rate < base) {
+          for (const S of statsHU ? [stats, statsHU] : [stats]) {
+            S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
+          }
+          markUse.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
+        }
+      }
       const qCont = rangeQuantiles(W, respNow);
       const displayW = street === 0 && pending ? buildRange(stats, { pre: 'call' }, strengths, dead, null, null, o.position) : W;
       const aggressor = street === 0
@@ -7932,7 +7961,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, markCheckedRate, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.57
+// @version      1.8.58
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1756,8 +1756,25 @@ function ENGINE() {
   //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
   //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
   //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
-  const MARK_MODE = { parts: { riverAnswer: true } };
+  // - checkedTo (part 2, off until its simulator result): how often he bets when hero checks to him heads-up. The read
+  //   keeps one bet rate a street, and his went up with his first-to-act betting while his bets after hero's check did
+  //   not (turn, 21 Nov on: read 0.43, he bet 0.25 of 48). With hero first to act against him alone, the rate he bets
+  //   the street at after hero's check (the lookahead's current street, the river, turn and flop solvers' fixed
+  //   strategies) is his own count for that street (tally.chkTo, kept by the tracker), with MARK_CHECKED.k chances at the
+  //   read's rate behind it, and only when that is lower than the read's: a lower rate takes value from checking strong
+  //   hands (so they bet) and adds none to betting weak ones, so the part adds value bets and no bluffs (Marwin, 3 Dec).
+  //   Nothing else of the read moves, his ranges neither.
+  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: false } };
   const MARK_RIVER = { guard: 0.5 };
+  const MARK_CHECKED = { k: 10 };
+  // His bet rate after hero's check on `street` from his own chances (list of { n street, y 1 bet / 0 check }), k chances
+  // at the read's rate `base` behind it.
+  function markCheckedRate(list, street, base, cfg) {
+    let n = 0, y = 0;
+    for (const e of list || []) if (e && e.n === street) { n++; if (e.y) y++; }
+    const k = cfg && cfg.k > 0 ? cfg.k : MARK_CHECKED.k;
+    return { rate: (y + k * base) / (n + k), n, bets: y };
+  }
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
     const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
@@ -6476,6 +6493,18 @@ function ENGINE() {
           }
         }
       }
+      // Mark mode's part 2 (MARK_MODE.parts.checkedTo): hero first to act against him alone, so a check hands him the
+      // bet; he bets at his own rate after hero's checks on this street, when that is lower than the read's.
+      if (MM && MM.parts.checkedTo && o.profile === 'mark' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
+        const base = streetStats(stats, street).betFreq;
+        const own = markCheckedRate(o.tally && o.tally.chkTo, street, base, typeof MM.parts.checkedTo === 'object' ? MM.parts.checkedTo : null);
+        if (own.n > 0 && own.rate < base) {
+          for (const S of statsHU ? [stats, statsHU] : [stats]) {
+            S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
+          }
+          markUse.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
+        }
+      }
       const qCont = rangeQuantiles(W, respNow);
       const displayW = street === 0 && pending ? buildRange(stats, { pre: 'call' }, strengths, dead, null, null, o.position) : W;
       const aggressor = street === 0
@@ -7948,7 +7977,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, markCheckedRate, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -7999,6 +8028,7 @@ ENGINE();
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
   const MAX_PF_RECENT = 60;
+  const MAX_CHK_TO = 240;
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -8008,7 +8038,7 @@ ENGINE();
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo') continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -8079,6 +8109,9 @@ ENGINE();
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
+      // Chances to bet after hero checked to them with only the two of them left, after the flop (v1.8.58, Mark mode's
+      // part 2, MARK_MODE.parts.checkedTo): { n: street, y: 1 bet / 0 check, t: time }. Newest MAX_CHK_TO.
+      chkTo: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -8108,7 +8141,7 @@ ENGINE();
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo') continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -8154,6 +8187,10 @@ ENGINE();
     for (const t of list) for (const a of t.pfRecent || []) pr.push(a);
     pr.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.pfRecent = pr.slice(-MAX_PF_RECENT);
+    const ct = [];
+    for (const t of list) for (const a of t.chkTo || []) ct.push(a);
+    ct.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+    out.chkTo = ct.slice(-MAX_CHK_TO);
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -8872,6 +8909,11 @@ ENGINE();
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
         }
+        // A chance to bet after hero checked to them with only the two of them left (tally.chkTo, Mark mode's part 2).
+        if (!(facing > 0) && (kind === 'check' || kind === 'bet') && !multiway) {
+          const me = h.players[this.heroId()];
+          if (me && !me.folded && me.id !== p.id && me.seq[key] && me.seq[key][0] === 'check') PatioTracker.addChkTo(r.tally, street, kind === 'bet', this.now());
+        }
       }
       if (r) this.extraStats(p, r.tally, kind, facing, key);
       // Hero's opening bet into 2+ opponents after the flop, and each answer to it until someone stays (MW_BET_FOLD's
@@ -9419,6 +9461,40 @@ ENGINE();
       return n;
     }
 
+    // Chances to bet after hero's check with only the two of them left, from hands stored before v1.8.58 (tally.chkTo,
+    // Mark mode's part 2), oldest first. Meant to run once, before any hand of this version. Returns how many were added.
+    tagChkTo(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const ST = { flop: 3, turn: 4, river: 5 };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        const folded = new Set(), ids = {};
+        let heroIn = e.players.some((p) => p && p.hero), st = null, heroFirst = null;
+        log.forEach((x, i) => {
+          if (x.st !== st) { st = x.st; heroFirst = null; }
+          if (x.hero && heroFirst == null) heroFirst = x.act;
+          const n0 = ST[x.st];
+          if (n0 && !x.hero && !(x.facing > 0) && (x.act === 'check' || x.act === 'bet') && heroIn && heroFirst === 'check'
+            && e.players.filter((p) => p && !folded.has(p.name)).length === 2) {
+            const id = ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw));
+            const r = id && this.db.players[id];
+            if (r) { PatioTracker.addChkTo(r.tally || (r.tally = blankTally()), n0, x.act === 'bet', (e.t || 0) + i); n++; }
+          }
+          if (x.act === 'fold') { folded.add(x.who); if (x.hero) heroIn = false; }
+        });
+      }
+      return n;
+    }
+
     // Chances to open the betting after the flop from hands stored before v1.8.45 (tally.betRecent, BET_RECENT's
     // per-player read), oldest first, each with the current read's P(bet) (the read at the time isn't stored; it moves
     // little over the newest 60 chances). Needs the predictor. Meant to run once, before any hand of this version.
@@ -9793,6 +9869,13 @@ ENGINE();
       if (t.pfRecent.length > MAX_PF_RECENT) t.pfRecent.splice(0, t.pfRecent.length - MAX_PF_RECENT);
     }
 
+    // A chance to bet after hero's check, heads-up (tally.chkTo): the street, whether they bet, and when.
+    static addChkTo(t, street, bet, time) {
+      if (!t.chkTo) t.chkTo = [];
+      t.chkTo.push({ n: street, y: bet ? 1 : 0, t: time || 0 });
+      if (t.chkTo.length > MAX_CHK_TO) t.chkTo.splice(0, t.chkTo.length - MAX_CHK_TO);
+    }
+
     static addBetRecent(t, rd, bet, time) {
       const s = Math.max(0, rd.check || 0) + Math.max(0, rd.bet || 0);
       if (!(s > 0)) return;
@@ -10005,7 +10088,7 @@ ENGINE();
   // hand from the first one that differs on goes back to where it stood before it, and the hands from there that stay
   // in are replayed. Every count shrinks by the same factor each hand (DECAY) and what a hand adds to it depends only on
   // its events, so a count then = (count now - what those hands added, replayed from zero) / the shrink they applied,
-  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent; newest kept) lose the entries those hands added at
+  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, chkTo; newest kept) lose the entries those hands added at
   // their end, and get back the older ones they pushed out of a full list from the stored hands before. The read's own
   // accuracy (pred.read / pred.pop) is what the read predicted at the time, so it is matched by replaying the same hands
   // from the state then with the reads as they were, until the replay ends where the reads are now.
@@ -10020,7 +10103,7 @@ ENGINE();
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent'];
+    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo'];
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -10079,7 +10162,7 @@ ENGINE();
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT };
+    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO };
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;
@@ -10480,7 +10563,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.57";
+var PATIO_VERSION = "1.8.58";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -11645,7 +11728,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -11657,6 +11740,7 @@ function slim(r) {
       if (!d.brTagged) { tracker.tagBetRecent(hands); d.brTagged = 1; }
       if (!d.stTagged) { tracker.tagShowTimes(hands); d.stTagged = 1; }
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
+      if (!d.ctTagged) { tracker.tagChkTo(hands); d.ctTagged = 1; }
       saveDb(true);
     });
   }
