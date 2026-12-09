@@ -3581,5 +3581,165 @@ test('tagShowTimes (v1.8.46): shows and shown all-in re-raises get their hand\'s
   assert.strictEqual(t.tagShowTimes(hands), 0, 'already tagged');
 });
 
+// ---------------------------------------------------------------------------
+// Mark mode (v1.8.56): a tag on Mark's read group, carried into the solver input; no part is in yet
+// ---------------------------------------------------------------------------
+test('Mark mode: the first-start pick tags the read group with one of Mark\'s names and the most hands (100+), once', () => {
+  const t = new T({ players: {} });
+  const events = [];
+  t.on((type, p) => { if (type === 'markMode') events.push(p); });
+  for (let i = 0; i < 3; i++) feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.strictEqual(t.markInfo(), null, 'under 100 hands: no pick at the new hands');
+  assert.strictEqual(t.profileOf('M1'), null);
+  // A bigger group named Marker (another player) is never picked: names match whole.
+  for (let i = 0; i < 4; i++) feedAll(t, asPlayer(sdHand, 'K1', 'Marker'));
+  const info = t.seedMark({ minHands: 2 });
+  assert.ok(info && info.ids.includes('M1'), 'tagged');
+  assert.strictEqual(info.by, 'auto');
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(t.profileOf('M1'), 'mark');
+  assert.strictEqual(t.profileOf('K1'), null);
+  // Decided once: no second pick, even when Mark mode is off.
+  assert.ok(t.setMarkOn(false));
+  assert.strictEqual(t.profileOf('M1'), null, 'off');
+  assert.strictEqual(t.seedMark({ minHands: 1 }), null);
+  assert.ok(t.setMarkOn(true));
+  assert.strictEqual(t.profileOf('M1'), 'mark', 'on again with the same tag');
+  // The tag is part of the reads (reads files and the site's backup copy every key but the history).
+  assert.ok(T.readsFile(t.db).reads.profiles.mark.ids.M1);
+});
+
+test('Mark mode: linking an account to Mark turns it on for it; splitting one off turns it off for that one', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  feedAll(t, asPlayer(sdHand, 'M2', 'Yiu'));
+  feedAll(t, asPlayer(sdHand, 'X1', 'Someone'));
+  assert.ok(t.setMark('M1').ok);
+  assert.strictEqual(t.markInfo().by, 'hand');
+  assert.strictEqual(t.profileOf('M2'), null);
+  assert.ok(t.link('M2', 'M1').ok, '"Who is this?" or "Same player" answered with Mark');
+  assert.strictEqual(t.profileOf('M2'), 'mark');
+  assert.ok(t.markProfile().ids.M2, 'the tag follows the group');
+  assert.ok(t.unlink('M2'));
+  assert.strictEqual(t.profileOf('M2'), null, 'split off: not Mark');
+  assert.strictEqual(t.profileOf('M1'), 'mark');
+  // Splitting off the account first tagged leaves the rest of his group in Mark mode.
+  assert.ok(t.link('M2', 'M1').ok);
+  assert.ok(t.unlink('M1'));
+  assert.strictEqual(t.profileOf('M1'), null);
+  assert.strictEqual(t.profileOf('M2'), 'mark');
+  // Moving the tag to someone else; never on hero.
+  assert.ok(t.setMark('X1').ok);
+  assert.strictEqual(t.profileOf('M2'), null);
+  assert.strictEqual(t.profileOf('X1'), 'mark');
+  assert.ok(/That's you/.test(t.setMark('H').error), "hero's own account");
+});
+
+test('Mark mode: the solver input and the hand log name Mark\'s profile; other players and Mark mode off carry none', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  t.setMark('M1');
+  let input = null;
+  t.on((type, p) => { if (type === 'turn' && p.isHero && !input) input = t.solverInput('typical').input; });
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.strictEqual(input.opponents[0].profile, 'mark');
+  assert.strictEqual(t.db.history[t.db.history.length - 1].players.find((x) => !x.hero).markMode, true);
+  t.setMarkOn(false);
+  input = null;
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.strictEqual(input.opponents[0].profile, undefined);
+  assert.strictEqual(t.db.history[t.db.history.length - 1].players.find((x) => !x.hero).markMode, undefined);
+  input = null;
+  feedAll(t, asPlayer(sdHand, 'X1', 'Someone'));
+  assert.strictEqual(input.opponents[0].profile, undefined);
+});
+
+test('Mark mode: with every part off, the advice is identical with and without the tag (result says when it was on)', () => {
+  const NONE = { markMode: { riverAnswer: false } };
+  const spots = [
+    // river, flop and preflop spots against one opponent; a multiway flop
+    { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
+    { hero: ['Ah', 'Td'], board: ['Ks', 'Tc', '7d'], pot: 30, toCall: 10, actions: { pre: 'call', flop: 'bet' } },
+    { hero: ['Qh', 'Jh'], board: [], pot: 3, toCall: 1, actions: { pre: 'pending' } },
+  ];
+  for (const sp of spots) {
+    const base = (profile, extra) => E.analyzeSync(Object.assign({
+      hero: sp.hero.map(E.parseCard), board: sp.board.map(E.parseCard), pot: sp.pot, toCall: sp.toCall, stack: 300, bigBlind: 2, inPosition: true,
+      heroActions: { pre: 'raise', flop: sp.board.length ? 'bet' : undefined }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late',
+      opponents: [{ name: 'M', tally: {}, actions: sp.actions, sizes: {}, position: 'blinds', bet: 0, stack: 300, profile }],
+      iterations: 1500, riverIterations: 150, preflopIterations: 150, mix: false, seed: 3,
+    }, extra || {}));
+    const a = base(undefined), b = base('mark', NONE), off = base('mark', { markMode: false });
+    assert.deepStrictEqual(b.ranked.map((x) => [x.kind, x.amount, x.ev]), a.ranked.map((x) => [x.kind, x.amount, x.ev]), `spot ${sp.board.length}`);
+    assert.strictEqual(a.markMode, null);
+    assert.deepStrictEqual(b.markMode, { parts: [] });
+    assert.strictEqual(b.opponents[0].profile, 'mark');
+    assert.strictEqual(off.markMode, null);
+    assert.strictEqual(off.opponents[0].profile, undefined);
+  }
+  const mw = (profile) => E.analyzeSync(Object.assign({ hero: ['Ah', 'Kd'].map(E.parseCard), board: ['Kc', '8h', '3s'].map(E.parseCard), pot: 36, toCall: 0, stack: 300, bigBlind: 2,
+    opponents: [{ name: 'M', tally: {}, actions: { pre: 'call', flop: '' }, profile }, { name: 'J', tally: {}, actions: { pre: 'call', flop: '' } }], iterations: 1500, mix: false, seed: 4 }, NONE));
+  const m0 = mw(undefined), m1 = mw('mark');
+  assert.deepStrictEqual(m1.ranked.map((x) => x.ev), m0.ranked.map((x) => x.ev));
+  assert.deepStrictEqual(m1.opponents.map((o) => o.profile), ['mark', undefined]);
+  // The hand log's advice records Mark mode and each read's profile.
+  const t = new T({ players: {} });
+  t.hand = { board: [], finished: false };
+  t.noteAdvice('Check', 0, m1);
+  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: [] });
+  assert.deepStrictEqual(t.hand.advice[0].reads.map((r) => r.profile), ['mark', undefined]);
+});
+
+test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet his read without the made-hand floor, never adding a bluff', () => {
+  // The riverMadeCall test's spot: a player who check-called the flop and the turn and checks the river to hero.
+  const spot = (hero, profile, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile }],
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
+  const on = { markMode: { riverAnswer: true } };
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
+  // On by default since v1.8.57 (MARK_MODE.parts.riverAnswer); switched off, the tag alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, true);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark'))), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
+  // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
+  const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
+  assert.deepStrictEqual(evs(v), evs(vOff));
+  assert.ok(v.ranked[0].foldP > vMain.ranked[0].foldP + 0.05, `${vMain.ranked[0].foldP} -> ${v.ranked[0].foldP}`);
+  assert.deepStrictEqual(v.markMode, { parts: ['riverAnswer'], used: { riverAnswer: 'on', eq: v.markMode.used.eq } });
+  assert.ok(v.markMode.used.eq > 0.95);
+  // Top pair: the pot-size bet main makes is a check now (his made hands fold to it).
+  const kq = E.analyzeSync(spot('Ks Qs', 'mark', on));
+  assert.strictEqual(E.analyzeSync(spot('Ks Qs')).best.kind, 'bet');
+  assert.strictEqual(kq.best.kind, 'check');
+  // Air: without the floor he folds more, so the solve would bluff more; the guard keeps main's solve (no bluff added).
+  for (const h of ['Qs Js', '6d 5d']) {
+    const a = E.analyzeSync(spot(h, 'mark', on)), m = E.analyzeSync(spot(h)), o = E.analyzeSync(spot(h, undefined, { riverMadeCall: false }));
+    assert.ok(o.ranked[0].ev > m.ranked[0].ev + 20, `${h}: the floorless solve bluffs for more`);
+    assert.deepStrictEqual(evs(a), evs(m), h);
+    assert.strictEqual(a.markMode.used.riverAnswer, 'guard');
+    assert.ok(a.markMode.used.eq < E.MARK_RIVER.guard);
+  }
+  // Facing his bet, against anyone else, or with Mark mode off: identical to main, and nothing used.
+  const facing = (profile, extra) => E.analyzeSync(riverSpot('Qs Js', Object.assign({ seed: 5, heroPotTilt: false,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'check', river: 'bet' }, sizes: { river: 0.6 }, profile }] }, extra)));
+  const f = facing('mark', on);
+  assert.deepStrictEqual(evs(f), evs(facing()));
+  assert.deepStrictEqual(f.markMode, { parts: ['riverAnswer'] });
+  const other = E.analyzeSync(spot('Ks Qs', undefined, on));
+  assert.deepStrictEqual(evs(other), evs(E.analyzeSync(spot('Ks Qs'))));
+  assert.strictEqual(other.markMode, null);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', 'mark', { markMode: false }))), evs(E.analyzeSync(spot('Ks Qs'))));
+  // Multiway rivers are unchanged (the part is heads-up only).
+  const mw = (profile, extra) => E.analyzeSync(Object.assign(spot('Ks Qs', profile, extra), { iterations: 1500 }, {
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile },
+      { name: 'W', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }] }));
+  assert.deepStrictEqual(evs(mw('mark', on)), evs(mw()));
+  // The hand log's advice says what the part did.
+  const t = new T({ players: {} });
+  t.hand = { board: [], finished: false };
+  t.noteAdvice('Check', 0, kq);
+  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer'], used: { riverAnswer: 'on', eq: kq.markMode.used.eq } });
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log('\nAll tests passed');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.55
+// @version      1.8.57
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1376,6 +1376,23 @@ function ENGINE() {
     return q;
   }
 
+  // Hero's showdown share against a range W on the river: the weight of the hands hero beats plus half the ties, over
+  // the weight of the hands that share no card with hero or the board (hs: strengths[5].hs, higher is stronger).
+  function rangeShare(heroCombo, W, board, hs) {
+    const used = new Uint8Array(52);
+    for (const c of board) used[c] = 1;
+    used[COMBO_HI[heroCombo]] = 1; used[COMBO_LO[heroCombo]] = 1;
+    const me = hs[heroCombo];
+    let tot = 0, got = 0;
+    for (let k = 0; k < NUM_COMBOS; k++) {
+      const w = W[k];
+      if (!(w > 0) || used[COMBO_HI[k]] || used[COMBO_LO[k]]) continue;
+      tot += w;
+      if (hs[k] < me) got += w; else if (hs[k] === me) got += w / 2;
+    }
+    return tot > 0 ? got / tot : 0.5;
+  }
+
   function sigmoid(x) {
     return 1 / (1 + Math.exp(-x));
   }
@@ -1727,6 +1744,25 @@ function ENGINE() {
   // (26 Nov, 19 chunks, 4,600 deals): v16r regulars -3.1 ± 13.8 bb/100, preflop switchers (xp:switchpf) -7.5 ± 18.5,
   // all -4.7 ± 11.0, under the +1 SE it needed.
   const PF_RECENT = { lam: 0.95, sd: 0.5, sdFold: 0.3, max: 60 };
+  // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
+  // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
+  // `parts`, on only once his logged hands and the simulator back it; with every part off Mark mode changes no advice.
+  // input.markMode: false ignores the tag; an object replaces parts' switches ({ riverAnswer: false } turns part 1 off).
+  // The result's markMode says when it was on and which parts shaped the advice.
+  // Parts (each off until the simulator and Marwin back it):
+  // - riverAnswer (part 1, on since v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
+  //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
+  //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
+  //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
+  //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
+  //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
+  const MARK_MODE = { parts: { riverAnswer: true } };
+  const MARK_RIVER = { guard: 0.5 };
+  function markModeOf(input) {
+    if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
+    const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
+    return { parts, on: Object.keys(parts).filter((k) => parts[k]) };
+  }
   // MAP log-odds offset u on a list of { p, y } (p the read's probability then, y 0/1), weight lam^age, normal prior sd.
   function recentOffset(L, sd, lam) {
     if (!L.length || !(sd > 0)) return 0;
@@ -6289,6 +6325,10 @@ function ENGINE() {
     const RRR = street >= 3 && toCall > 0 && input.raisedRR !== false ? Object.assign({}, RAISED_RR, typeof input.raisedRR === 'number' ? { mult: input.raisedRR } : input.raisedRR && typeof input.raisedRR === 'object' ? input.raisedRR : {}) : null;
     const BRon = input.betRecent === true || (!!input.betRecent && typeof input.betRecent === 'object');
     const BRC = input.betRecent === false ? null : Object.assign({}, BET_RECENT, input.betRecent && typeof input.betRecent === 'object' ? input.betRecent : {});
+    // Mark mode (MARK_MODE): null unless an opponent carries the Mark tag and input.markMode isn't false.
+    const MM = markModeOf(input);
+    // Which Mark mode parts shaped this advice, and how (result.markMode.used).
+    const markUse = {};
     const PRon = input.pfRecent === true || (!!input.pfRecent && typeof input.pfRecent === 'object');
     const PRC = input.pfRecent === false ? null : Object.assign({}, PF_RECENT, input.pfRecent && typeof input.pfRecent === 'object' ? input.pfRecent : {});
     const opps = input.opponents.map((o) => {
@@ -7250,10 +7290,11 @@ function ENGINE() {
       const o = opps[0], oi = input.opponents[0];
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call', turn: 'call' }, input.heroActions || {});
-      solved = riverSolve({ raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
+      const oppW = buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+      const rcfg = { raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
         board, heroCombo, strengths: strengths[5], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
-        oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
+        oppW,
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
         aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
@@ -7261,7 +7302,15 @@ function ENGINE() {
         // Hero checks first: the player's own check-bet tilt shapes their bets after the check (CHECK_BET_TILT.tree, off).
         checkBet: cbt && cbt.tree && toCall <= 0 && o.pending ? checkBetLearned(oi.tally && oi.tally.shows, cbt).tilt : 0,
         iterations: input.riverIterations,
-      });
+      };
+      // Mark mode's river answers (MARK_MODE.parts.riverAnswer): no made-hand floor for him, under the no-bluff guard.
+      if (MM && MM.parts.riverAnswer && oi.profile === 'mark' && toCall <= 0 && RMC > 0) {
+        solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 }));
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
+        if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
+        if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
     }
@@ -7748,12 +7797,14 @@ function ENGINE() {
         street, streetName, pot, potWin, toCall, stack, bigBlind, realize, inPosition, lookahead,
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
+        markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
         iterations: done,
         opponents: opps.map((o, i) => ({
           name: o.name, stats: o.stats, type: o.type, pending: o.pending, aggressor: o.aggressor,
+          profile: MM && input.opponents[i].profile === 'mark' ? 'mark' : undefined,
           grid: o.grid,
           summary: readSummary(o.stats),
           bluffChance: bluffChance(o),
@@ -7897,7 +7948,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -8112,6 +8163,12 @@ ENGINE();
   // "Who is this?" (audit 10 Nov, finding 7): an account the reads have seen for under `hands` hands, with no same-name
   // read to ask about, is offered the `max` most recently seen players with `minHands`+ hands who are not at the table.
   const WHO = { hands: 10, minHands: 10, max: 8 };
+  // Mark mode (v1.8.56): one player's read group (all their linked accounts) carries the tag `db.profiles.mark`, and the
+  // solver input names that player's profile ('mark') whenever one of those accounts is in the hand. The tag lives in
+  // the reads, never in the code (account ids stay out of this public repository). On the first start the tag goes on
+  // the read group that holds one of Mark's names from the logs and has the most hands (at least MARK_SEED.minHands);
+  // the panel says so and can move it or turn it off.
+  const MARK_SEED = { names: ['primechoo', 'markmaodjaoj', 'markmaxmoney', 'permpetch', 'permpocket', 'permpot', 'mapokerrk', 'mark'], minHands: 100 };
 
   const STREET_BY_STAGE = { pre_flop: 0, flop: 3, turn: 4, river: 5 };
   const STREET_KEY = { 0: 'pre', 3: 'flop', 4: 'turn', 5: 'river' };
@@ -8342,6 +8399,7 @@ ENGINE();
       }
       for (const y of B) if (!this.db.players[y]) this.record(y, this.namesOf(y)[0]);
       this.joinGroups([B, A]);
+      this.markFollowLink(a);
       if (this.linkAsks) for (const x of this.groupOf(a)) delete this.linkAsks[x];
       if (this.whoAsks) for (const x of this.groupOf(a)) delete this.whoAsks[x];
       const log = this.db.linkLog || (this.db.linkLog = []);
@@ -8364,12 +8422,98 @@ ENGINE();
       if (g[0] === id) { delete same[rest[0]]; for (const k of rest.slice(1)) same[k] = rest[0]; }
       const ns = this.db.notSame || (this.db.notSame = {});
       for (const k of rest) ns[pairKey(id, k)] = this.now();
+      this.markFollowSplit(id, rest);
       const log = this.db.linkLog || (this.db.linkLog = []);
       log.push({ t: this.now(), id, name: this.namesOf(id)[0], ids: rest.slice(), unlinked: true });
       if (log.length > 50) log.splice(0, log.length - 50);
       this.emit('unlink', { id, ids: rest });
       this.emit('save', this.db);
       return true;
+    }
+
+    // ---------- Mark mode (v1.8.56) ----------
+    // `db.profiles.mark` = { ids: { [account id]: time tagged }, by: 'auto' | 'hand', at, off }. The tag covers a whole
+    // read group: linking an account to Mark's group tags it too (markFollowLink), splitting one off untags it
+    // (markFollowSplit), so the tag always matches the group. `off` keeps the ids, so Mark mode can come back on.
+    markProfile() {
+      const p = this.db.profiles && this.db.profiles.mark;
+      return p && p.ids && typeof p.ids === 'object' ? p : null;
+    }
+    // 'mark' when id's read group carries the tag and Mark mode is on, else null.
+    profileOf(id) {
+      const p = this.markProfile();
+      if (!id || !p || p.off) return null;
+      return this.groupOf(id).some((k) => p.ids[k]) ? 'mark' : null;
+    }
+    // The tagged read group as linkInfo (plus `off`, `by`), or null when nobody carries the tag.
+    markInfo() {
+      const p = this.markProfile();
+      if (!p) return null;
+      const ids = Object.keys(p.ids).filter((k) => this.db.players[k] || (this.db.seen && this.db.seen[k]));
+      if (!ids.length) return null;
+      return Object.assign(this.linkInfo(this.canon(ids[0])), { off: !!p.off, by: p.by || 'hand' });
+    }
+    // By hand (the panel) or by the first-start pick: id's whole read group becomes Mark's. Refused for hero.
+    setMark(id, by) {
+      const heroId = this.snap && this.snap.heroAuthId;
+      if (!id || id === heroId) return { ok: false, error: id ? "That's you." : 'Pick a player.' };
+      if (!this.db.players[id] && !(this.db.seen && this.db.seen[id])) return { ok: false, error: 'No reads for that player yet.' };
+      const t = this.now();
+      const ids = {};
+      for (const k of this.groupOf(id)) ids[k] = t;
+      const profiles = this.db.profiles || (this.db.profiles = {});
+      profiles.mark = { ids, by: by || 'hand', at: t };
+      const info = this.markInfo();
+      this.emit('markMode', info);
+      this.emit('save', this.db);
+      return { ok: true, info };
+    }
+    // Mark mode off (the tag stays, so it can come back on) or on again.
+    setMarkOn(on) {
+      const p = this.markProfile();
+      if (!p) return false;
+      if (on) delete p.off; else p.off = true;
+      p.at = this.now();
+      this.emit('markMode', this.markInfo());
+      this.emit('save', this.db);
+      return true;
+    }
+    markFollowLink(id) {
+      const p = this.markProfile();
+      if (!p) return;
+      const g = this.groupOf(id);
+      if (!g.some((k) => p.ids[k])) return;
+      const t = this.now();
+      for (const k of g) if (!p.ids[k]) p.ids[k] = t;
+    }
+    // id has just left the group `rest`: it leaves Mark mode, and the rest keeps it.
+    markFollowSplit(id, rest) {
+      const p = this.markProfile();
+      if (!p || !(p.ids[id] || rest.some((k) => p.ids[k]))) return;
+      const t = this.now();
+      for (const k of rest) if (!p.ids[k]) p.ids[k] = t;
+      delete p.ids[id];
+    }
+    // First start (no Mark tag decided yet): tag the read group holding one of Mark's names with the most hands, if it
+    // has MARK_SEED.minHands or more. -> the tagged group's info, or null. Runs at each new hand until it finds him.
+    seedMark(opts) {
+      if (this.db.profiles && this.db.profiles.mark) return null;
+      const S = Object.assign({}, MARK_SEED, opts || {});
+      const names = new Set(S.names.map(normName));
+      const heroId = this.snap && this.snap.heroAuthId;
+      const roots = new Set();
+      for (const k of Object.keys(this.db.players)) {
+        if (k !== heroId && this.namesOf(k).some((n) => names.has(normName(n)))) roots.add(this.canon(k));
+      }
+      let best = null;
+      for (const root of roots) {
+        const g = this.linkInfo(root);
+        if (g.hands < S.minHands || (heroId && g.ids.includes(heroId))) continue;
+        if (!best || g.hands > best.hands) best = g;
+      }
+      if (!best) return null;
+      const r = this.setMark(best.id, 'auto');
+      return r.ok ? r.info : null;
     }
 
     // Read groups for the panel: one entry per player (linked ids together), with every name
@@ -8447,6 +8591,7 @@ ENGINE();
         this.askLinks(dealt, s.heroAuthId);
         this.askWho(dealt, s.heroAuthId);
       }
+      if (this.markSeed !== false) this.seedMark();
       // Counts shrink for every id of a player dealt in (linked ids together), once a hand.
       const decayed = new Set();
       for (const p of s.players) {
@@ -8890,6 +9035,7 @@ ENGINE();
           adminStack: p.adminStack || undefined,
           pred: p.id === heroId ? undefined : predSummary(this.readTally(p.auth)),
           accounts: p.id !== heroId && this.groupOf(p.auth).length > 1 ? this.groupOf(p.auth).length : undefined,
+          markMode: p.id !== heroId && this.profileOf(p.auth) === 'mark' ? true : undefined,
         })),
       };
       h.logEntry = entry;
@@ -9457,11 +9603,15 @@ ENGINE();
           ? { acts: r.blueprint.actions.filter((x) => x.p >= 0.02).map((x) => x.kind + (x.amount ? ' ' + r2(x.amount) : '') + ' ' + Math.round(x.p * 100) + '%'), visits: r2(r.blueprint.visits || 0), blended: !!r.blueprint.used }
           : { off: r.blueprint.why };
         if (r.quick) a.quick = true;
+        // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
+        // parts that shaped it.
+        if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
         if (r.opponents) a.reads = r.opponents.map((o) => ({
           name: o.name, type: o.type && o.type.label, hands: Math.round(o.stats.hands || 0),
+          profile: o.profile || undefined,
           bluff: o.bluffChance != null ? r2(o.bluffChance) : undefined,
           trust: o.stats.exploitWeight != null ? r2(o.stats.exploitWeight) : undefined,
           accuracy: o.stats.accuracy ? { n: o.stats.accuracy.n, hits: o.stats.accuracy.hits, vsGuess: r2(o.stats.accuracy.vsGuess) } : undefined,
@@ -9772,7 +9922,9 @@ ENGINE();
           // For side pots: chips already in the pot this hand, and chips behind.
           committed: o.total, stack: snapOf(o.id) ? snapOf(o.id).stack : null,
           // Chips in on this street (blinds count), so the engine knows what each still owes.
-          bet: o.stageBet, heroIP: actsBefore.has(o.id) };
+          bet: o.stageBet, heroIP: actsBefore.has(o.id),
+          // Mark mode (v1.8.56): the player whose read group carries the Mark tag.
+          profile: this.profileOf(o.auth) || undefined };
       });
 
       return {
@@ -9878,7 +10030,7 @@ ENGINE();
     const idOf = (e, name, given) => given || known[name] || 'name:' + name;
     const make = (players, scored) => {
       const t = new PatioTracker({ players, same: copy(db.same), notSame: copy(db.notSame), seen: copy(db.seen) });
-      t.rawKeep = 0; t.linkReads = false; t.rescoreLimit = 0;
+      t.rawKeep = 0; t.linkReads = false; t.markSeed = false; t.rescoreLimit = 0;
       if (scored && o.setup) o.setup(t);
       // From zero: a flat predictor, so the lists that keep the read's chances (betRecent) get their entries.
       else if (!scored) { const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
@@ -10026,6 +10178,8 @@ ENGINE();
     const copy = (x) => (x ? JSON.parse(JSON.stringify(x)) : undefined);
     const t = new PatioTracker({ players: {}, same: copy(o.same), notSame: copy(o.notSame), linkLog: copy(o.linkLog) });
     t.rawKeep = 0;
+    // The Mark tag stays with the panel's reads (Import keeps it); the replay doesn't pick one.
+    t.markSeed = false;
     if (o.setup) o.setup(t);
     // Hands left out of the reads on the panel (db.leftOut, v1.8.47) stay out of a rebuild too.
     const out = leftOutTest(o.leftOut);
@@ -10075,6 +10229,7 @@ ENGINE();
   PatioTracker.blankTally = blankTally;
   PatioTracker.DECAY = DECAY;
   PatioTracker.WHO = WHO;
+  PatioTracker.MARK_SEED = MARK_SEED;
   PatioTracker.MAX_HISTORY = MAX_HISTORY;
   PatioTracker.RAW_KEEP = RAW_KEEP;
   PatioTracker.accuracySummary = accuracySummary;
@@ -10325,7 +10480,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.55";
+var PATIO_VERSION = "1.8.57";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -10342,11 +10497,11 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
       return {
-        name: o.name, pending: o.pending, aggressor: o.aggressor,
+        name: o.name, pending: o.pending, aggressor: o.aggressor, profile: o.profile,
         type: { key: o.type.key, label: o.type.label, tip: o.type.tip },
         stats: {
           hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, af: o.stats.af, foldToBet: o.stats.foldToBet, confidence: o.stats.confidence,
@@ -10662,6 +10817,7 @@ function slim(r) {
   ui.showLog = false; ui.showReads = false;
   var tracker = null;
   var linkNote = '', readsNote = '', logNote = '', busy = '';
+  var markNote = '', markNoteHands = 0; // Mark mode's first-start pick, shown for a couple of hands (v1.8.56)
   var pendingReads = null; // a reads file picked in Import, waiting for "Replace reads"
   var ready = null; // a file made by Hand log or Export reads, waiting for a tap on Save (iOS wants a tap for a download)
   var logView = null; // { times, mark } while the Hand log list is open
@@ -10818,7 +10974,19 @@ function slim(r) {
       readsNote = 'Reads reset. The hand log stays.';
       saveDb(true); render();
     }
-    else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; saveUi(); render(); }
+    else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; markNote = ''; saveUi(); render(); }
+    else if (what === 'markSet' || what === 'markOff' || what === 'markOn') {
+      // Mark mode (v1.8.56): the tag goes on this player's whole read group, or Mark mode goes off / on again.
+      if (what === 'markSet') {
+        var mres = tracker.setMark(a.getAttribute('data-id'), 'hand');
+        linkNote = mres.ok ? 'Mark mode is on for ' + mres.info.names.slice(0, 3).join(' / ') + ' (' + handsTxt(mres.info.hands) + ').' : mres.error;
+      } else {
+        tracker.setMarkOn(what === 'markOn');
+        linkNote = what === 'markOn' ? 'Mark mode is on again.' : 'Mark mode is off: Mark gets the same advice as everyone else.';
+      }
+      markNote = '';
+      afterLink();
+    }
     else if (what === 'whoNew') {
       // "Who is this?" answered "Someone new": not asked about that account again.
       var nid = a.getAttribute('data-id'), nname = tracker.namesOf(nid)[0] || 'That player';
@@ -10862,7 +11030,7 @@ function slim(r) {
   function readsHtml(list) {
     if (!list.length) return '';
     return '<div><div class="sec">Reads</div>' + list.map(function (o) {
-      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span><span class="ty">' + esc(o.type) + '</span>' +
+      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span>' + (o.profile === 'mark' ? MARK_BADGE : '') + '<span class="ty">' + esc(o.type) + '</span>' +
         '<div class="muted">' + Math.round(o.hands) + ' hand' + (Math.round(o.hands) === 1 ? '' : 's') + ' · VPIP ' + pct(o.vpip) + ' · PFR ' + pct(o.pfr) + ' · folds to bets ' + pct(o.ftb) + (o.likely ? ' · likely ' + esc(o.likely) : '') + '</div>' +
         (o.summary ? '<div class="muted">' + esc(o.summary) + '</div>' : '') +
         (o.linked ? '<div class="muted">' + esc(o.linked) + '</div>' : '') +
@@ -10879,7 +11047,7 @@ function slim(r) {
       var p = h.players[k];
       if (p.id === heroId) return;
       var st = PokerEngine.computeStats(Object.assign(PatioTracker.blankTally(), tracker.readTally(p.auth) || {}), ui.tableStyle, tracker.poolTally());
-      out.push({ name: p.name + (p.folded ? ' (folded)' : ''), type: PokerEngine.classifyPlayer(st).label, hands: st.hands, vpip: st.raw.vpip, pfr: st.raw.pfr, ftb: st.raw.foldToBet, summary: PokerEngine.readSummary(st), linked: linkedTxt(p.auth) });
+      out.push({ name: p.name + (p.folded ? ' (folded)' : ''), type: PokerEngine.classifyPlayer(st).label, hands: st.hands, vpip: st.raw.vpip, pfr: st.raw.pfr, ftb: st.raw.foldToBet, summary: PokerEngine.readSummary(st), linked: linkedTxt(p.auth), profile: tracker.profileOf(p.auth) });
     });
     return out;
   }
@@ -10894,6 +11062,9 @@ function slim(r) {
     var also = g.names.slice(1, 3);
     return (g.names[0] || '?') + (also.length ? ' (also ' + also.join(', ') + ')' : '') + ' · ' + handsTxt(g.hands) + (g.last ? ' · seen ' + day(g.last) : '');
   }
+  // Mark mode (v1.8.56): the panel's line about the first-start pick, and the badge.
+  function markSeedTxt(info) { return 'Mark mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
+  var MARK_BADGE = '<span class="badge">Mark mode</span>';
   function authOf(name) {
     var h = tracker.hand;
     if (!h) return null;
@@ -10950,13 +11121,21 @@ function slim(r) {
   function linksHtml() {
     var groups = tracker.readGroups(), h = tracker.hand, heroId = tracker.heroId();
     var html = '<div><div class="sec">Link reads</div>';
+    // Mark mode (v1.8.56): who carries the tag, and a way to turn it off or move it.
+    var mk = tracker.markInfo();
+    html += '<div class="lk">' + (mk ? '<span>Mark mode ' + (mk.off ? 'off' : 'on') + ': ' + esc(readLabel(mk)) + '</span><button class="btn" data-a="' + (mk.off ? 'markOn' : 'markOff') + '">' + (mk.off ? 'Turn on' : 'Turn off') + '</button>'
+      : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
+    function markBtn(id) {
+      var tagged = mk && tracker.groupOf(id).some(function (k) { return tracker.markProfile().ids[k]; });
+      return tagged ? (mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE) : ' <button class="btn" data-a="markSet" data-id="' + esc(id) + '">This is Mark</button>';
+    }
     var at = h ? Object.keys(h.players).map(function (k) { return h.players[k]; }).filter(function (p) { return p.id !== heroId && p.auth; }) : [];
     if (!at.length) html += '<div class="muted">Players at the table show here once a hand starts.</div>';
     function pick(id, name, label) {
       var opts = linkOptions(id, groups);
       return '<div class="lk"><span class="nm"' + (label ? ' title="' + esc(label) + '"' : '') + '>' + esc(name) + '</span>' + (opts.length
         ? '<select data-a="linkPick" data-id="' + esc(id) + '"><option value="">Same player as…</option>' + opts.map(function (g) { return '<option value="' + esc(g.id) + '">' + esc(readLabel(g)) + '</option>'; }).join('') + '</select>'
-        : '<span class="muted">no other reads to join</span>') + '</div>';
+        : '<span class="muted">no other reads to join</span>') + markBtn(id) + '</div>';
     }
     at.forEach(function (p) { html += pick(p.auth, p.name); });
     // Accounts on their own read seen in the last few days but not at the table now (v1.8.43), so a friend who played
@@ -10997,7 +11176,7 @@ function slim(r) {
     else if (advice) {
       var b = advice.result.best;
       mainEl.innerHTML = '<span class="act ' + tone(b) + '">' + actionHtml(b, advice.ctx.heroStageBet, advice.result.toCall) + '</span>' +
-        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') +
+        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') + (advice.result.markMode && fresh ? MARK_BADGE : '') +
         '<span class="ev' + (advice.stale && sizing.note ? ' neg' : '') + '">' + (advice.stale ? (sizing.note ? 'bet under the advice' : 'last turn') : (b.kind === 'fold' ? '' : (b.ev >= 0 ? '+' : '−') + money(Math.abs(b.ev)))) + '</span>' + logBadge;
     } else if (hookProblem) mainEl.innerHTML = '<span class="act idle">No game events: needs an update</span>';
     else mainEl.innerHTML = '<span class="act idle">' + esc(status) + '</span>' + logBadge;
@@ -11039,7 +11218,7 @@ function slim(r) {
       html += '</div>';
       html += linkAsksHtml();
       html += readsHtml(r.opponents.map(function (o) {
-        return { name: o.name, type: o.type.label, tip: o.type.key !== 'unknown' ? o.type.tip : '', hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, ftb: o.stats.foldToBet, likely: o.topClasses.slice(0, 5).join(' '), summary: o.summary, bluffChance: o.bluffChance, linked: linkedTxt(authOf(o.name)) };
+        return { name: o.name, type: o.type.label, tip: o.type.key !== 'unknown' ? o.type.tip : '', hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, ftb: o.stats.foldToBet, likely: o.topClasses.slice(0, 5).join(' '), summary: o.summary, bluffChance: o.bluffChance, linked: linkedTxt(authOf(o.name)), profile: authOf(o.name) ? tracker.profileOf(authOf(o.name)) : o.profile };
       }));
     } else {
       if (!thinking) html += '<div class="status">' + esc(status) + '</div>';
@@ -11047,6 +11226,7 @@ function slim(r) {
       html += readsHtml(liveReads());
     }
     if (linkNote) html += '<div class="status">' + esc(linkNote) + '</div>';
+    if (markNote) html += '<div class="status">' + esc(markNote) + '</div>';
     if (ui.showLinks) html += linksHtml();
     var n = tracker.readGroups().length;
     html += '<div class="ft"><select>' + ['tight', 'typical', 'loose'].map(function (s) {
@@ -11445,7 +11625,7 @@ function slim(r) {
   function wire() {
     tracker.on(function (type, p) {
       if (type === 'save') saveDb();
-      else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; render(); }
+      else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       else if (type === 'handEnd') {
         cancelRunning(); if (advice) advice.stale = true; thinking = false; reqId++; lastTurn = null; status = 'Hand over. Waiting for the next one…';
         if (ui.showLog) refreshLog(); else render();
@@ -11455,7 +11635,11 @@ function slim(r) {
       } else if (type === 'heroDone') { cancelRunning(); reqId++; thinking = false; lastTurn = null; if (advice) advice.stale = true; render(); }
       else if (type === 'action' || type === 'street' || type === 'cards') { if (type === 'action') checkSize(); if (ui.expanded || (type === 'action' && sizing.note)) render(); }
       else if (type === 'linkAsk' || type === 'whoAsk') render();
+      // Mark mode's first-start pick (tracker.seedMark): said once on the panel.
+      else if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
     });
+    // Mark mode (v1.8.56): the first start tags the read group holding Mark's names (most hands); later starts keep the tag.
+    tracker.seedMark();
   }
   // Reads saved by older versions miss parts later reads count; each is filled in once from every stored hand
   // (as on the computer's panel).

@@ -402,6 +402,43 @@ bots, seed and block size), so a third arm can be added later without replaying 
   v16r is the main check for solver changes from 11 Nov, and v15r is the second look. Files:
   /mnt/project-files/patio-solver/sims/2026-11-11-tablecheck/v16r/ (live-v15r-*.txt and live-v16r-*.txt: the same
   seeds on both sets).
+* Mark bot, v16r-mark (9 Dec, Mark mode; `BOTPROFILES=test/sim/profiles-v16r-mark.json`, `--bots home:mark` or
+  `home:mark,friends`, with `--mark mark`): v16r without f4 (the regular fitted on all of Mark's hands) plus `mark`,
+  fitted on Mark's own hands since 21 Nov only (his game changed then: analysis/2026-12-08-mark.md), every account of
+  his one player (`MARKP` in the merged log; scripts/2026-12-09-markmode/markhands.js, from the read links). Mark mode's
+  parts are judged on it.
+  1. `calibrate.js markall.json --only MARKP --from 2026-11-21T00:00:00Z --players 3 --hands 12000 --rounds 18
+     --fit-raised --fit-husize --fit-betw --fit-pot --fixed <v16r's group shifts>`: his base parameters (1,565 hands,
+     VPIP 70 / PFR 25). `--only` fits one player, `--from` drops older hands; nested `--fixed` params are kept as given.
+  2. `fit-v14.js --mark --real markall.json --who MARKP --from 2026-11-21T00:00:00Z --tag mark --profile mark --dump
+     n:<BOT_DUMP>:<entries> ... --base <profiles> --out <profiles>`: per-cell shifts on his hands alone (shrunk by 10
+     answers toward the bot, cells with 8+ of his answers), each pass on default-budget dumps of the bots with the shifts
+     so far (fold-cal.js, 800 / 500 / 400 / 300 hands at 2 / 3 / 4 / 5 handed, Mark in seat 1, tables weighted to his
+     mix). Cells: answers to Marwin's flop and turn bets and to everyone else's first bets by size, heads-up or
+     multiway (`cutShift`); to Marwin's river bets by bet size in big blinds, under 8 / 8-25 / 25bb+ (`riverAbsBB`, moves
+     heroRiverAbs); to Marwin's first preflop raise (`pfContShift`, `heroRR`); to Marwin's raises after the flop when he
+     had bet or called (`heroRaiseCut` [flop, turn, river]; the abs rule is skipped there); and his bets when nobody has
+     bet yet, first to act / checked to by Marwin / checked to by someone else, heads-up or multiway, by street
+     (`openShift`, log-odds on the bet rate). Three passes, then `sizeSt` [0.5, 0.45, 0.55]: he bets bigger than the base
+     bot on the flop and turn.
+  Knobs (bots.js, off by default and bit-identical off): `tag` (names the bot's BOT_DUMP lines; the open and raised
+  lines are written only for a tagged bot), `openShift`, `riverAbsBB`, `sizeTellSt` (a bet-size tell by street),
+  `heroRaiseCut`. game.js's bot view gains `actedNow` (actions so far on the street). run.js and fold-cal.js `--mark ID`:
+  ID's seats carry the Mark tag in hero's reads (`db.profiles.mark`, with a tag time of 1: before 9 Dec it was 0, which
+  the tracker reads as untagged, so no Mark mode part reached the solver in the simulator) and ID stays out of the
+  friends' rotation. table-check.js `--who NAME --who-sim SEAT --from ISO` checks one player's rows (Mark in seat 1 is
+  `Ann`).
+  Table check on default-budget dumps of the final bot (seeds 13202-13205, 6,200 simulated hands against his 1,424
+  logged since 21 Nov; scripts/2026-12-09-markmode/bot/tc4.txt): his answers to Marwin's heads-up river bets by bet size
+  in big blinds folded 0.42 / 0.40 / 0.67 (under 8 / 8-25 / 25bb+, n 24 / 15 / 18), the bot 0.44 / 0.47 / 0.72; by
+  share of the pot every row within 1.5 SE; his bets when checked to, every H row within 1.3 SE. Rows still off by 2 SE
+  or more (36): answers to other players' preflop opens (folds to 2.5-3.5bb opens 0.44, the bot 0.17; 3-bets of
+  3.5-5bb opens 0.03 against 0.13), the shape of his bet sizes (his turn bets are 45-85% of the pot 0.51-0.67 of the
+  time, the bot spreads them wider), his shown strength in big pots (0.80 of the read's range at 50bb+, the bot 0.68,
+  as for every bot set), the TD and result rows (hero 3.9 bb a hand simulated against 0.84 at the table).
+  The old Mark bot on the same hands (v16r's f4, seeds 13202-13205, bot/tcv.txt): 54 rows off. It folds 0.36 to
+  Marwin's 25bb+ river bets (Mark 0.67, the new bot 0.72) and bets first to act heads-up 0.11 on the flop and 0.22 on
+  the turn (Mark 0.53 and 0.53, the new bot 0.51 and 0.49).
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that

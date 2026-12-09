@@ -11,9 +11,16 @@
 //   F  hero's result: bb/100 and the advised EV at the first decision
 //   G  the size of first bets after the flop by players other than hero, by street and line (after calling a bet on the
 //      street before, or not), in the size buckets of A, and below and above half the pot
+//   H  (Mark mode, v1.8.56) betting with no bet in yet after the flop, by street, heads-up or multiway and spot: first to
+//      act, checked to by hero, checked to by someone else
+//   A and D also have rows by big blinds: answers to hero's river bets by the bet's size in big blinds, and the shown
+//      strength of a river bettor by the bet's size in big blinds
+// --who NAME (Mark mode): only that player's answers, bets and shows (the real logs; --who-sim NAME for the simulated
+//   hands, default the same name), and only hands they were dealt into. "Everyone folded" rows then count heads-up spots
+//   against that player only.
 // Usage:
 //   node test/sim/table-check.js --real <exports or folders...> [--sim <entries.json...>] [--seats 2|3|4|5+|3+]
-//     [--min 30] [--all] [--match-seats]
+//     [--min 30] [--all] [--match-seats] [--who NAME] [--who-sim NAME] [--from ISO]
 // With --sim, each row prints real and simulated side by side with z = (sim - real) / SE; rows with |z| >= 2 are
 // marked. --match-seats keeps simulated hands of each table size in the real logs' proportions. --min hides rows with fewer answers (default 20) unless --all. Hands in test/exclude-hands.json are left out
 // of the real logs (loadHands).
@@ -28,6 +35,8 @@ const STREETS = ['flop', 'turn', 'river'];
 const sizeB = (pct) => (pct == null ? '?' : pct < 45 ? '<45%' : pct < 85 ? '45-85%' : '85%+');
 const toB = (bb) => (bb <= 2.5 ? '<=2.5bb' : bb <= 3.5 ? '2.5-3.5bb' : bb <= 5 ? '3.5-5bb' : bb <= 8 ? '5-8bb' : bb <= 15 ? '8-15bb' : '15bb+');
 const putB = (bb) => (bb < 7 ? '<7bb' : bb < 20 ? '7-20bb' : bb < 50 ? '20-50bb' : '50bb+');
+const betBB = (bb) => (bb < 8 ? '<8bb' : bb < 25 ? '8-25bb' : '25bb+');
+const rbetBB = (bb) => (bb < 15 ? '<15bb' : '15bb+');
 // Simulated entries carry no result (the sim resets every stack each hand, and the tracker reads results from the next
 // hand's stacks), so for them hero's net is worked out from the hand: chips put in, folds, the shown cards, side pots
 // as game.js pays them. Null when a live player's cards are unknown.
@@ -87,16 +96,20 @@ function measure(hands, opts = {}) {
   const cnt = (key, ans) => { const r = R[key] || (R[key] = { n: 0, k: {} }); r.n++; r.k[ans] = (r.k[ans] || 0) + 1; };
   const val = (key, v) => { const r = R[key] || (R[key] = { n: 0, sum: 0, sum2: 0, mean: true }); r.n++; r.sum += v; r.sum2 += v * v; };
   let hands0 = 0;
+  const W = opts.who || null;
+  const mine = (name) => !W || name === W; // the player whose rows these are (everyone with no --who)
   for (const h of hands) {
     if (!h || !h.log || !h.players || !seatsOk(h, opts.seats)) continue;
     const bb = h.bigBlind || 2;
     const heroP = h.players.find((p) => p.hero);
     if (!heroP) continue;
+    if (W && !h.players.some((p) => p.name === W)) continue;
     hands0++;
     const log = h.log.filter((x) => x.act);
     // live players by street: everyone dealt in, minus folds so far
     const folded = new Set();
     let raisedPre = false, limpers = 0, curSt = 'pre', inStreet = {}, called = {}, calledPrev = {};
+    const betIn = {}, checkedBy = {}, riverBet = {};
     for (let i = 0; i < log.length; i++) {
       const x = log[i];
       if (x.act === 'sb' || x.act === 'bb') continue;
@@ -116,21 +129,31 @@ function measure(hands, opts = {}) {
           const a = y.act === 'fold' ? 'fold' : isRaise(y.act) ? 'raise' : y.act === 'call' ? 'call' : null;
           if (!a) continue;
           ans.push(a);
-          cnt(`C ${who} ${kind} ${b}`, a);
+          if (mine(y.who)) cnt(`C ${who} ${kind} ${b}`, a);
           if (a === 'raise') break;
         }
-        if (x.hero && ans.length === live - 1) cnt(`C hero ${kind} ${b} everyone folded`, ans.every((a) => a === 'fold') ? 'yes' : 'no');
+        if (x.hero && ans.length === live - 1 && (!W || (live === 2 && h.players.some((p) => p.name === W && !folded.has(W)))))
+          cnt(`C hero ${kind} ${b} everyone folded`, ans.every((a) => a === 'fold') ? 'yes' : 'no');
       } else if (x.st === 'pre' && !raisedPre && x.act === 'call') limpers++;
+      if (STREETS.includes(x.st) && !x.hero && (x.act === 'bet' || x.act === 'check') && !betIn[x.st] && mine(x.who)) {
+        const hu = live - 1 === 1 ? 'HU' : 'MW';
+        const ch = checkedBy[x.st] || [];
+        const spot = !ch.length ? 'first to act' : ch.includes('hero') ? 'checked to by hero' : 'checked to by others';
+        cnt(`H open ${x.st} ${hu} ${spot}`, x.act === 'bet' ? 'bet' : 'check');
+      }
+      if (STREETS.includes(x.st) && x.act === 'check' && !betIn[x.st]) (checkedBy[x.st] || (checkedBy[x.st] = [])).push(x.hero ? 'hero' : x.who);
+      if (STREETS.includes(x.st) && (x.act === 'bet' || isRaise(x.act))) betIn[x.st] = true;
       if (STREETS.includes(x.st) && (x.act === 'bet' || isRaise(x.act))) {
         const first = x.act === 'bet';
         const who = x.hero ? 'hero' : 'others';
         const hu = live - 1 === 1 ? 'HU' : 'MW';
         const key = first ? `A ${who} ${x.st} ${hu} ${sizeB(x.potPct)}` : `B ${who} raise ${x.st} ${hu}`;
-        if (first && !x.hero && x.potPct != null) {
+        if (first && !x.hero && x.potPct != null && mine(x.who)) {
           const line = x.st !== 'flop' && calledPrev[x.who] ? 'after a call' : 'other';
           cnt(`G others bet size ${x.st} ${line}`, sizeB(x.potPct));
           cnt(`G others bet size ${x.st} ${line} half pot`, x.potPct < 50 ? 'under' : 'over'); // share over half the pot
         }
+        if (first && x.st === 'river' && !x.hero && mine(x.who)) riverBet[x.who] = (x.amt || 0) / bb;
         const ans = [];
         for (let j = i + 1; j < log.length && log[j].st === x.st; j++) {
           const y = log[j];
@@ -141,10 +164,14 @@ function measure(hands, opts = {}) {
           ans.push(a);
           // a raise is answered by players who already have chips in on the street (the bettor, callers) and by
           // players who don't (cold); the two fold very differently
-          cnt(first ? key : key + (inStreet[y.who] ? ' (had bet or called)' : ' (cold)'), a);
+          if (mine(y.who)) {
+            cnt(first ? key : key + (inStreet[y.who] ? ' (had bet or called)' : ' (cold)'), a);
+            if (first && x.hero && x.st === 'river') cnt(`A hero river ${hu} by bb ${betBB((x.amt || 0) / bb)}`, a);
+          }
           if (a === 'raise') break;
         }
-        if (x.hero && ans.length === live - 1) cnt(key + ' everyone folded', ans.every((a) => a === 'fold') ? 'yes' : 'no');
+        if (x.hero && ans.length === live - 1 && (!W || (live === 2 && !folded.has(W))))
+          cnt(key + ' everyone folded', ans.every((a) => a === 'fold') ? 'yes' : 'no');
       }
       if (x.act === 'fold') folded.add(x.who);
       if (STREETS.includes(x.st)) {
@@ -158,11 +185,12 @@ function measure(hands, opts = {}) {
     if ((h.board || []).length === 5) {
       const heroIn = !heroP.folded;
       for (const p of h.players) {
-        if (p.hero || p.folded || !p.shown || p.shown.length !== 2) continue;
+        if (p.hero || p.folded || !p.shown || p.shown.length !== 2 || !mine(p.name)) continue;
         const s = beatShare(p.shown, h.board);
         const b = putB((p.put || 0) / bb);
         val(`D shown strength ${heroIn ? 'hero in' : 'hero out'} ${b}`, s);
         val(`D shown strength all ${b}`, s);
+        if (riverBet[p.name] != null) val(`D shown strength river bettor by bet ${rbetBB(riverBet[p.name])}`, s);
       }
     }
     // E: TD per hero decision (advice entries aligned to hero's actions by `did`)
@@ -223,7 +251,7 @@ function report(real, sim, opts = {}) {
     if ((a ? a.n : 0) < min && (b ? b.n : 0) < min) continue;
     const isMean = (a || b).mean;
     const outs = isMean ? [null] : k.endsWith('everyone folded') ? ['yes'] : k.endsWith('half pot') ? ['over'] :
-      k.startsWith('G ') ? ['<45%', '45-85%', '85%+'] : ['fold', 'call', 'raise'];
+      k.startsWith('G ') ? ['<45%', '45-85%', '85%+'] : k.startsWith('H ') ? ['bet'] : ['fold', 'call', 'raise'];
     for (const o of outs) {
       const ra = a ? (isMean ? mean(a) : rate(a, o)) : null;
       const rb = b ? (isMean ? mean(b) : rate(b, o)) : null;
@@ -247,7 +275,9 @@ if (require.main === module) {
   const realFiles = list('real'), simFiles = list('sim');
   if (!realFiles.length) { console.log('usage: node test/sim/table-check.js --real <logs...> [--sim <entries...>] [--seats 4|3+|2,3] [--min 20] [--all]'); process.exit(1); }
   const seats = opt('seats', null);
+  const who = opt('who', null), whoSim = opt('who-sim', who), from = opt('from', null);
   let realHands = loadHands(realFiles, { quiet: true });
+  if (from) realHands = realHands.filter((h) => h.t != null && h.t >= Date.parse(from));
   let simHands = simFiles.flatMap((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
   // --match-seats: keep simulated hands of each table size in the real logs' proportions (every k-th hand), so a
   // pooled row mixes table sizes as the real one does.
@@ -263,7 +293,7 @@ if (require.main === module) {
     simHands = simHands.filter((h) => { const k = size(h); seen[k] = (seen[k] || 0) + keep[k]; if (seen[k] >= 1) { seen[k] -= 1; return true; } return false; });
     console.log('sim hands by table size kept: ' + JSON.stringify(Object.fromEntries(Object.keys(sc).map((k) => [k, Math.round(sc[k] * keep[k])]))) + '; real ' + JSON.stringify(rc));
   }
-  const real = measure(realHands, { seats });
-  const sim = simHands.length ? measure(simHands, { seats, sim: true }) : null;
+  const real = measure(realHands, { seats, who });
+  const sim = simHands.length ? measure(simHands, { seats, sim: true, who: whoSim }) : null;
   console.log(report(real, sim, { min: +opt('min', 20), all: args.includes('--all') }));
 }

@@ -263,6 +263,8 @@ function playHand(cfg) {
       heroSeat: hero, heroIn: !g.folded[hero],
       // Whether hero has checked on this street (bots with a habit for answering hero's check, exploiters.js riverxb).
       heroChecked: (g.seq[hero][STREET_KEY[g.board.length]] || []).includes('check'),
+      // How many actions anyone has taken on this street so far (bots.js openShift: 0 = first to act).
+      actedNow: g.seq.reduce((a, q) => a + (q[STREET_KEY[g.board.length]] || []).length, 0),
       // The last bettor or raiser of the street before (-1: none) and whether they have acted on this street yet.
       prevAgg: g.prevAgg, prevAggActed: g.prevAgg >= 0 && g.seq[g.prevAgg][STREET_KEY[g.board.length]].length > 0,
       hist: g.hist[i],

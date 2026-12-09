@@ -13,11 +13,11 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
       return {
-        name: o.name, pending: o.pending, aggressor: o.aggressor,
+        name: o.name, pending: o.pending, aggressor: o.aggressor, profile: o.profile,
         type: { key: o.type.key, label: o.type.label, tip: o.type.tip },
         stats: {
           hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, af: o.stats.af, foldToBet: o.stats.foldToBet, confidence: o.stats.confidence,
@@ -333,6 +333,7 @@ function slim(r) {
   ui.showLog = false; ui.showReads = false;
   var tracker = null;
   var linkNote = '', readsNote = '', logNote = '', busy = '';
+  var markNote = '', markNoteHands = 0; // Mark mode's first-start pick, shown for a couple of hands (v1.8.56)
   var pendingReads = null; // a reads file picked in Import, waiting for "Replace reads"
   var ready = null; // a file made by Hand log or Export reads, waiting for a tap on Save (iOS wants a tap for a download)
   var logView = null; // { times, mark } while the Hand log list is open
@@ -489,7 +490,19 @@ function slim(r) {
       readsNote = 'Reads reset. The hand log stays.';
       saveDb(true); render();
     }
-    else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; saveUi(); render(); }
+    else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; markNote = ''; saveUi(); render(); }
+    else if (what === 'markSet' || what === 'markOff' || what === 'markOn') {
+      // Mark mode (v1.8.56): the tag goes on this player's whole read group, or Mark mode goes off / on again.
+      if (what === 'markSet') {
+        var mres = tracker.setMark(a.getAttribute('data-id'), 'hand');
+        linkNote = mres.ok ? 'Mark mode is on for ' + mres.info.names.slice(0, 3).join(' / ') + ' (' + handsTxt(mres.info.hands) + ').' : mres.error;
+      } else {
+        tracker.setMarkOn(what === 'markOn');
+        linkNote = what === 'markOn' ? 'Mark mode is on again.' : 'Mark mode is off: Mark gets the same advice as everyone else.';
+      }
+      markNote = '';
+      afterLink();
+    }
     else if (what === 'whoNew') {
       // "Who is this?" answered "Someone new": not asked about that account again.
       var nid = a.getAttribute('data-id'), nname = tracker.namesOf(nid)[0] || 'That player';
@@ -533,7 +546,7 @@ function slim(r) {
   function readsHtml(list) {
     if (!list.length) return '';
     return '<div><div class="sec">Reads</div>' + list.map(function (o) {
-      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span><span class="ty">' + esc(o.type) + '</span>' +
+      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span>' + (o.profile === 'mark' ? MARK_BADGE : '') + '<span class="ty">' + esc(o.type) + '</span>' +
         '<div class="muted">' + Math.round(o.hands) + ' hand' + (Math.round(o.hands) === 1 ? '' : 's') + ' · VPIP ' + pct(o.vpip) + ' · PFR ' + pct(o.pfr) + ' · folds to bets ' + pct(o.ftb) + (o.likely ? ' · likely ' + esc(o.likely) : '') + '</div>' +
         (o.summary ? '<div class="muted">' + esc(o.summary) + '</div>' : '') +
         (o.linked ? '<div class="muted">' + esc(o.linked) + '</div>' : '') +
@@ -550,7 +563,7 @@ function slim(r) {
       var p = h.players[k];
       if (p.id === heroId) return;
       var st = PokerEngine.computeStats(Object.assign(PatioTracker.blankTally(), tracker.readTally(p.auth) || {}), ui.tableStyle, tracker.poolTally());
-      out.push({ name: p.name + (p.folded ? ' (folded)' : ''), type: PokerEngine.classifyPlayer(st).label, hands: st.hands, vpip: st.raw.vpip, pfr: st.raw.pfr, ftb: st.raw.foldToBet, summary: PokerEngine.readSummary(st), linked: linkedTxt(p.auth) });
+      out.push({ name: p.name + (p.folded ? ' (folded)' : ''), type: PokerEngine.classifyPlayer(st).label, hands: st.hands, vpip: st.raw.vpip, pfr: st.raw.pfr, ftb: st.raw.foldToBet, summary: PokerEngine.readSummary(st), linked: linkedTxt(p.auth), profile: tracker.profileOf(p.auth) });
     });
     return out;
   }
@@ -565,6 +578,9 @@ function slim(r) {
     var also = g.names.slice(1, 3);
     return (g.names[0] || '?') + (also.length ? ' (also ' + also.join(', ') + ')' : '') + ' · ' + handsTxt(g.hands) + (g.last ? ' · seen ' + day(g.last) : '');
   }
+  // Mark mode (v1.8.56): the panel's line about the first-start pick, and the badge.
+  function markSeedTxt(info) { return 'Mark mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
+  var MARK_BADGE = '<span class="badge">Mark mode</span>';
   function authOf(name) {
     var h = tracker.hand;
     if (!h) return null;
@@ -621,13 +637,21 @@ function slim(r) {
   function linksHtml() {
     var groups = tracker.readGroups(), h = tracker.hand, heroId = tracker.heroId();
     var html = '<div><div class="sec">Link reads</div>';
+    // Mark mode (v1.8.56): who carries the tag, and a way to turn it off or move it.
+    var mk = tracker.markInfo();
+    html += '<div class="lk">' + (mk ? '<span>Mark mode ' + (mk.off ? 'off' : 'on') + ': ' + esc(readLabel(mk)) + '</span><button class="btn" data-a="' + (mk.off ? 'markOn' : 'markOff') + '">' + (mk.off ? 'Turn on' : 'Turn off') + '</button>'
+      : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
+    function markBtn(id) {
+      var tagged = mk && tracker.groupOf(id).some(function (k) { return tracker.markProfile().ids[k]; });
+      return tagged ? (mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE) : ' <button class="btn" data-a="markSet" data-id="' + esc(id) + '">This is Mark</button>';
+    }
     var at = h ? Object.keys(h.players).map(function (k) { return h.players[k]; }).filter(function (p) { return p.id !== heroId && p.auth; }) : [];
     if (!at.length) html += '<div class="muted">Players at the table show here once a hand starts.</div>';
     function pick(id, name, label) {
       var opts = linkOptions(id, groups);
       return '<div class="lk"><span class="nm"' + (label ? ' title="' + esc(label) + '"' : '') + '>' + esc(name) + '</span>' + (opts.length
         ? '<select data-a="linkPick" data-id="' + esc(id) + '"><option value="">Same player as…</option>' + opts.map(function (g) { return '<option value="' + esc(g.id) + '">' + esc(readLabel(g)) + '</option>'; }).join('') + '</select>'
-        : '<span class="muted">no other reads to join</span>') + '</div>';
+        : '<span class="muted">no other reads to join</span>') + markBtn(id) + '</div>';
     }
     at.forEach(function (p) { html += pick(p.auth, p.name); });
     // Accounts on their own read seen in the last few days but not at the table now (v1.8.43), so a friend who played
@@ -668,7 +692,7 @@ function slim(r) {
     else if (advice) {
       var b = advice.result.best;
       mainEl.innerHTML = '<span class="act ' + tone(b) + '">' + actionHtml(b, advice.ctx.heroStageBet, advice.result.toCall) + '</span>' +
-        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') +
+        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') + (advice.result.markMode && fresh ? MARK_BADGE : '') +
         '<span class="ev' + (advice.stale && sizing.note ? ' neg' : '') + '">' + (advice.stale ? (sizing.note ? 'bet under the advice' : 'last turn') : (b.kind === 'fold' ? '' : (b.ev >= 0 ? '+' : '−') + money(Math.abs(b.ev)))) + '</span>' + logBadge;
     } else if (hookProblem) mainEl.innerHTML = '<span class="act idle">No game events: needs an update</span>';
     else mainEl.innerHTML = '<span class="act idle">' + esc(status) + '</span>' + logBadge;
@@ -710,7 +734,7 @@ function slim(r) {
       html += '</div>';
       html += linkAsksHtml();
       html += readsHtml(r.opponents.map(function (o) {
-        return { name: o.name, type: o.type.label, tip: o.type.key !== 'unknown' ? o.type.tip : '', hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, ftb: o.stats.foldToBet, likely: o.topClasses.slice(0, 5).join(' '), summary: o.summary, bluffChance: o.bluffChance, linked: linkedTxt(authOf(o.name)) };
+        return { name: o.name, type: o.type.label, tip: o.type.key !== 'unknown' ? o.type.tip : '', hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, ftb: o.stats.foldToBet, likely: o.topClasses.slice(0, 5).join(' '), summary: o.summary, bluffChance: o.bluffChance, linked: linkedTxt(authOf(o.name)), profile: authOf(o.name) ? tracker.profileOf(authOf(o.name)) : o.profile };
       }));
     } else {
       if (!thinking) html += '<div class="status">' + esc(status) + '</div>';
@@ -718,6 +742,7 @@ function slim(r) {
       html += readsHtml(liveReads());
     }
     if (linkNote) html += '<div class="status">' + esc(linkNote) + '</div>';
+    if (markNote) html += '<div class="status">' + esc(markNote) + '</div>';
     if (ui.showLinks) html += linksHtml();
     var n = tracker.readGroups().length;
     html += '<div class="ft"><select>' + ['tight', 'typical', 'loose'].map(function (s) {
@@ -1116,7 +1141,7 @@ function slim(r) {
   function wire() {
     tracker.on(function (type, p) {
       if (type === 'save') saveDb();
-      else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; render(); }
+      else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       else if (type === 'handEnd') {
         cancelRunning(); if (advice) advice.stale = true; thinking = false; reqId++; lastTurn = null; status = 'Hand over. Waiting for the next one…';
         if (ui.showLog) refreshLog(); else render();
@@ -1126,7 +1151,11 @@ function slim(r) {
       } else if (type === 'heroDone') { cancelRunning(); reqId++; thinking = false; lastTurn = null; if (advice) advice.stale = true; render(); }
       else if (type === 'action' || type === 'street' || type === 'cards') { if (type === 'action') checkSize(); if (ui.expanded || (type === 'action' && sizing.note)) render(); }
       else if (type === 'linkAsk' || type === 'whoAsk') render();
+      // Mark mode's first-start pick (tracker.seedMark): said once on the panel.
+      else if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
     });
+    // Mark mode (v1.8.56): the first start tags the read group holding Mark's names (most hands); later starts keep the tag.
+    tracker.seedMark();
   }
   // Reads saved by older versions miss parts later reads count; each is filled in once from every stored hand
   // (as on the computer's panel).

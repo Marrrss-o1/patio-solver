@@ -115,6 +115,44 @@ const fs = require('fs');
     const joined = await text();
     console.log(/Reads joined/.test(joined) && !/Who is this/.test(joined) ? 'WHO JOINED: ' + joined.split('\n').find((l) => /Reads joined/.test(l)) : 'WHO NOT JOINED\n' + joined);
   }
+  // MARK=1: Mark mode (v1.8.56). In Link reads the harness taps "This is Mark" on the opponent, checks the panel says
+  // Mark mode is on and badges him in the reads, replays the hand and checks the advice carries the badge, then turns
+  // it off and checks the badge goes.
+  if (process.env.MARK) {
+    const text = () => page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+    const click = (sel) => page.evaluate((q) => document.getElementById('patio-solver-host').shadowRoot.querySelector(q).click(), sel);
+    const has = (sel) => page.evaluate((q) => !!document.getElementById('patio-solver-host').shadowRoot.querySelector(q), sel);
+    const snap0 = msgs.find((m) => m.snap).snap;
+    const opp = snap0.players.find((p) => p.authUserId !== snap0.heroAuthId).authUserId;
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    const before = await text();
+    console.log('--- Mark mode ---');
+    console.log(/nobody is tagged as Mark yet/.test(before) && await has(`[data-a="markSet"][data-id="${opp}"]`) ? 'MARK OFFERED' : 'MARK NOT OFFERED\n' + before);
+    await click(`[data-a="markSet"][data-id="${opp}"]`);
+    await page.waitForTimeout(300);
+    const on = await text();
+    console.log(/Mark mode on:/.test(on) && await has('[data-a="markOff"]') ? 'MARK ON: ' + on.split('\n').find((l) => /Mark mode on:/.test(l)) : 'MARK NOT ON\n' + on);
+    await page.screenshot({ path: path.join(out, 'ext_mark_links.png') });
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    for (const m of msgs) {
+      await page.evaluate(x => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, x), location.origin), m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
+      if (m.ev === 'game:player_turn_started' && m.data && m.data.playerID === snap0.players.find((p) => p.authUserId === snap0.heroAuthId).id) break;
+    }
+    const badges = await page.evaluate(() => { const r = document.getElementById('patio-solver-host').shadowRoot; return { opp: [...r.querySelectorAll('.opp .badge')].some((b) => /Mark mode/.test(b.textContent)), act: [...r.querySelectorAll('.act .badge')].some((b) => /Mark mode/.test(b.textContent)) }; });
+    console.log(badges.opp ? 'MARK BADGE IN READS' : 'NO MARK BADGE IN READS');
+    console.log(badges.act ? 'MARK BADGE ON ADVICE' : 'NO MARK BADGE ON ADVICE (no fresh advice on this replay?)');
+    await page.screenshot({ path: path.join(out, 'ext_mark.png') });
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    await click('[data-a="markOff"]');
+    await page.waitForTimeout(300);
+    const off = await text();
+    const offBadge = await page.evaluate(() => [...document.getElementById('patio-solver-host').shadowRoot.querySelectorAll('.opp .badge')].some((b) => /Mark mode/.test(b.textContent)));
+    console.log(/Mark mode off:/.test(off) && !offBadge ? 'MARK OFF' : 'MARK NOT OFF\n' + off);
+  }
   // EXPORT=1: "Hand log" opens the export list; "New hands" downloads the hands since the last
   // export (here every replayed hand), one per line; a session's button downloads that session.
   if (process.env.EXPORT) {
