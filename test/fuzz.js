@@ -224,6 +224,10 @@ function randomHand(r, opts) {
   }
   const total = P.reduce((a, x) => a + x.put, 0);
   if (alive().length >= 2) push('game:stage_began', { stageType: 'showdown' });
+  // opts.reveal: the opponents still in turn their cards up at a showdown; a lone winner shows half the time.
+  if (o.reveal && (alive().length >= 2 || r() < 0.5)) {
+    for (const x of dealt) if (x.playerPos !== hero.pos && !P.find((p) => p.pos === x.playerPos).folded) push('game:update_card_data', { cardData: cardData(x.card, x.cardData.uniqueID), flipCard: true });
+  }
   push('game:game_ended', { endPopupData: { gameResults: { gameResult: 'one_winner', sidePotsWithWinners: [{ isMainPot: true, isUncalledBet: false, netPotAmount: total }] } } });
   return { msgs, truth, players: P, hero };
 }

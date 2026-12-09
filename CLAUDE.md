@@ -953,15 +953,23 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         fits him again and the part goes off.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js).
-  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off until its simulator result;
-    `input.markMode: { checkedTo: true }` turns it on, an object sets `k`): with hero first to act against Mark alone
-    after the flop, the rate he bets the street at after hero's check (the lookahead's current street, the river, turn
-    and flop solvers' fixed strategies) is his own count for that street with `MARK_CHECKED.k` 10 chances at the read's
+  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off: its first simulator run fell just short
+    of the bar and the run of the value-only version is pending; `input.markMode: { checkedTo: true }` turns it on, an
+    object sets `k` and `guard`): with hero first to act against Mark alone after the flop, holding a made hand ahead of
+    his range, the rate he bets the street at after hero's check (the lookahead's current street, the river, turn and
+    flop solvers' fixed strategies) is his own count for that street with `MARK_CHECKED.k` 10 chances at the read's
     rate behind it (`markCheckedRate`), and only when that is lower than the read's. His ranges and the rest of the read
-    stay. The result's `markMode.used.checkedTo` is { rate, read, n } where it applied.
+    stay. The result's `markMode.used.checkedTo` is { rate, read, n, ahead } where it applied.
     - One way only: a lower rate takes value from checking strong hands (they bet instead) and adds none to betting
       weak ones, so the part adds value bets and no bluffs (Marwin, 3 Dec). The two-way version also added small stabs
       with weak hands where he bet more than read (11 of its new bets to 6 Nov had 0.18-0.48 equity).
+    - Value only (v1.8.59, `MARK_CHECKED.guard` 0.5; `{ guard: 0 }` is the v1.8.58 rule): the part applies only when
+      hero's made hand beats half or more of his range on the board (`rangeShare`, `used.ahead`). Behind his range the
+      advice is main's, bit for bit, so the part can't add a bet with a weak hand. Without it a weak hand's check gained
+      a little (he bets less, so it sees more free cards), which moved near ties both ways: in the first simulator run
+      202 of the 1,076 checks that became bets had under 0.5 equity (94 under 0.3), and all of the gain was at 0.7+.
+      On his logged hands the guard keeps every one of the 27 checks that become bets and drops 5 of the 7 bets that
+      became checks (below).
     - The list: `tally.chkTo` { n street, y 1 bet / 0 check, t }, kept for every player, newest 240, out of decay,
       merged over linked ids by time: a chance to bet (nobody's bet in) after hero checked that street with only the
       two of them left. Stored hands fill it in once (`tagChkTo`, `db.ctTagged`, both panels; the phone and the
@@ -990,11 +998,79 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       check's EV, over Marwin's 245 checks there: +0.20 ± 1.57 (main) and +0.70 ± 1.53 (the part); with 0.7+ equity
       (n 50) -6.41 ± 6.49 and -3.88 ± 6.32; on the turn (n 19) -20.04 ± 10.74 and -17.21 ± 10.31. Of the turn checks
       with 0.7+ equity 9 of 21 become bets; the 7 of those Marwin checked came back 15.9 ± 5.5bb under the check's EV.
+      With the guard (v1.8.59): the part applies at 201 and 30 picks change, the same 27 checks that become bets, 2
+      bets that become checks and 1 bigger turn bet; Marwin's checks with 0.7+ equity against the part's check EV
+      -3.88 ± 6.32 as before.
     - Limit: it closes a small part of that gap. With 0.7+ equity on the flop and turn since 21 Nov he bet 3 of 31
       after Marwin's check where his own rate says 0.30. Not card removal (blk.js: taking his cut-offs from his whole
       range and removing hero's cards afterwards moves the modelled bet rate by 0.01), and too few hands to build
       on. Watch it.
-    - Simulator: PENDING (sims/2026-12-09-markchecked/).
+    - Simulator, first run (v1.8.58, no guard; the Mark bot, which bets less when hero checks to it heads-up as he
+      does; live budget, 25 cloud chunks on fresh seeds, B the part on vs A main; rule set before the runs: on only if
+      the Mark-bot tables pool above +1 SE and the plain v16r tables, the old Mark bot tagged, are not below -1 SE):
+      Mark bot heads-up 150bb +7.6 ± 10.1 (6,000 deals), 3-handed with friends +0.3 ± 16.4 (2,500), 4-handed
+      +11.6 ± 12.2 (1,200), heads-up 300bb +16.1 ± 37.2 (1,200), heads-up 60bb -0.3 ± 10.6 (1,500); pooled +5.4 ± 5.8
+      (+0.9 SE, 12,400 deals; by hands +6.3 ± 6.9). Plain v16r heads-up +3.8 ± 8.6, 3-handed +18.1 ± 17.2; pooled
+      +6.6 ± 7.7 (+0.9 SE, 2,600 deals). So it stays off: positive everywhere, and short of the bar by a hair.
+      - The part's own spots (hands whose first difference is a decision where it moved his rate) add +4.3 ± 4.7 on
+        the Mark-bot tables (2,290 of 29,700 hands): checks that become bets +7.9 ± 3.9 (1,076; flop +5.3 ± 2.5, turn
+        +3.5 ± 2.8, river -1.0 ± 0.8), bets that become checks -1.5 ± 1.9 (559), smaller bets -2.6 ± 1.0 (241), bigger
+        +0.5 ± 1.4 (414). By main's equity: 0.7+ +4.2 ± 3.4 (766), 0.55-0.7 +0.2 ± 2.4, 0.3-0.55 -0.1 ± 2.0, under 0.3
+        0.0 ± 0.8.
+      - The EVs against what followed, same spots in both arms: where both check with 0.7+ equity main's EV of the
+        check was 5.23 ± 0.52bb above what came back and the part's 3.66 ± 0.51 (n 980); where the part bets and main
+        checks with 0.7+ equity (617) main's check came back 1.93 ± 0.65bb under its EV and the part's bet 0.84 ± 0.97
+        over. So main over-rates checking strong hands to this bot as to Mark, and the part closes about a third of it.
+      - The rate it used: flop read 0.312, own 0.221; turn 0.369 and 0.274; river 0.487 and 0.446. At the table since
+        21 Nov the read was 0.41 on the flop and turn and he bet 0.22, so the bot's gap is about half of his.
+      - A part of this size (4-5 bb/100 against him) needs about four times the deals to stand 2 SE clear.
+      Files: /mnt/project-files/patio-solver/sims/2026-12-09-markchecked/ (RESULTS.md, CHUNKS.md, pool.js,
+      firstdiff.js, ownspots.js, tdcheck.js, botrate.js).
+    - Simulator, second run (the value-only version, v1.8.59, fresh seeds, twice the deals): PENDING
+      (sims/2026-12-09-markchecked2/).
+  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, off until its simulator result;
+    `input.markMode: { riverBets: true }` turns it on, an object replaces `MARK_RIVER_BETS` {k 10, cut 0.4, from 15,
+    sd false} fields): facing Mark's river first bet heads-up, where the river solver decides, with 15bb or more of his
+    chips in the pot (CHIP_TILT's line), the weak hands of his betting range (beating under 0.4 of all hands on the
+    board) are scaled by m <= 1 so that their share is his own: (his weak shows + k x the read's share) / (his shows +
+    k) over his shown river first bets with that much in (`markWeakBets`), and only when that is lower than the read's.
+    The result's `markMode.used.riverBets` is { rate, read, n, weak } where it applied (with `guard: true` when the
+    guard below kept the read's range).
+    - One way, and under part 1's guard: a betting range with fewer weak hands folds hero's bluff-catchers, and it can
+      make a raise look better. When the solve against it bets or raises 10%+ of the time with hero's equity against
+      his range under 0.5 (`MARK_RIVER.guard`), the advice is the solve against the read's range. So the part adds
+      folds and no bluffs (Marwin, 3 Dec). Not multiway, not facing his raise, not under 15bb in.
+    - Every show counts, at a showdown or after everyone folded (`sd: true` counts showdowns only). Shows after a fold
+      are his pick and hold more bluffs (6 of 34 against 2 of 74), so counting them keeps the read from talking itself
+      into "he never bluffs" once hero stops calling.
+    - The list: `tally.rvBets` { c the two cards, b the board, put the big blinds he had in, sd 1 at a showdown / 0
+      shown after everyone folded, t }, kept for every player, newest 240, out of decay, merged over linked ids by
+      time: every shown hand whose river action was a first bet (bet, or bet and call of a raise; `firstBet`,
+      `addRvBet`). Stored hands fill it in once (`tagRvBets`, `db.rvTagged`, both panels). test/fuzz.js `randomHand`
+      takes `reveal` (the players left turn their cards up at the end) for its test.
+    - Why (scripts/2026-12-09-markmode/p3/README.md; every shown river first bet of the logs, read and shows from
+      earlier hands): at a showdown with 15bb+ in his bet was a weak hand 2 times in 74 where the read's range says
+      0.16 (z -3.2; to 11 Nov 0.05 against 0.14, n 21; 21 Nov on 0.02 against 0.16, n 53). Under 15bb in he is on
+      target (0.31 against 0.30, n 36), and so is everyone else with 15bb+ in (0.10 against 0.12, n 178). From 0.55 up
+      his shown strength follows the read, so the gap is the weak hands alone. Marwin's 13 heads-up decisions against
+      his river bets with a bluff-catcher (equity read 0.25-0.45) where his cards were seen faced the better hand all
+      13 times (thin value such as third pair).
+    - In time order (each show from his earlier ones, p3own.js; cut 0.4, k 10): learning from every show, his
+      showdowns score +5.1 ± 1.9 nats over the read (every period up) and his shows after a fold -1.9 ± 1.9; learning
+      from showdowns only +5.6 ± 2.4 and -3.9 ± 2.8. A cut of 0.5 scores about +2.8 ± 2.8. The same form on the other
+      players' shows gains +2.4 to +2.8, so a version for everyone is an idea for later, outside Mark mode.
+    - Log replay in time order (p3cap.js, solve3.js, p3an3.js: the 108 decisions facing his river first bet, 95
+      heads-up, 72 with 15bb+ in; frozen captures made through the tracker, so each carries his list so far; computer
+      river budget, mix off): the part moved his range at 46 and 8 picks change. 7 calls become folds (#787, #844,
+      #1218, #1498, #1657, #1935, #1968; his cards shown in 6, Marwin behind in all 6: +69.5bb) and #1959's raise
+      becomes a call. No raise is added and the guard never had to step in; the other decisions are identical. Where
+      it applied and he showed (n 36) hero's equity read 0.374 before and 0.301 with it; real 0.292. With a
+      bluff-catcher (read 0.25-0.45, n 10) 0.358 -> 0.222, real 0.000; ahead of the read (0.45-0.7, n 7) 0.521 ->
+      0.442, real 0.643. Learning from showdowns only changes the same 8 picks.
+    - Simulator: PENDING (sims/2026-12-09-markbets/). The Mark bot does not have the habit (its river bets barely
+      depend on strength: 20% of its 15bb+ river bets are weak hands where its read says 17%), so the part is judged on
+      a second Mark bot that does (test/sim/README.md "Mark bot 2, v16r-mark2"), with the first Mark bot and plain
+      v16r, which don't, as the no-loss check.
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

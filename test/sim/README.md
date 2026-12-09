@@ -425,7 +425,7 @@ bots, seed and block size), so a third arm can be added later without replaying 
   `{"checkedTo":{"rate":0.31,"read":0.44,"n":63}}`), only where a part shaped the advice (9 Dec, part 2).
   Knobs (bots.js, off by default and bit-identical off): `tag` (names the bot's BOT_DUMP lines; the open and raised
   lines are written only for a tagged bot), `openShift`, `riverAbsBB`, `sizeTellSt` (a bet-size tell by street),
-  `heroRaiseCut`. game.js's bot view gains `actedNow` (actions so far on the street). run.js and fold-cal.js `--mark ID`:
+  `heroRaiseCut`, `bigWeak` (Mark bot 2, below). game.js's bot view gains `actedNow` (actions so far on the street). run.js and fold-cal.js `--mark ID`:
   ID's seats carry the Mark tag in hero's reads (`db.profiles.mark`, with a tag time of 1: before 9 Dec it was 0, which
   the tracker reads as untagged, so no Mark mode part reached the solver in the simulator) and ID stays out of the
   friends' rotation. table-check.js `--who NAME --who-sim SEAT --from ISO` checks one player's rows (Mark in seat 1 is
@@ -441,6 +441,26 @@ bots, seed and block size), so a third arm can be added later without replaying 
   The old Mark bot on the same hands (v16r's f4, seeds 13202-13205, bot/tcv.txt): 54 rows off. It folds 0.36 to
   Marwin's 25bb+ river bets (Mark 0.67, the new bot 0.72) and bets first to act heads-up 0.11 on the flop and 0.22 on
   the turn (Mark 0.53 and 0.53, the new bot 0.51 and 0.49).
+* Mark bot 2, v16r-mark2 (9 Dec, Mark mode part 3; `BOTPROFILES=test/sim/profiles-v16r-mark2.json`, same `--bots` and
+  `--mark mark`): the Mark bot with his big river bets. His river first bets with 15bb or more of his chips in were weak
+  hands (beating under 0.4 of all hands) 2 times in 74 at a showdown where his read says 0.16. The first Mark bot's
+  river bets barely depend on strength (`betw` 0.3): 20% of its 15bb+ river bets facing hero are weak hands (n 100, its
+  read 0.17; 0.15 of those it showed), and its shown river bets of 15bb+ sit at 0.64 of all hands where his sit at 0.76
+  (table check row D, z -2.7). Two changes, on the `mark` profile only:
+  1. `bigWeak` { put 15, cut 0.4, mult [1, 1, 0.2] } (bots.js, off by default and bit-identical off): a first bet on
+     that street that brings the bot's chips in the hand to `put` big blinds or more is made `mult` times as often with
+     a hand that beats under `cut` of all hands; the rest of those bets become checks.
+  2. `openShift.first.hu` river 0.036 -> 0.226, so that it still bets the river first to act as often as before (the
+     thinned bets took that row from 0.417 to 0.372; Mark 0.459).
+  Measured (run.js with RIVERDUMP, heads-up, 1,200 warm-up hands, 800 deals, default budget;
+  scripts/2026-12-09-markmode/p3/p3botweak.js): its 15bb+ river first bets facing hero are weak hands 0.030 of the time
+  (n 67) where its read says 0.143 (z -2.8), and 0.047 of those it had shown (31 shows behind a decision). Table check on default-budget dumps (seeds
+  13202-13205 as for the first bot, 6,200 hands; scripts/2026-12-09-markmode/p3/bot/tc-m2b.txt): 33 rows off by 2 SE
+  or more against 36. Shown strength of its river bets of 15bb+ 0.73 (Mark 0.76 ± 0.04; the first bot 0.64), hero's
+  river calls against their EV -1.0 ± 4.8bb (against Mark -5.2 ± 3.5; the first bot +9.6 ± 4.7), river bets first to
+  act heads-up 0.390 (Mark 0.459 ± 0.040, z -1.5). Rows it moves the wrong way: its river bets are small (under 45% of
+  the pot) 0.27 of the time against his 0.17 (z 2.4; the first bot 0.25, z 1.8). The first Mark bot stays as it is:
+  parts 1 and 2 were judged on it.
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that

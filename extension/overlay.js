@@ -907,7 +907,8 @@
     // Shows saved before v1.8.46 carry no time, which linked reads need to keep a player's newest shows: once.
     // Each hand's preflop (tally.pfRecent, v1.8.48) from hands stored before: once.
     // Chances to bet after hero's check heads-up (tally.chkTo, v1.8.58, Mark mode's part 2) from hands stored before: once.
-    if (!tracker.db.cbTagged || !tracker.db.mwTagged || !tracker.db.sdTagged || !tracker.db.vrTagged || !tracker.db.brTagged || !tracker.db.stTagged || !tracker.db.prTagged || !tracker.db.ctTagged) {
+    // Shown river first bets (tally.rvBets, v1.8.59, Mark mode's part 3) from hands stored before: once.
+    if (!tracker.db.cbTagged || !tracker.db.mwTagged || !tracker.db.sdTagged || !tracker.db.vrTagged || !tracker.db.brTagged || !tracker.db.stTagged || !tracker.db.prTagged || !tracker.db.ctTagged || !tracker.db.rvTagged) {
       handLog.exportAll(tracker.db).catch(() => tracker.db.history || []).then((hands) => {
         if (!tracker.db.cbTagged) { tracker.tagCheckBet(hands); tracker.db.cbTagged = 1; }
         if (!tracker.db.mwTagged) { tracker.tagMwFolds(hands); tracker.db.mwTagged = 1; }
@@ -917,6 +918,7 @@
         if (!tracker.db.stTagged) { tracker.tagShowTimes(hands); tracker.db.stTagged = 1; }
         if (!tracker.db.prTagged) { tracker.tagPfRecent(hands); tracker.db.prTagged = 1; }
         if (!tracker.db.ctTagged) { tracker.tagChkTo(hands); tracker.db.ctTagged = 1; }
+        if (!tracker.db.rvTagged) { tracker.tagRvBets(hands); tracker.db.rvTagged = 1; }
         saveDb();
       });
     }
