@@ -423,7 +423,8 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   vsOpenSplit) may punish them where the friends don't. Files: /mnt/project-files/patio-solver/sims/2026-11-06-leakhunt/,
   leakhunt-2026-11-06/ (RESULTS.md, scripts/).
 - `betcall` street action (bet, then called a raise): buildRange applies the call after the bet; counts as aggressor.
-- Tilt: home prior agg 0, pas -0.15 (betting lines fit +0.15 but showdowns over-sample value there).
+- Tilt: home prior agg 0, pas -0.15 (betting lines fit +0.15 but showdowns over-sample value there); since v1.8.54 a
+  player's own tilt is pulled to it 8x harder (TILT_FIT, below).
   The tilt also lands on players yet to act preflop, whose hands are dealt, not chosen, so the big blind's range leans
   toward weak hands (top x0.55, worst x1.8) and the Monte Carlo has them continue less than the read (5 Nov: duke read
   continuing 37% against a 6bb open, Monte Carlo 24%). `input.pendingTilt: false` (off, except on two-player tables since v1.8.35, below) drops it for them. Predicted
@@ -502,6 +503,45 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   simulated bot hands x1.75 -> x1.80, real logs x1.69 -> x1.70 (players seen most x1.65 -> x1.70). Simulator
   +26.7 ± 14.5 (2,000 deals 4-handed). Ignoring showdowns in the reads altogether was +16.6 ± 16.5; per-bot action
   reads vs the table average came out about even over three seeds (+24 ± 20, +9 ± 21, -4 ± 21 for dropping them).
+- Steadier tilt fit (v1.8.54, `TILT_FIT` {scale 8}; `input.tiltFit: false` is the v1.8.52 rule, a number sets the scale):
+  a player's learned range tilts (`stats.tiltPas` for check and call lines, `stats.tiltAgg` for betting lines, fitTilt in
+  computeStats) are pulled to the home prior's centre (-0.15 / 0) with k 30 x 8 = 240 and kUp 100 x 8 = 800.
+  - Why (8 Dec review, analysis/2026-12-08-session.md): the shows' log-likelihood is nearly flat between the grid's
+    -0.15 and 0, and fitTilt's best point moved on a few tenths of a nat. The same shows scored against slightly
+    different reads (on the panel, and in a rebuild) put Mark's passive tilt at -0.15 and at -0.075, and that alone
+    flipped 8 Dec #123's 49bb river bet (KJo, trips against his three-street check-call; panel bet, rebuild checked; he
+    had fours full). Dew's split the other way at #144. With x8 both read -0.15 and both bet #123's river, so it makes the
+    pick stable; it would not have saved that hand.
+  - Logs (scripts/2026-12-08-tiltfit/: tiltseq.js records every show the rebuild scores, with the read's window and each
+    account's earlier shows; tiltfit.js scores rules): every show predicted from earlier shows, at the tilt the engine
+    plays (the learned tilt plus CHIP_TILT's slope x ln(bb in / 15)). x8 against the old rule: passive +4.0 ± 4.2 nats
+    over 767 shows, betting +10.2 ± 3.2 over 1,271. Each half of the logs in time is up (+1.0 / +1.6 and +3.0 / +8.7),
+    showdowns only too (+3.9 / +3.8), and every regular (Mark +0.0 / +6.7, Dew +2.7 / +0.9, Jagger +1.1 / +1.5). x2 /
+    x4 / x16 / x32: +7.6 / +11.8 / +14.6 / +15.3 in all; no learning at all (the prior's centre for everyone) +15.3; the
+    posterior mean instead of the best point (the 8 Dec review's first idea) -5.1, since it moves across the flat stretch
+    more, not less; reading each account's whole history instead of the 80-show window adds nothing either (with x8
+    +14.5). So per-player tilts as fitted
+    don't beat the group's yet; x8 is the smallest scale on the plateau, keeping a player's own tilt for strong evidence
+    (offset = slope / (2 k x 8): 40 shows leaning 0.2 nats each move it about 0.11). Scored without the chips tilt the
+    old rule looked better in big pots (30bb+: -2.7 / -1.9): its per-player tilts were standing in for the chips tilt,
+    which the engine adds on top, so they double-counted there. The pooled best tilt is -0.15 on passive lines (0 only
+    0.4 nats behind over 767) and 0 on betting lines, so the centres stay.
+  - Log replay (frozen captures of all 7,090 hero decisions, live budget, mix off; captf.js, solvetf.js): 5,992 have an
+    opponent whose tilt moves; 633 picks change, 342 in kind (preflop 153 of 2,830, flop 99 of 1,574, turn 61 of 940,
+    river 29 of 648), 554 of them within 1bb either side's way. Reseeding alone (every 4th decision at seed 2) changes
+    100 of 1,498 picks, this 138: flop and turn changes are mostly noise, preflop (59 against 13) and river (8 against 0)
+    are real. The 37 call/fold flips with every opponent's cards shown come out -47bb for x8 at the shown cards' equity
+    (8 that reached a showdown -73, mostly 21 Nov #1542's two pair calling Jagger's river straight; 29 shown after
+    Marwin folded +26): too few to weigh against the shows.
+  - Simulator (no-loss check: the bots don't trap and keep one style all night; rule set before the runs: on if every
+    table pooled is not below -1 SE), v16r regulars, live budget, 18 cloud chunks, B on vs A `{"tiltFit":false}`, each
+    side scoring shows its own way (agents.js passes the variant's tiltFit to scoreShow): heads-up -23.4 ± 28.5 (600
+    deals), 3-handed -16.1 ± 39.0 (600), 4-handed -21.3 ± 22.6 (600), 5-handed -7.2 ± 41.8 (400), 1,200 warm-up hands
+    (about a friend's 80 shows) 3-handed +23.2 ± 36.3 and 4-handed +44.9 ± 39.2 (400 each), `xp:trap` + friends
+    4-handed -3.8 ± 41.7 (400), 300bb 4-handed +32.7 ± 71.9 (400); every table -5.2 ± 12.3 (-0.4 SE, 3,800 deals), so it
+    is on. The plain 300-warm-up tables pooled -19.3 ± 15.0 and the 1,200 ones +33.2 ± 26.6: watch for a loss where the
+    reads are young. Files: /mnt/project-files/patio-solver/sims/2026-12-08-tiltfit/ (CHUNKS.md, RESULTS.md, pool.js,
+    firstdiff.js).
 - Read accuracy: showdowns (`scoreShow`, `FIT_VERSION` 2, stale fits rescored a few per hand by `rescoreStale`) and
   every action (`tracker.predictor` = `makePredictor`, tally `pred` {n, read, pop}: log-loss of the read vs an
   average player). Trust = showdown hit rate x action score; exploitWeight = clamp((0.5 + 0.4 n/120) x trust, 0.3,
@@ -1298,7 +1338,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   there after v1.8.13's flop edge. The bots continue against a 30bb shove 43% (35bb: 22%, their cliff). The same
   overrating may hold for shoves at 20-25bb (hero had 25bb or less in 2 of 499 logged preflop decisions). Files:
   sims/2026-11-05-leakhunt/SHOVE-GATE.md. The other steps have too few logged spots to place a ramp.
-- All-in raises over hero's river bets (v1.8.55; `input.riverAllinRaise: false` is the v1.8.52 rule): in the river
+- All-in raises over hero's river bets (v1.8.55; `input.riverAllinRaise: false` is the v1.8.54 rule): in the river
   solver's fixed strategy (the read's answer to hero's bet, heads-up and against the field) the raise share went only to
   actions of kind 'raise', and the tree names a raise that takes the stack 'allin'. So whenever the read's pot-size
   raise over hero's bet was all-in (an effective stack of up to about 2 / 3 / 4 pots for hero's 33 / 66 / 100% bet), the
@@ -1329,8 +1369,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     deals a table; rule set before the runs: it stays on unless the six tables pooled are below -1 SE): heads-up 150bb
     +10.6 ± 18.6, 3-handed +19.8 ± 12.1, 4-handed +4.5 ± 14.6, 5-handed -19.0 ± 16.5, heads-up 60bb +11.6 ± 10.1,
     4-handed 60bb -7.3 ± 10.2; pooled +4.3 ± 5.2 (+0.8 SE, 6,000 deals; the tables weighted by their hands
-    -0.1 ± 6.1), so it stays on: no loss, and no win of its own. The same deals with PR 155 (TILT_FIT) in both arms:
-    -0.6 ± 4.0 (by hands -4.7 ± 5.9).
+    -0.1 ± 6.1), so it stays on: no loss, and no win of its own. The same deals with v1.8.54's TILT_FIT in both
+    arms, which is what is merged: -0.6 ± 4.0 (by hands -4.7 ± 5.9). On by the merge bar: a bug with clear log
+    evidence and no real loss in the simulator.
   - Where that comes from: in every block the first hand where the arms differ is a river decision with nothing to call
     (the arms start a block on the same reads), and everything else is reads drifting apart afterwards. Split by the
     first decision where they differ (bb/100 of all 20,000 hands, the tables by their hands), the fix's own spots add

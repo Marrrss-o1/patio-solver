@@ -1628,6 +1628,40 @@ test('trustShows (off): read trust from the table\'s showdown hit rate, not the 
   near(ew(1, { hitTrust: 0.9 }), Math.max(0.3, Math.min(0.95, (0.5 + (0.4 * 27) / 120) * 0.9)), 0.01);
 });
 
+test('tiltFit (v1.8.54, on): learned range tilts pulled 8x harder to the population, so near-flat shows keep the centre', () => {
+  // Shows whose log-likelihood rises by a per tilt unit (tl linear in the tilt), passive or betting lines.
+  const tally = (n, a, agg) => {
+    const t = T.blankTally();
+    t.pfFold = 10; t.pfCall = 15; t.pfRaise = 2;
+    t.shows = Array.from({ length: n }, () => ({ cards: ['As', 'Kd'], board: ['2c', '3c', '4c'],
+      fit: { top: 0.5, lr: 1, sq: 0.5, tl: E.TILTS.map((x) => a * x), nl: E.NOISES.map(() => 0), agg, v: E.FIT_VERSION } }));
+    return t;
+  };
+  const pas = (t, ctx) => E.computeStats(t, 'typical', null, ctx).tiltPas;
+  const agg = (t, ctx) => E.computeStats(t, 'typical', null, ctx).tiltAgg;
+  assert.strictEqual(E.tiltFitScale(undefined), E.TILT_FIT.scale);
+  assert.strictEqual(E.TILT_FIT.scale, 8);
+  assert.strictEqual(E.tiltFitScale(false), 1);
+  assert.strictEqual(E.tiltFitScale(4), 4);
+  // 8 Dec #123: Mark's 13 passive shows put 0 about 0.6 nats ahead of -0.15. The old fit moved off the centre on that.
+  const mark = tally(13, 0.32, false);
+  assert.ok(pas(mark, { tiltFit: 1 }) >= -0.1, 'old rule moves: ' + pas(mark, { tiltFit: 1 }));
+  near(pas(mark), -0.15, 0.03);
+  near(pas(mark), pas(mark, { tiltFit: 8 }), 1e-9);
+  // 40 shows that each lean 0.2 nats toward 0 still move the read, by less than the old fit.
+  const lean = tally(40, 0.2 / 0.15, false);
+  assert.ok(pas(lean) > -0.08 && pas(lean) < pas(lean, { tiltFit: 1 }), pas(lean) + ' ' + pas(lean, { tiltFit: 1 }));
+  // Betting lines: the same pull, around 0 (kUp above it).
+  const bets = tally(30, 1, true);
+  assert.ok(agg(bets) > 0 && agg(bets) < agg(bets, { tiltFit: 1 }), agg(bets) + ' ' + agg(bets, { tiltFit: 1 }));
+  // No shows: the centre either way.
+  assert.strictEqual(pas(tally(0, 0, false)), -0.15);
+  // scoreShow takes the scale for its tilted range; the TILTS likelihoods (untilted range) don't depend on it.
+  const sh = { cards: ['Ah', 'Kh'], board: ['Qh', '7d', '2c', '9s', '3h'], actions: { pre: 'call', flop: 'call', turn: 'call', river: 'check' }, position: 'bb' };
+  const s1 = E.scoreShow(sh, lean, 'typical', null, { tiltFit: 1 }), s8 = E.scoreShow(sh, lean, 'typical', null);
+  assert.deepStrictEqual(s1.tl, s8.tl);
+});
+
 test('vsRaise (v1.8.44, on): answers to raises after the flop by role, the same from stored hands; per-player reads', () => {
   // A bets, B calls, C raises: A answers as the bettor, B as having called, D (not acted) cold.
   const L = [{ st: 'pre', who: 'A', act: 'call' }, { st: 'flop', who: 'D0', act: 'check' }, { st: 'flop', who: 'A', act: 'bet', amt: 4 },
@@ -1961,11 +1995,13 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
   }
   // Since v1.8.44 players facing the bet and hero's raise fold more (COLD_RAISE, as in the logs) and the bettor
   // re-raises less (RAISED_RR), so K-high's raise comes out about even (+0.8 chips, call +3.8); it must stay well
-  // below the best option, and below 0 with both reads off.
+  // below the best option, and below 0 with both reads off. Its gap to the best option moves with the seed (48,000
+  // iterations, seeds 1-3: 2.3 / 0.8 / 1.2 chips on v1.8.52; 1.5 / 1.0 / 1.1 with v1.8.54's steadier tilt fit, which puts
+  // P1's learned tilts back at the population's), so the bar is 1 chip (seed 1 at 6,000 iterations: 1.8, was 3.1).
   for (const k of ['raiseMiddlePair', 'raiseKingHigh']) {
     const r = run(spots[k]), old = run(Object.assign({}, spots[k], { coldRaise: false, raisedRR: false }));
     assert.notStrictEqual(r.best.kind, 'raise', k + ': best was raise ' + r.best.amount);
-    assert.ok(ev(r, 'raise') < r.best.ev - 2, k + ': raise EV ' + ev(r, 'raise') + ' vs best ' + r.best.ev);
+    assert.ok(ev(r, 'raise') < r.best.ev - 1, k + ': raise EV ' + ev(r, 'raise') + ' vs best ' + r.best.ev);
     assert.ok(ev(old, 'raise') < 0, k + ': raise EV with the reads off ' + ev(old, 'raise'));
   }
   // A strong hand still wins a lot, and betting it is about as good as anything (the lookahead alone: with
