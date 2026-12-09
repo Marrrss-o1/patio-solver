@@ -198,7 +198,7 @@ function playBlock(cfg, block) {
   // hero's reads from the start of the block, as on the panel. Trackers without Mark mode ignore it.
   if (cfg.mark) {
     const ids = {};
-    specs.forEach((s, j) => { if (s === 'home:' + cfg.mark || String(s).endsWith('@home:' + cfg.mark)) ids['P' + (j + 1)] = 0; });
+    specs.forEach((s, j) => { if (s === 'home:' + cfg.mark || String(s).endsWith('@home:' + cfg.mark)) ids['P' + (j + 1)] = 1; }); // a tag time (truthy)
     if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = { mark: { ids, by: 'hand', at: 0 } };
   }
   const stacks = new Array(n).fill(cfg.stack);
