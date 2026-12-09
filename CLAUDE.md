@@ -1193,6 +1193,47 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       the hands paid (n 52). No gap.
     - Lead for part 7: the read pools his answers to 3.5bb+ opens with shoves (`vsOpen.largeAll`); `vsOpenSplit` on
       his hands is the first switch to re-decide.
+  - Part 7, every other switch re-decided on his hands: researched, nothing to build (9 Dec;
+    /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p7/README.md). Heads-up he is the only opponent, so an
+    input switch flipped at those decisions is what a Mark-only switch would do. Frozen captures of his 1,475 heads-up
+    decisions after the flop and his 758 preflop, re-solved on the branch (v1.8.60, part 1 on; live budget, mix off)
+    and once per switch flipped (docs/switches.md's rows: 31 after the flop, 21 preflop). Each was judged by his real
+    answers against the fold it reads (log-likelihood, paired against the branch) and by what came back against the EV
+    of Marwin's action (weak: outcomes are noisy, and a squared-error score likes anything that lifts EVs that run low).
+    - After the flop the branch reads his folds on target: 0.347 read, 0.344 done over his 756 first answers to
+      Marwin's bets and raises (log-likelihood -476.6, a constant -486.6), on every street and at every size. The one
+      gap is his answers to raises (0.213 read, 0.389 done, n 54; river 10 of 15, turn 3 of 6, flop 8 of 33): part 4.
+    - No switch reads him better. Nats over the branch: storyCentre 0 -5.9 ± 2.8 (0.10 -1.3 ± 2.9, -0.05 -19.2 ± 5.5),
+      checkLine off +1.5 ± 1.9, commitFold off +3.1 ± 3.1, raiseAggFold 0.75 +2.0 ± 1.3 (flop raises -0.7 ± 0.8, river
+      raises +1.9 ± 0.8: part 4 again) and 0.4 -1.4 ± 0.9, respDraw on +0.2 ± 0.2, chipTilt off +0.5 ± 0.2, tiltFit off
+      +0.1 ± 0.3, initiative on 0.0 ± 0.2. The outcome score's two hints (storyCentre 0, aggroFold 'all') are not backed
+      by his answers: at 0 the read's fold goes to 0.394 against 0.344 done, and 'all' moves one answer. The switches
+      that add bets (storyCentre 0, turnMadeCall and planMadeCall off, commitFold off) add most of them with under 0.5
+      equity (57 of 79, 56, 75).
+    - Preflop the branch reads his folds to Marwin's raises too high (0.380 against 0.303, part 6) and no switch
+      mends it in a way that changes play. vsOpenSplit on +0.6 ± 1.3 nats over 435 answers (to 11 Nov +2.5 ± 0.9,
+      21-30 Nov -1.0 ± 0.7, December -0.9 ± 0.6): it fitted him then and has not since. The two-player rule is right
+      for him: pfHeadsUp off -31.6 ± 4.6, pfLimpCurve off there -31.5 ± 4.6. deepShove off turns 6 folds facing his
+      deep all-ins into raises and 1 into a call (his shown deep jams were all top 14%); allinTie off turns 19 near-tie
+      raises back into all-ins. Nothing else moves an answer or more than a handful of picks.
+    - A lead, not built: his limps at tables of three or more. When he limps and everyone else is out, Marwin's raise
+      is answered from the old limper rule (`pfLimpCurve` is on only at two-player tables). He folded 4 of 28 there
+      where the branch reads 0.408 and the size curve 0.176 (+4.0 ± 2.6 nats; out of sample since 6 Nov: 21-30 Nov
+      +2.0 ± 0.8, December +1.4 ± 0.6). It changes 8 of his 51 such decisions (4 big-blind checks become raises, 3
+      raises get bigger), 0.25bb each by its own EVs: about 2bb in five weeks, too small for a part or the simulator.
+      If he keeps limp-calling at bigger tables it is the first preflop thing to build for him.
+    - The small rows after the flop change next to nothing against him: raiseCallLine and nearAllIn off 0 picks,
+      reraiseLines off 1, shortRaise off 1, reraiseRaiserFold off 4 (3 flop raises become calls; he folded to 2 of the
+      3 Marwin made), allinTie off 6, allinTieLeft off 9 (-0.37bb each), raisePrice off 14 turn picks on EVs that move
+      by a hundredth of a big blind.
+    - The flop solver on his 656 flop decisions (150 iterations) changes half the picks: fewer bets with 0.3-0.5
+      equity (94 -> 69 of 137), smaller ones with 0.7+ (1.17 -> 0.66 pot on average), half as many raises with 0.5-0.7
+      facing his bet (28 -> 14 of 39). What came back against the EV of Marwin's action is no closer (+0.81 ± 0.57bb on
+      the branch, +1.34 ± 0.60 with it; squared-error change z +1.2), and betting strong hands smaller points away
+      from what parts 2 and 3 found. It stays off for him as for everyone.
+    - So the group's settings are already the right ones for him, and his edge is in the parts built on his own lists
+      (1 to 3). The sweeps ran as scripted shards (the last one on 12 cloud workers, 48 shards; rows solved twice came
+      out identical), so a later re-check on new hands is one script (p7/run-shards.sh, CHUNKS.md).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

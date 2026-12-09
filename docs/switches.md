@@ -107,3 +107,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 
 - A "facing hero" level in the read's fold fits (audit finding 3, 11 Nov): no better out of sample.
   /mnt/project-files/patio-solver/scripts/2026-11-11-facehero/.
+- Mark-only settings of the rows above (Mark mode part 7, 9 Dec): every row that can touch a heads-up pot against him
+  flipped on his own hands (1,475 decisions after the flop, 758 preflop). None reads him better in a way that changes
+  play; the one lead is `pfLimpCurve` for his limps at tables of three or more (+4.0 ± 2.6 nats over 28 answers, 8
+  picks, about 2bb in five weeks). /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p7/README.md.
