@@ -908,12 +908,12 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     (`input.markMode: false` ignores the tag, an object turns parts on or off over `MARK_MODE.parts`). The result
     carries `markMode` { parts, used } (null when off; `used` says what a part did on this decision) and
     `opponents[].profile`; the hand log keeps `advice.markMode` {on, parts, used}, the reads' `profile` and the player's
-    `markMode`. With every part off (the default) the advice is bit-identical with the tag on or off (test "Mark mode:
-    with no part in, the advice is identical"). Each part is its own switch in `MARK_MODE.parts`, fitted on Mark's hands
+    `markMode`. With every part off (`input.markMode: { riverAnswer: false }`) the advice is bit-identical with the tag
+    on or off (test "Mark mode: with every part off, the advice is identical"). Each part is its own switch in `MARK_MODE.parts`, fitted on Mark's hands
     only, in on its own simulator win (the Mark bot, test/sim/README.md "Mark bot, v16r-mark", tables pooled above +1 SE;
     plain v16r with the old Mark bot tagged not below -1 SE) with Marwin's OK. `MARK=1 npm run test:extension` /
     `test:mobile` tap "This is Mark", check the badges, then turn it off.
-  - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, off; `input.markMode: { riverAnswer: true }` turns it on):
+  - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, on since v1.8.57; `input.markMode: { riverAnswer: false }` turns it off):
     at hero's heads-up river decisions with nothing to call against Mark, the river solver reads his answer to hero's
     bet without RIVER_MADE_CALL's floor (made hands no longer call whatever his read says). No-bluff guard
     (`MARK_RIVER.guard` 0.5; Marwin, 3 Dec: no more river bluffs): when that solve plays a bet or raise 10%+ of the time
@@ -933,8 +933,26 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       of kings and called Marwin's 20bb; #3294, KJo's 49bb, 8 Dec #123: he had fours full and called) and five get
       smaller (#479 60bb -> 20bb, he had two pair; #2316 32bb -> 21bb, he had a full house and raised; #997 16 -> 8bb,
       he had a flush and raised; #1288 66 -> 43.5bb; #2655 10 -> 3.5bb, he folded).
-    - Simulator: PENDING (sims/2026-12-09-markriver/, CHUNKS.md; rule set before the runs: Mark-bot tables pooled above
-      +1 SE, plain v16r not below -1 SE).
+      On the shown cards those seven favour it, in hindsight: in four he held the better hand (#479 two pair over A8's
+      pair of aces, #997 a flush over trips, #2316 a full house over two pair, #3294 fours full over trips), #1288 was
+      the same straight, #2655 he folded, and #977 gives up a value bet a worse hand may have paid.
+    - Simulator (the Mark bot; live budget, 25 cloud chunks of 250 deals on fresh seeds, B the part on vs A Mark mode
+      with no part; rule set before the runs: in if the Mark-bot tables pool above +1 SE and the plain v16r tables, the
+      old Mark bot tagged, are not below -1 SE; tables pooled by inverse variance): Mark bot heads-up +0.9 ± 16.8,
+      3-handed with friends -8.9 ± 15.1, 4-handed +13.4 ± 6.5 (70 of 1,000 deals differ), heads-up 300bb -36.3 ± 27.9;
+      pooled +7.2 ± 5.5 (+1.3 SE, 4,000 deals). Plain v16r heads-up -44.0 ± 28.0, 3-handed +3.3 ± 17.5, 4-handed
+      -10.4 ± 16.9; pooled -10.2 ± 11.1 (-0.9 SE, 2,250 deals). So it is on, by a hair and not on its own spots:
+      - Weighted by hands the same tables give -4.0 ± 7.6 (Mark bot) and -13.3 ± 11.4 (plain); the pass rests on the
+        4-handed table's small SE.
+      - The part's own spots (hands whose first difference is a river decision with nothing to call; everything else is
+        reads drifting apart afterwards) add -2.2 ± 4.4 on the Mark-bot tables (95 of 11,000 hands: bets that become
+        checks -2.6 ± 2.7, smaller bets +0.3 ± 3.5) and -0.9 ± 5.7 on the plain ones (67 of 6,750). The 4-handed gain is
+        drift (its own spots +0.4 ± 3.0, 13 hands).
+      - So the simulator can't see a part this small (about one river decision in thirty): read it as no real loss, with
+        the logs for the direction. Watch his calls of big river bets with medium hands; if they come back, the floor
+        fits him again and the part goes off.
+      Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
+      ownspots.js).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

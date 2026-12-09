@@ -1730,17 +1730,17 @@
   const PF_RECENT = { lam: 0.95, sd: 0.5, sdFold: 0.3, max: 60 };
   // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
-  // `parts`, on only once his logged hands and the simulator back it; none is in yet, so Mark mode changes no advice.
-  // input.markMode: false ignores the tag; an object replaces parts' switches. The result's markMode says when it was on
-  // and which parts shaped the advice.
+  // `parts`, on only once his logged hands and the simulator back it; with every part off Mark mode changes no advice.
+  // input.markMode: false ignores the tag; an object replaces parts' switches ({ riverAnswer: false } turns part 1 off).
+  // The result's markMode says when it was on and which parts shaped the advice.
   // Parts (each off until the simulator and Marwin back it):
-  // - riverAnswer (part 1, v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
+  // - riverAnswer (part 1, on since v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
   //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
   //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
   //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
   //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
   //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
-  const MARK_MODE = { parts: { riverAnswer: false } };
+  const MARK_MODE = { parts: { riverAnswer: true } };
   const MARK_RIVER = { guard: 0.5 };
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;

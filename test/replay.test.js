@@ -3654,7 +3654,8 @@ test('Mark mode: the solver input and the hand log name Mark\'s profile; other p
   assert.strictEqual(input.opponents[0].profile, undefined);
 });
 
-test('Mark mode: with no part in, the advice is identical with and without the tag (result says when it was on)', () => {
+test('Mark mode: with every part off, the advice is identical with and without the tag (result says when it was on)', () => {
+  const NONE = { markMode: { riverAnswer: false } };
   const spots = [
     // river, flop and preflop spots against one opponent; a multiway flop
     { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
@@ -3668,7 +3669,7 @@ test('Mark mode: with no part in, the advice is identical with and without the t
       opponents: [{ name: 'M', tally: {}, actions: sp.actions, sizes: {}, position: 'blinds', bet: 0, stack: 300, profile }],
       iterations: 1500, riverIterations: 150, preflopIterations: 150, mix: false, seed: 3,
     }, extra || {}));
-    const a = base(undefined), b = base('mark'), off = base('mark', { markMode: false });
+    const a = base(undefined), b = base('mark', NONE), off = base('mark', { markMode: false });
     assert.deepStrictEqual(b.ranked.map((x) => [x.kind, x.amount, x.ev]), a.ranked.map((x) => [x.kind, x.amount, x.ev]), `spot ${sp.board.length}`);
     assert.strictEqual(a.markMode, null);
     assert.deepStrictEqual(b.markMode, { parts: [] });
@@ -3676,8 +3677,8 @@ test('Mark mode: with no part in, the advice is identical with and without the t
     assert.strictEqual(off.markMode, null);
     assert.strictEqual(off.opponents[0].profile, undefined);
   }
-  const mw = (profile) => E.analyzeSync({ hero: ['Ah', 'Kd'].map(E.parseCard), board: ['Kc', '8h', '3s'].map(E.parseCard), pot: 36, toCall: 0, stack: 300, bigBlind: 2,
-    opponents: [{ name: 'M', tally: {}, actions: { pre: 'call', flop: '' }, profile }, { name: 'J', tally: {}, actions: { pre: 'call', flop: '' } }], iterations: 1500, mix: false, seed: 4 });
+  const mw = (profile) => E.analyzeSync(Object.assign({ hero: ['Ah', 'Kd'].map(E.parseCard), board: ['Kc', '8h', '3s'].map(E.parseCard), pot: 36, toCall: 0, stack: 300, bigBlind: 2,
+    opponents: [{ name: 'M', tally: {}, actions: { pre: 'call', flop: '' }, profile }, { name: 'J', tally: {}, actions: { pre: 'call', flop: '' } }], iterations: 1500, mix: false, seed: 4 }, NONE));
   const m0 = mw(undefined), m1 = mw('mark');
   assert.deepStrictEqual(m1.ranked.map((x) => x.ev), m0.ranked.map((x) => x.ev));
   assert.deepStrictEqual(m1.opponents.map((o) => o.profile), ['mark', undefined]);
@@ -3696,9 +3697,10 @@ test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet
     heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
   const on = { markMode: { riverAnswer: true } };
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
-  // Off by default: the tag alone changes nothing (MARK_MODE.parts.riverAnswer false).
-  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, false);
-  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark'))), evs(E.analyzeSync(spot('Ah Ad'))));
+  // On by default since v1.8.57 (MARK_MODE.parts.riverAnswer); switched off, the tag alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, true);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark'))), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
   // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
   const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
   assert.deepStrictEqual(evs(v), evs(vOff));
