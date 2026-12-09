@@ -1028,18 +1028,26 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       firstdiff.js, ownspots.js, tdcheck.js, botrate.js).
     - Simulator, second run (the value-only version, v1.8.59, fresh seeds, twice the deals): PENDING
       (sims/2026-12-09-markchecked2/).
-  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, off until its simulator result;
-    `input.markMode: { riverBets: true }` turns it on, an object replaces `MARK_RIVER_BETS` {k 10, cut 0.4, from 15,
-    sd false} fields): facing Mark's river first bet heads-up, where the river solver decides, with 15bb or more of his
-    chips in the pot (CHIP_TILT's line), the weak hands of his betting range (beating under 0.4 of all hands on the
-    board) are scaled by m <= 1 so that their share is his own: (his weak shows + k x the read's share) / (his shows +
-    k) over his shown river first bets with that much in (`markWeakBets`), and only when that is lower than the read's.
+  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, off: no win in its simulator run, and the
+    bot it ran on can't judge its folds, below; `input.markMode: { riverBets: true }` turns it on, an object replaces
+    `MARK_RIVER_BETS` {k 10, cut 0.4, from 15, sd false, folds true} fields): facing Mark's river first bet heads-up,
+    where the river solver decides, with 15bb or more of his chips in the pot (CHIP_TILT's line), the weak hands of
+    his betting range (beating under 0.4 of all hands on the board) are scaled by m <= 1 so that their share is his
+    own: (his weak shows + k x the read's share) / (his shows + k) over his shown river first bets with that much in
+    (`markWeakBets`), and only when that is lower than the read's.
     The result's `markMode.used.riverBets` is { rate, read, n, weak } where it applied (with `guard: true` when the
     guard below kept the read's range).
     - One way, and under part 1's guard: a betting range with fewer weak hands folds hero's bluff-catchers, and it can
       make a raise look better. When the solve against it bets or raises 10%+ of the time with hero's equity against
       his range under 0.5 (`MARK_RIVER.guard`), the advice is the solve against the read's range. So the part adds
       folds and no bluffs (Marwin, 3 Dec). Not multiway, not facing his raise, not under 15bb in.
+    - Folds only (v1.8.60, `MARK_RIVER_BETS.folds`; `{ folds: false }` is the v1.8.59 rule): where the solve against
+      the read's range raises 10%+ of the time, the advice is that solve unless the reweighted one folds at least half
+      the time (`used.riverBets.kept` where main's solve was kept). So the part turns calls and raises into folds and
+      changes nothing else: a thin value raise stays main's raise. Before, fewer weak hands in his range also made a
+      thin value raise look worse than a call, and in the simulator those raises that became calls each lost
+      12.7 ± 2.4bb (below); his folds to river raises (part 4) say the same. Tests: over a spread of spots the pick is
+      main's or a fold; a fuzz of 475 random river spots gave call -> fold 71, raise -> fold 3, the rest main's pick.
     - Every show counts, at a showdown or after everyone folded (`sd: true` counts showdowns only). Shows after a fold
       are his pick and hold more bluffs (6 of 34 against 2 of 74), so counting them keeps the read from talking itself
       into "he never bluffs" once hero stops calling.
@@ -1066,11 +1074,105 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       becomes a call. No raise is added and the guard never had to step in; the other decisions are identical. Where
       it applied and he showed (n 36) hero's equity read 0.374 before and 0.301 with it; real 0.292. With a
       bluff-catcher (read 0.25-0.45, n 10) 0.358 -> 0.222, real 0.000; ahead of the read (0.45-0.7, n 7) 0.521 ->
-      0.442, real 0.643. Learning from showdowns only changes the same 8 picks.
-    - Simulator: PENDING (sims/2026-12-09-markbets/). The Mark bot does not have the habit (its river bets barely
-      depend on strength: 20% of its 15bb+ river bets are weak hands where its read says 17%), so the part is judged on
-      a second Mark bot that does (test/sim/README.md "Mark bot 2, v16r-mark2"), with the first Mark bot and plain
-      v16r, which don't, as the no-loss check.
+      0.442, real 0.643. Learning from showdowns only changes the same 8 picks. Folds only (v1.8.60; solve3f.js,
+      p3an3f.js): the same 7 calls become folds and nothing else changes (#1959 stays a raise; Marwin raised there and
+      he folded).
+    - Simulator (v1.8.59, before folds only; live budget, 25 cloud chunks on fresh seeds, B the part on vs A main;
+      rule set before the runs: on only if the tables against Mark bot 2 pool above +1 SE and the tables without the
+      habit are not below -1 SE; tables pooled by inverse variance). The first Mark bot does not have the habit (20% of
+      its 15bb+ river bets are weak hands where its read says 17%), so the part was judged on a second one given it
+      (test/sim/README.md "Mark bot 2, v16r-mark2"). Mark bot 2 heads-up 150bb -6.3 ± 4.6 (11,000 deals), 3-handed
+      with friends +4.4 ± 10.7 (2,000), heads-up 300bb -7.7 ± 10.4 (1,400), heads-up 60bb +7.2 ± 5.7 (2,000); pooled
+      -1.2 ± 3.2 (-0.4 SE, 16,400 deals; by hands -3.0 ± 3.6). Without the habit: the first Mark bot heads-up
+      +5.3 ± 4.2 (3,000), plain v16r heads-up +13.7 ± 6.3 (1,600) and 3-handed -8.2 ± 6.0 (500); pooled +3.8 ± 3.0
+      (+1.3 SE, 5,100 deals). So it stays off: no win on the bot built for it.
+      - The part's own spots on the Mark bot 2 tables (hands whose first difference is a river decision facing a bet
+        where it moved his range, 235 of 34,800 hands): -1.6 ± 1.9 bb/100. Calls that become folds -2.18 ± 3.59bb a
+        hand (174); raises that become calls -12.72 ± 2.36 (49, main's equity 0.69: the raise came back 55.2bb, the
+        call 40.8bb); raises that become folds +39.90 ± 9.97 (11, all of them all-ins with 0.15-0.41 equity that lost
+        the stack). No raise added; the guard stepped in at 12 of 3,420 decisions.
+      - The bot has the number and not the habit. The part moved its range at 1,920 of 3,420 river decisions facing a
+        bet (weak share read 0.152, used 0.047; 88 shows behind it, 0.034 weak; Mark: read 0.16, 2 of 74). But main's
+        calls there with a bluff-catcher (equity read 0.25-0.45, n 260) won 0.408 of the time (read 0.363, the part
+        0.247), 7.7 ± 3.6bb above their EV; with 0.45-0.7 (n 227) 0.656 (read 0.551, the part 0.464). Against Mark,
+        where the part applied and he showed: bluff-catchers 0 of 10 (read 0.358, the part 0.222), all spots 0.292
+        (read 0.374, the part 0.301, n 36). The bot has few bets under the 0.4 line and plenty between that line and
+        hero's hand, where his big river bets are value from top to bottom. So this run can't say whether the folds
+        are right against him: it punishes them on a bot that pays bluff-catchers off.
+      - Read off the run afterwards (not a test): the own spots folds-only keeps are call -> fold (-1.1 ± 1.8 bb/100)
+        and raise -> fold (+1.3 ± 0.3), about +0.2 ± 1.8.
+      - What is left is the logs (merge bar's exception for what the simulator can't judge), with Marwin's OK: 2 weak
+        in 74 showdowns against 0.16, +5.1 ± 1.9 nats in time order, 7 logged calls folded and all 6 with his cards
+        known were losers. Against it: 6 to 13 hands, the numbers 0.4 / 15bb / 10 picked on the same hands, and bot 2
+        shows a player can have that weak share and still pay bluff-catchers off. A bot with his value-heavy big river
+        bets (strength by size of the pot, not only a cut at 0.4) is what a fair simulator test would need.
+      Files: /mnt/project-files/patio-solver/sims/2026-12-09-markbets/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
+      ownspots.js, botrate.js, tdcalls.js, added.js).
+  - Part 4, his answers to hero's river raises: researched, not built (9 Dec;
+    /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p4/README.md).
+    - What he does: as the river bettor he folded 10 of hero's 15 heads-up raises where the river solver's answer folds
+      0.32 (frozen captures re-solved on main), on the turn 5 of 8 against 0.21; the flop is on target (5 of 24, 0.20;
+      9 Dec review). In time order his own rate ((folds + 10 x read) / (n + 10), turn and river as one list) scores
+      +3.2 nats over the read on 21 answers, most of it in the second half (8 of 11 folded). The others fold more than
+      read on the river too (9 of 16 against 0.31, RIVER_RAISE_FOLD's finding) and not on the turn (3 of 12).
+    - Value only it does next to nothing: the river solver's floor on a bettor's fold to hero's raise
+      (`input.riverRaiseFold`) set to his own rate in time order, one way and under the no-bluff guard, changes 3 of the
+      109 heads-up river decisions facing his bet (thin value raises with 0.62-0.77 equity become calls: #1530, #1959,
+      #2719; k 5 adds #2210) and nothing in the results: Marwin raised three of them and he folded each time.
+    - The results don't back raising less: hero's 14 river raises against him came back +16.5 ± 8.2bb above their EV,
+      the 8 with 0.6-0.85 equity +14.1 ± 9.8 (he folded 7), and his 5 calls all lost, two with weak hands (a pair of
+      fives, K2 on a paired board). The floor assumes he continues only with the top of his betting range; folded hands
+      are never shown, so that can't be checked.
+    - The edge his folding offers is bluff-raising, ruled out on the river (Marwin, 3 Dec). At his raw rate (0.67, in
+      sample) the solver would add 38 bluff raises over those 109 decisions, most worth 1-5bb by the model (a pot-size
+      raise needs 62% folds); at the shrunk rate he had at the table (0.36-0.51) none, so there is nothing to ask yet.
+    - Facing his river raises the read is on target (his cards seen at 11 of 14: equity read 0.281, real 0.273).
+    - Revisit with 30+ answers, or if he keeps folding tiny bets to raises (9 Dec: 3 of 3 turn raises over 3bb bets).
+  - Part 5, his drift (the recent-betting and recent-preflop reads for him alone): researched, not built (9 Dec;
+    /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p5/README.md). Every chance scored in time order
+    through the tracker, gains in nats over the read.
+    - Recent preflop (PF_RECENT) on his hands: +15.8 ± 5.8 over all 2,817, all of it in the hands its numbers were
+      picked on; since 27 Nov -0.0 ± 3.2 (n 1,127), two-player tables -0.7 ± 2.4.
+    - Recent betting (BET_RECENT) on his chances to open the betting after the flop: +22.9 ± 6.5 over 2,565 and
+      +13.3 ± 4.5 since 27 Nov (n 1,046), but in pots Marwin is not in and in multiway pots: heads-up against Marwin
+      +1.7 ± 2.4 (n 366), two-player tables +0.6 ± 1.8 (n 308), multiway with Marwin in +4.7 ± 2.0 (n 188). River -3.8.
+    - His drift: over 28 sessions his bet rate against the read moves by about 0.40 in log-odds a session beyond
+      sampling, and one session says little about the next (lag-1 correlation 0.27). An own offset without recency
+      (by pot type, street, Marwin in or out, table size) gains -1.5 to +3.5 since 27 Nov, so it is recency, not a
+      context the read misses.
+    - Log replay (his 1,475 heads-up decisions after the flop, frozen captures, live budget, mix off, `betRecent: true`
+      against main): 182 picks change (flop 129, turn 46, river 7), near ties (+0.39 ± 0.07bb each by its own EVs,
+      -0.35 ± 0.05 by main's); 94 bets added or made bigger, 34 of them with under 0.5 equity; what came back against
+      the EV of Marwin's action is no closer (-0.29 ± 0.48 against main's -0.20 ± 0.48, n 1,235).
+    - So nothing for Mark mode: no gain where it plays, weak bets added (Marwin, 3 Dec), and value-only it would be a
+      smaller copy of part 2. Leads: his multiway pots with Marwin in (watch), and the other players, where BET_RECENT
+      gains +39.4 ± 5.5 since 27 Nov (n 1,491; mostly mkorn777), a question for the whole table.
+  - Part 6, preflop heads-up against him (open sizes, flop edge, defence): researched, not built (9 Dec;
+    /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p6/README.md). Every heads-up preflop decision against
+    him (758; frozen captures re-solved at the live budget with the preflop solver's branch values dumped).
+    - Flop edge: his hands don't ask for a bigger one. By TD (the EV at hero's next decision) Marwin's raises come back
+      +2.00 ± 0.44bb above their EV (n 435) and the ones he calls +3.42 ± 0.58 (n 269; 0.370 ± 0.054 of the flop pot).
+      By what the hands paid in the end: all raises +0.56 ± 0.97 (complete hands -0.04 ± 0.75, n 418), called raises
+      +0.97 ± 1.42 (complete -0.44 ± 1.09, n 254). The difference is the later streets' EVs running high against him
+      (called raises: later TD -3.27 ± 1.09; flop -0.06 ± 0.67, turn -0.90 ± 0.57, river -2.31 ± 0.85), not Marwin
+      leaving the advice (-0.29 ± 0.07). So the TD gap is the flop's EV being too high, which parts 1 to 3 aim at, and
+      a bigger edge would stack a second optimism on it.
+    - The simulator would likely say yes for the wrong reason: the first Mark bot does pay more than the leaves by
+      whole-hand results (heads-up, arm A of the part 2 run: all non-fold preflop decisions TD +2.22 ± 0.13, whole hand
+      +1.41 ± 0.30, n 10,355; called raises +0.294 ± 0.048 of the flop pot by whole hand; small-blind raises called
+      +2.35 ± 0.65, big-blind raises over a limp +3.08 ± 0.62). That is the bot, not him.
+    - His answers to Marwin's preflop raises: he folds less than read, 132 of 435 (0.303) against 0.380 (z -3.5; opens
+      0.397 against 0.459, n 277; raises over his limp 0.147 against 0.246, n 150; two-player opens to 3.6-5.1bb 0.366
+      against 0.525, n 71, and to 8bb+ 0.692 against 0.546, n 13; re-raises on target, 0.062 against 0.060). An own
+      log-odds offset on his fold in time order (one way, prior sd 0.5) scores +5.5 ± 1.7 nats over the read, every
+      period up. In the engine it moves almost nothing: 23 of 758 logged picks change, all near ties (+0.021 ± 0.005bb
+      each by its own EVs): 13 small-blind raises get bigger, 6 weak raises become limps, 2 raises smaller, 1 limp a
+      raise, 1 big-blind raise a check. Not worth a switch.
+    - Defence: facing his first raise with only him left Marwin folded 62 times, called 49, re-raised 6. The calls came
+      back +0.72 ± 1.11 (two-player tables, n 29) and +1.29 ± 1.71 (bigger tables, n 20) by TD and -1.43 ± 4.49 by what
+      the hands paid (n 52). No gap.
+    - Lead for part 7: the read pools his answers to 3.5bb+ opens with shoves (`vsOpen.largeAll`); `vsOpenSplit` on
+      his hands is the first switch to re-decide.
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

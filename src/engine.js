@@ -1751,7 +1751,7 @@
   //   advice is main's, so the part adds value bets and can't add a bluff (Marwin, 3 Dec). In the first simulator run
   //   202 of the 1,076 checks it turned into bets had under 0.5 equity, near ties flipped by the changed rate, and all
   //   of its gain was at 0.7+. Nothing else of the read moves, his ranges neither.
-  // - riverBets (part 3, off until its simulator result): how weak his river first bets are once the pot is big. The
+  // - riverBets (part 3, off: no win in its simulator run, sims/2026-12-09-markbets/): how weak his river first bets are once the pot is big. The
   //   read's betting range keeps bluffs and noise at every size, and with 15bb or more in (CHIP_TILT's line) his don't:
   //   at a showdown such a bet was a hand beating under 0.4 of all hands 2 times in 74, where the read says 0.16 (z -3.2;
   //   under 15bb in on target, 0.31 against 0.30, n 36; everyone else with 15bb+ in 0.10 against 0.12, n 178), and
@@ -1764,11 +1764,14 @@
   //   from talking itself into "he never bluffs" once hero stops calling. Heads-up, where the river solver decides. One
   //   way, and under part 1's guard (MARK_RIVER.guard): a stronger betting range folds hero's bluff-catchers, and when
   //   the solve against it raises with hero's equity under the guard, the advice is the solve against the read's range,
-  //   so the part adds no bluffs (Marwin, 3 Dec).
+  //   so the part adds no bluffs (Marwin, 3 Dec). Folds only since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59
+  //   rule): where the solve against the read's range raises, the advice is that solve unless the reweighted one folds at
+  //   least half the time, so the part never turns a raise into a call (those lost 12.7 +- 2.4bb each in its simulator
+  //   run; his folds to river raises, part 4, say the same).
   const MARK_MODE = { parts: { riverAnswer: true, checkedTo: false, riverBets: false } };
   const MARK_RIVER = { guard: 0.5 };
   const MARK_CHECKED = { k: 10, guard: 0.5 };
-  const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false };
+  const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false, folds: true };
   // His shown river first bets with cfg.from big blinds or more in (list of { c cards, b board, put, sd }): how many,
   // and how many were weak (beating under cfg.cut of all hands on the board, as boardStrength ranks them).
   function markWeakBets(list, cfg) {
@@ -7392,14 +7395,26 @@
         // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
         // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
         // read's range, so the part folds bluff-catchers and never turns one into a bluff raise.
-        solved = riverSolve(rcfg);
+        // Folds only (v1.8.60, MARK_RIVER_BETS.folds; `{ folds: false }` is the v1.8.59 rule): where the solve against
+        // the read's range raises (10%+ of the time), the advice is that solve unless the reweighted one folds at least
+        // half the time. A stronger betting range also made thin value raises look worse, and in the simulator the
+        // raises it turned into calls lost 12.7 +- 2.4bb each (49 hands; sims/2026-12-09-markbets/), as his folds to
+        // river raises say they would (part 4). So the part turns calls and raises into folds, and nothing else.
+        const cfgB = Object.assign({}, MARK_RIVER_BETS, typeof MM.parts.riverBets === 'object' ? MM.parts.riverBets : {});
+        const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
+        const freqOf = (S, f) => (S ? S.actions.reduce((t, a) => t + (f(a) ? a.freq : 0), 0) : 0);
+        const own = riverSolve(rcfg);
         const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
-        const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && a.kind !== 'fold' && a.amount > toCall + 1e-9);
-        if (solved && aggr && eq < MARK_RIVER.guard) {
-          const plain = buildRange(Object.assign({}, o.stats, { weakBet: null }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
-          solved = riverSolve(Object.assign({}, rcfg, { oppW: plain }));
-          markUse.riverBets.guard = true;
+        const aggr = own && own.actions.some((a) => a.freq >= 0.1 && isUp(a));
+        const guarded = !!(own && aggr && eq < MARK_RIVER.guard);
+        let plain = null;
+        if (own && (guarded || cfgB.folds !== false)) {
+          const W0 = buildRange(Object.assign({}, o.stats, { weakBet: null }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+          plain = riverSolve(Object.assign({}, rcfg, { oppW: W0 }));
         }
+        solved = own;
+        if (guarded) { solved = plain; markUse.riverBets.guard = true; }
+        else if (plain && cfgB.folds !== false && plain.actions.some((a) => a.freq >= 0.1 && isUp(a)) && freqOf(own, (a) => a.kind === 'fold') < 0.5) { solved = plain; markUse.riverBets.kept = true; }
         markUse.eq = Math.round(eq * 1000) / 1000;
       } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.

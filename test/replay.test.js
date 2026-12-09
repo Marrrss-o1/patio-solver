@@ -3953,6 +3953,26 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
     assert.ok(ev(b, 'raise') <= ev(a, 'raise') + 2.5, `${hero}: raise ${ev(a, 'raise')} -> ${ev(b, 'raise')}`);
     if (b.best.kind === 'raise') assert.ok(a.best.kind === 'raise' || b.markMode.used.eq >= E.MARK_RIVER.guard, `${hero}: a new raise with equity ${b.markMode.used.eq}`);
   }
+  // Folds only (v1.8.60): where main raises, the advice is main's unless the part folds. Nines for second pair raise
+  // thinly against the read; the v1.8.59 rule (`folds: false`) turned that into a call, and now it stays main's raise.
+  assert.strictEqual(E.MARK_RIVER_BETS.folds, true);
+  const thin = spot('9s 9d', strong), thinOn = spot('9s 9d', strong, ON), thinOld = spot('9s 9d', strong, { markMode: { riverBets: { folds: false } } });
+  assert.strictEqual(thin.best.kind, 'raise');
+  assert.strictEqual(thinOld.best.kind, 'call');
+  assert.strictEqual(thinOld.markMode.used.riverBets.kept, undefined);
+  assert.deepStrictEqual(evs(thinOn), evs(thin));
+  assert.strictEqual(thinOn.markMode.used.riverBets.kept, true);
+  // Over a spread of spots the pick is main's or a fold, never anything else; a short all-in that main makes with a
+  // weak pair becomes a fold.
+  const tight = (hero, extra) => spot(hero, strong, Object.assign({ pot: 80, toCall: 40, stack: 60 }, extra), { committed: 60, bet: 40, stack: 60, sizes: { river: 1 } });
+  assert.strictEqual(tight('7d 5d').best.kind, 'allin');
+  assert.strictEqual(tight('7d 5d', ON).best.kind, 'fold');
+  for (const hero of ['8s 7s', 'Kd Qd', '3s 3d', '9s 9d', 'Js Ts', 'Ac 4c', 'Qs Jd', '8c 6c', 'Kc Tc', '6s 4s']) {
+    for (const mk of [spot, (h, l, x) => tight(h, x)]) {
+      const a = mk(hero, strong), b = mk(hero, strong, ON);
+      assert.ok(b.best.kind === 'fold' || (b.best.kind === a.best.kind && b.best.amount === a.best.amount), `${hero}: ${a.best.kind} ${a.best.amount} -> ${b.best.kind} ${b.best.amount}`);
+    }
+  }
   // Every show counts by default (his picks after a fold too); `sd: true` counts showdowns only.
   const vol = R(40, 'AhAd', 20, 0);
   assert.deepStrictEqual(evs(spot('Ah 9h', vol, ON)), evs(on));
