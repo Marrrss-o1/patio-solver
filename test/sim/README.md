@@ -423,6 +423,9 @@ bots, seed and block size), so a third arm can be added later without replaying 
      bot on the flop and turn.
   `--diag` decision records end with what a Mark mode part did on that decision (the result's `markMode.used`, e.g.
   `{"checkedTo":{"rate":0.31,"read":0.44,"n":63}}`), only where a part shaped the advice (9 Dec, part 2).
+  Parts 1 to 3 are on by default since v1.8.61, so an A/B of one part names it in both arms (the part's run then was B
+  `{"markMode":{"checkedTo":true}}` against main; now the arm without it is `{"markMode":{"checkedTo":false}}`), and a
+  new part is run with the others as they are in main.
   Knobs (bots.js, off by default and bit-identical off): `tag` (names the bot's BOT_DUMP lines; the open and raised
   lines are written only for a tagged bot), `openShift`, `riverAbsBB`, `sizeTellSt` (a bet-size tell by street),
   `heroRaiseCut`, `bigWeak` (Mark bot 2, below). game.js's bot view gains `actedNow` (actions so far on the street). run.js and fold-cal.js `--mark ID`:

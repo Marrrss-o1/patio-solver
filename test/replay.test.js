@@ -3582,7 +3582,7 @@ test('tagShowTimes (v1.8.46): shows and shown all-in re-raises get their hand\'s
 });
 
 // ---------------------------------------------------------------------------
-// Mark mode (v1.8.56): a tag on Mark's read group, carried into the solver input; no part is in yet
+// Mark mode (v1.8.56): a tag on Mark's read group, carried into the solver input; parts 1 to 3 on since v1.8.61
 // ---------------------------------------------------------------------------
 test('Mark mode: the first-start pick tags the read group with one of Mark\'s names and the most hands (100+), once', () => {
   const t = new T({ players: {} });
@@ -3655,7 +3655,7 @@ test('Mark mode: the solver input and the hand log name Mark\'s profile; other p
 });
 
 test('Mark mode: with every part off, the advice is identical with and without the tag (result says when it was on)', () => {
-  const NONE = { markMode: { riverAnswer: false, checkedTo: false } };
+  const NONE = { markMode: { riverAnswer: false, checkedTo: false, riverBets: false } };
   const spots = [
     // river, flop and preflop spots against one opponent; a multiway flop
     { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
@@ -3695,12 +3695,16 @@ test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet
   const spot = (hero, profile, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile }],
     heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
-  const on = { markMode: { riverAnswer: true } };
+  // Part 1 alone (parts 2 and 3 are on by default since v1.8.61 and have their own tests).
+  const on = { markMode: { riverAnswer: true, checkedTo: false, riverBets: false } };
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
   // On by default since v1.8.57 (MARK_MODE.parts.riverAnswer); switched off, the tag alone changes nothing.
   assert.strictEqual(E.MARK_MODE.parts.riverAnswer, true);
-  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
-  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark'))), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false, checkedTo: false, riverBets: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
+  // The default (every part on) is part 1 alone here: hero is in position with nothing to call, so parts 2 and 3 don't apply.
+  const dflt = E.analyzeSync(spot('Ah Ad', 'mark'));
+  assert.deepStrictEqual(evs(dflt), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
+  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
   // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
   const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
   assert.deepStrictEqual(evs(v), evs(vOff));
@@ -3788,14 +3792,17 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.deepStrictEqual(E.markCheckedRate(L(30, 4, 0).concat(L(10, 4, 1), L(50, 5, 1)), 4, 0.4), { rate: (10 + E.MARK_CHECKED.k * 0.4) / (40 + E.MARK_CHECKED.k), n: 40, bets: 10 });
   assert.ok(Math.abs(E.markCheckedRate(L(20, 3, 1), 3, 0.2, { k: 20 }).rate - 0.6) < 1e-12);
   const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
-  const spot = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s'), pot: 40, toCall: 0, stack: 280, bigBlind: 2, inPosition: false,
+  const raw = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s'), pot: 40, toCall: 0, stack: 280, bigBlind: 2, inPosition: false,
     heroActions: { pre: 'raise', flop: 'bet' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'blinds', mix: false, seed: 7, iterations: 4000,
     opponents: [Object.assign({ name: 'M', tally: Object.assign({}, T2, { chkTo: list }), actions: { pre: 'call', flop: 'call', turn: '' }, sizes: {}, position: 'late', committed: 20, stack: 280, profile: 'mark' }, opp)] }, extra));
-  const ON = { markMode: { checkedTo: true } };
+  // Part 2 alone: `spot` switches it off unless `extra` says otherwise, and part 3 off throughout (its own test below).
+  const OFF = { markMode: { checkedTo: false, riverBets: false } }, ON = { markMode: { checkedTo: true, riverBets: false } };
+  const G0 = { markMode: { checkedTo: { guard: 0 }, riverBets: false } };
+  const spot = (hero, list, extra, opp) => raw(hero, list, Object.assign({}, OFF, extra), opp);
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const chk = (r) => r.ranked.find((x) => x.kind === 'check').ev;
-  // Off until its simulator result: his list alone changes nothing.
-  assert.strictEqual(E.MARK_MODE.parts.checkedTo, false);
+  // On by default since v1.8.61 (MARK_MODE.parts.checkedTo). Switched off, his list alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.checkedTo, true);
   const off = spot('Ks Kd', L(40, 4, 0));
   assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [])));
   assert.deepStrictEqual(off.markMode, { parts: ['riverAnswer'] });
@@ -3804,6 +3811,11 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   const never = spot('Ks Kd', L(40, 4, 0), ON);
   assert.strictEqual(off.best.kind, 'check');
   assert.strictEqual(never.best.kind, 'bet');
+  // The default (no markMode in the input) is that bet.
+  const dflt = raw('Ks Kd', L(40, 4, 0));
+  assert.deepStrictEqual(evs(dflt), evs(never));
+  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.used, never.markMode.used);
   assert.ok(chk(never) < chk(off) - 10, `check ${chk(off)} -> ${chk(never)}`);
   // One way only: a player who bets more than the read when checked to keeps the read's rate (a higher one would add
   // weak bets, not value bets), and weak hands gain no bet from the part.
@@ -3820,7 +3832,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
     assert.deepStrictEqual(evs(g), evs(spot(hand, L(40, 4, 0))), hand);
     assert.deepStrictEqual(g.markMode, { parts: ['riverAnswer', 'checkedTo'] }, hand);
   }
-  const air = spot('7s 6s', L(40, 4, 0), { markMode: { checkedTo: { guard: 0 } } });
+  const air = spot('7s 6s', L(40, 4, 0), G0);
   assert.ok(chk(air) > chk(airOff), `air's check ${chk(airOff)} -> ${chk(air)}`);
   assert.deepStrictEqual(evs(air).filter((x) => x[0] !== 'check'), evs(airOff).filter((x) => x[0] !== 'check'));
   assert.strictEqual(air.markMode.used.checkedTo.ahead, undefined);
@@ -3828,7 +3840,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.deepStrictEqual(never.markMode.parts, ['riverAnswer', 'checkedTo']);
   assert.strictEqual(u.n, 40);
   assert.ok(u.ahead > 0.9, JSON.stringify(u));
-  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), { markMode: { checkedTo: { guard: 0 } } })), evs(never));
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), G0)), evs(never));
   assert.ok(Math.abs(u.rate - (E.MARK_CHECKED.k * u.read) / (40 + E.MARK_CHECKED.k)) < 2e-3 && u.read > 0.2, JSON.stringify(u));
   // The bets' EVs don't move (only what follows hero's check does).
   assert.deepStrictEqual(evs(never).filter((x) => x[0] !== 'check'), evs(off).filter((x) => x[0] !== 'check'));
@@ -3853,7 +3865,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.deepStrictEqual(evs(facing(ON)), evs(facing()));
   const mw = (extra) => E.analyzeSync(Object.assign({ hero: C2('Ks Kd'), board: C2('Kh 8d 3c 5s'), pot: 60, toCall: 0, stack: 280, bigBlind: 2, inPosition: false, mix: false, seed: 7, iterations: 3000,
     opponents: [{ name: 'M', tally: Object.assign({}, T2, { chkTo: L(40, 4, 0) }), actions: { pre: 'call', flop: 'call', turn: '' }, profile: 'mark' }, { name: 'J', tally: T2, actions: { pre: 'call', flop: 'call', turn: '' } }] }, extra));
-  assert.deepStrictEqual(evs(mw(ON)), evs(mw()));
+  assert.deepStrictEqual(evs(mw(ON)), evs(mw(OFF)));
   // The hand log's advice says what the part did.
   const t = new T({ players: {} });
   t.hand = { board: [], finished: false };
@@ -3918,14 +3930,16 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   assert.deepStrictEqual(E.markWeakBets(R(3, '7h2c', 8, 1), { from: 5 }), { n: 3, weak: 3 });
   assert.deepStrictEqual(E.markWeakBets([{ c: 'AsAd', b: 'AsKdQh9s4d', put: 20, sd: 1 }, { c: 'xx', b: 'AsKdQh9s4d', put: 20 }, null, { c: 'AhAd', b: 'AsKdQh', put: 20 }]), { n: 0, weak: 0 });
   const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
-  const spot = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s 2d'), pot: 60, toCall: 20, stack: 260, bigBlind: 2, inPosition: true,
+  const raw = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s 2d'), pot: 60, toCall: 20, stack: 260, bigBlind: 2, inPosition: true,
     heroActions: { pre: 'raise', flop: 'bet', turn: 'check' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late', mix: false, seed: 7, iterations: 4000,
     opponents: [Object.assign({ name: 'M', tally: Object.assign({}, T2, { rvBets: list }), actions: { pre: 'call', flop: 'call', turn: 'check', river: 'bet' }, sizes: { river: 0.5 }, position: 'blinds', committed: 40, bet: 20, stack: 260, profile: 'mark' }, opp)] }, extra));
-  const ON = { markMode: { riverBets: true } };
+  // Part 3 alone: `spot` switches it off unless `extra` says otherwise, and part 2 off throughout (its own test above).
+  const OFF = { markMode: { checkedTo: false, riverBets: false } }, ON = { markMode: { checkedTo: false, riverBets: true } };
+  const spot = (hero, list, extra, opp) => raw(hero, list, Object.assign({}, OFF, extra), opp);
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const ev = (r, k) => r.ranked.find((x) => x.kind === k).ev;
-  // Off until its simulator result: his list alone changes nothing.
-  assert.strictEqual(E.MARK_MODE.parts.riverBets, false);
+  // On by default since v1.8.61 (MARK_MODE.parts.riverBets). Switched off, his list alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.riverBets, true);
   const off = spot('Ah 9h', strong);
   assert.deepStrictEqual(evs(off), evs(spot('Ah 9h', [])));
   assert.deepStrictEqual(off.markMode, { parts: ['riverAnswer'] });
@@ -3935,6 +3949,11 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   assert.strictEqual(off.best.kind, 'call');
   assert.strictEqual(on.best.kind, 'fold');
   assert.ok(ev(on, 'call') < ev(off, 'call') - 8, `call ${ev(off, 'call')} -> ${ev(on, 'call')}`);
+  // The default (no markMode in the input) is that fold.
+  const dflt = raw('Ah 9h', strong);
+  assert.deepStrictEqual(evs(dflt), evs(on));
+  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.used, on.markMode.used);
   assert.deepStrictEqual(on.markMode.parts, ['riverAnswer', 'riverBets']);
   const u = on.markMode.used.riverBets;
   assert.strictEqual(u.n, 40); assert.strictEqual(u.weak, 0);
@@ -3956,7 +3975,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   // Folds only (v1.8.60): where main raises, the advice is main's unless the part folds. Nines for second pair raise
   // thinly against the read; the v1.8.59 rule (`folds: false`) turned that into a call, and now it stays main's raise.
   assert.strictEqual(E.MARK_RIVER_BETS.folds, true);
-  const thin = spot('9s 9d', strong), thinOn = spot('9s 9d', strong, ON), thinOld = spot('9s 9d', strong, { markMode: { riverBets: { folds: false } } });
+  const thin = spot('9s 9d', strong), thinOn = spot('9s 9d', strong, ON), thinOld = spot('9s 9d', strong, { markMode: { checkedTo: false, riverBets: { folds: false } } });
   assert.strictEqual(thin.best.kind, 'raise');
   assert.strictEqual(thinOld.best.kind, 'call');
   assert.strictEqual(thinOld.markMode.used.riverBets.kept, undefined);
@@ -3976,7 +3995,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   // Every show counts by default (his picks after a fold too); `sd: true` counts showdowns only.
   const vol = R(40, 'AhAd', 20, 0);
   assert.deepStrictEqual(evs(spot('Ah 9h', vol, ON)), evs(on));
-  assert.deepStrictEqual(evs(spot('Ah 9h', vol, { markMode: { riverBets: { sd: true } } })), evs(off));
+  assert.deepStrictEqual(evs(spot('Ah 9h', vol, { markMode: { checkedTo: false, riverBets: { sd: true } } })), evs(off));
   // Not with under 15bb in (his own or the shows'), for anyone else, with Mark mode off, facing his raise, when hero
   // has nothing to call, or with a third player in.
   assert.deepStrictEqual(evs(spot('Ah 9h', R(40, 'AhAd', 14, 1), ON)), evs(off));
@@ -3987,12 +4006,12 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   const raised = (extra) => spot('Ah 9h', strong, Object.assign({ heroActions: { pre: 'raise', flop: 'bet', turn: 'check', river: 'bet' }, heroBet: 10, pot: 90, toCall: 30 }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check', river: 'checkraise' }, committed: 60, bet: 40 });
   assert.deepStrictEqual(evs(raised(ON)), evs(raised()));
   assert.strictEqual(raised(ON).markMode.used, undefined);
-  const first = (extra) => spot('Ah 9h', strong, Object.assign({ pot: 40, toCall: 0, inPosition: false, markMode: { riverAnswer: false } }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check', river: '' }, committed: 20, bet: 0 });
-  assert.deepStrictEqual(evs(first({ markMode: { riverAnswer: false, riverBets: true } })), evs(first()));
+  const first = (extra) => spot('Ah 9h', strong, Object.assign({ pot: 40, toCall: 0, inPosition: false, markMode: { riverAnswer: false, checkedTo: false, riverBets: false } }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check', river: '' }, committed: 20, bet: 0 });
+  assert.deepStrictEqual(evs(first({ markMode: { riverAnswer: false, checkedTo: false, riverBets: true } })), evs(first()));
   const mw = (extra) => E.analyzeSync(Object.assign({ hero: C2('Ah 9h'), board: C2('Kh 8d 3c 5s 2d'), pot: 80, toCall: 20, stack: 260, bigBlind: 2, inPosition: true, mix: false, seed: 7, iterations: 3000,
     opponents: [{ name: 'M', tally: Object.assign({}, T2, { rvBets: strong }), actions: { pre: 'call', flop: 'call', turn: 'check', river: 'bet' }, sizes: { river: 0.33 }, committed: 40, bet: 20, stack: 260, profile: 'mark' },
       { name: 'J', tally: T2, actions: { pre: 'call', flop: 'call', turn: 'check', river: '' }, committed: 20, bet: 0, stack: 260, heroIP: false }] }, extra));
-  assert.deepStrictEqual(evs(mw(ON)), evs(mw()));
+  assert.deepStrictEqual(evs(mw(ON)), evs(mw(OFF)));
   // The hand log's advice says what the part did.
   const t = new T({ players: {} });
   t.hand = { board: [], finished: false };

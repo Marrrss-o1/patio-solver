@@ -908,11 +908,19 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     (`input.markMode: false` ignores the tag, an object turns parts on or off over `MARK_MODE.parts`). The result
     carries `markMode` { parts, used } (null when off; `used` says what a part did on this decision) and
     `opponents[].profile`; the hand log keeps `advice.markMode` {on, parts, used}, the reads' `profile` and the player's
-    `markMode`. With every part off (`input.markMode: { riverAnswer: false }`) the advice is bit-identical with the tag
-    on or off (test "Mark mode: with every part off, the advice is identical"). Each part is its own switch in `MARK_MODE.parts`, fitted on Mark's hands
-    only, in on its own simulator win (the Mark bot, test/sim/README.md "Mark bot, v16r-mark", tables pooled above +1 SE;
-    plain v16r with the old Mark bot tagged not below -1 SE) with Marwin's OK. `MARK=1 npm run test:extension` /
-    `test:mobile` tap "This is Mark", check the badges, then turn it off.
+    `markMode`. With every part off (`input.markMode: { riverAnswer: false, checkedTo: false, riverBets: false }`) the
+    advice is bit-identical with the tag on or off (test "Mark mode: with every part off, the advice is identical").
+    Each part is its own switch in `MARK_MODE.parts`, fitted on Mark's hands only, in on its own simulator win (the
+    Mark bot, test/sim/README.md "Mark bot, v16r-mark", tables pooled above +1 SE; plain v16r with the old Mark bot
+    tagged not below -1 SE) with Marwin's OK, or, where the simulator can't judge the part, on his logged hands with
+    Marwin's OK (the merge bar's exception; part 3). `MARK=1 npm run test:extension` / `test:mobile` tap "This is
+    Mark", check the badges, then turn it off.
+  - State (v1.8.61; Marwin, 9 Dec, with all seven parts in front of him: "Both on, merge as v1.8.61"): parts 1 to 3 are
+    on (`MARK_MODE.parts` { riverAnswer, checkedTo, riverBets } all true; `input.markMode: { checkedTo: false,
+    riverBets: false }` is the v1.8.60 default). Parts 4 to 7 were researched and not built. Watch, from his new
+    hands: his calls of big river bets with medium hands coming back (part 1 goes off); part 2 on the turn, where its
+    two simulator runs disagree and his logs have the biggest leak; his shown big river bets turning up weak again, or
+    bluff-catchers that would have won where part 3 folds (its count follows every show, one way only).
   - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, on since v1.8.57; `input.markMode: { riverAnswer: false }` turns it off):
     at hero's heads-up river decisions with nothing to call against Mark, the river solver reads his answer to hero's
     bet without RIVER_MADE_CALL's floor (made hands no longer call whatever his read says). No-bluff guard
@@ -953,14 +961,14 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         fits him again and the part goes off.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js).
-  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, off until Marwin's OK: its first simulator
-    run fell just short of the bar and the value-only version's run passed it; `input.markMode: { checkedTo: true }`
-    turns it on, an object sets `k` and `guard`): with hero first to act against Mark alone after the flop, holding a
-    made hand ahead of
-    his range, the rate he bets the street at after hero's check (the lookahead's current street, the river, turn and
-    flop solvers' fixed strategies) is his own count for that street with `MARK_CHECKED.k` 10 chances at the read's
-    rate behind it (`markCheckedRate`), and only when that is lower than the read's. His ranges and the rest of the read
-    stay. The result's `markMode.used.checkedTo` is { rate, read, n, ahead } where it applied.
+  - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, on since v1.8.61 with Marwin's OK, 9 Dec:
+    its first simulator run fell just short of the bar and the value-only version's run passed it;
+    `input.markMode: { checkedTo: false }` turns it off, an object sets `k` and `guard`): with hero first to act
+    against Mark alone after the flop, holding a made hand ahead of his range, the rate he bets the street at after
+    hero's check (the lookahead's current street, the river, turn and flop solvers' fixed strategies) is his own count
+    for that street with `MARK_CHECKED.k` 10 chances at the read's rate behind it (`markCheckedRate`), and only when
+    that is lower than the read's. His ranges and the rest of the read stay. The result's `markMode.used.checkedTo` is
+    { rate, read, n, ahead } where it applied.
     - One way only: a lower rate takes value from checking strong hands (they bet instead) and adds none to betting
       weak ones, so the part adds value bets and no bluffs (Marwin, 3 Dec). The two-way version also added small stabs
       with weak hands where he bet more than read (11 of its new bets to 6 Nov had 0.18-0.48 equity).
@@ -1012,7 +1020,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       Mark bot heads-up 150bb +7.6 ± 10.1 (6,000 deals), 3-handed with friends +0.3 ± 16.4 (2,500), 4-handed
       +11.6 ± 12.2 (1,200), heads-up 300bb +16.1 ± 37.2 (1,200), heads-up 60bb -0.3 ± 10.6 (1,500); pooled +5.4 ± 5.8
       (+0.9 SE, 12,400 deals; by hands +6.3 ± 6.9). Plain v16r heads-up +3.8 ± 8.6, 3-handed +18.1 ± 17.2; pooled
-      +6.6 ± 7.7 (+0.9 SE, 2,600 deals). So it stays off: positive everywhere, and short of the bar by a hair.
+      +6.6 ± 7.7 (+0.9 SE, 2,600 deals). So it stayed off: positive everywhere, and short of the bar by a hair.
       - The part's own spots (hands whose first difference is a decision where it moved his rate) add +4.3 ± 4.7 on
         the Mark-bot tables (2,290 of 29,700 hands): checks that become bets +7.9 ± 3.9 (1,076; flop +5.3 ± 2.5, turn
         +3.5 ± 2.8, river -1.0 ± 0.8), bets that become checks -1.5 ± 1.9 (559), smaller bets -2.6 ± 1.0 (241), bigger
@@ -1033,7 +1041,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       +1.3 ± 9.8 (5,000), 4-handed -2.1 ± 10.7 (2,400), heads-up 300bb +16.3 ± 24.4 (2,400), heads-up 60bb
       +4.5 ± 7.9 (3,000); pooled +6.8 ± 4.1 (+1.7 SE, 24,800 deals; by hands +7.2 ± 4.6). Plain v16r heads-up
       +7.2 ± 4.9, 3-handed +4.4 ± 7.1; pooled +6.3 ± 4.0 (+1.6 SE, 5,200 deals). So it passes the rule: a simulator
-      win, on with Marwin's OK.
+      win, on with Marwin's OK (given 9 Dec: on since v1.8.61).
       - The part's own spots add +3.3 ± 2.8 on the Mark-bot tables (2,954 of 59,400 hands; flop +5.5 ± 2.1, turn
         -1.9 ± 1.7, river -0.3 ± 0.6): checks that become bets +2.4 ± 2.3 (1,766; flop +3.9 ± 1.6, turn -1.5 ± 1.5),
         bets that become checks -0.4 ± 1.0 (432), smaller bets +0.5 ± 0.8 (333), bigger +0.8 ± 1.0 (423). The rest of
@@ -1048,8 +1056,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         mechanism confirmed in both runs. Watch the turn: the two runs disagree there (+3.5 ± 2.8, then -1.5 ± 1.5),
         while his logs have the turn as the biggest leak.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markchecked2/ (RESULTS.md, CHUNKS.md, out/).
-  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, off: no win in its simulator run, and the
-    bot it ran on can't judge its folds, below; `input.markMode: { riverBets: true }` turns it on, an object replaces
+  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, on since v1.8.61 on his logged hands with
+    Marwin's OK, 9 Dec: no win in its simulator run, and the bot it ran on can't judge its folds, below;
+    `input.markMode: { riverBets: false }` turns it off, an object replaces
     `MARK_RIVER_BETS` {k 10, cut 0.4, from 15, sd false, folds true} fields): facing Mark's river first bet heads-up,
     where the river solver decides, with 15bb or more of his chips in the pot (CHIP_TILT's line), the weak hands of
     his betting range (beating under 0.4 of all hands on the board) are scaled by m <= 1 so that their share is his
@@ -1105,7 +1114,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       with friends +4.4 ± 10.7 (2,000), heads-up 300bb -7.7 ± 10.4 (1,400), heads-up 60bb +7.2 ± 5.7 (2,000); pooled
       -1.2 ± 3.2 (-0.4 SE, 16,400 deals; by hands -3.0 ± 3.6). Without the habit: the first Mark bot heads-up
       +5.3 ± 4.2 (3,000), plain v16r heads-up +13.7 ± 6.3 (1,600) and 3-handed -8.2 ± 6.0 (500); pooled +3.8 ± 3.0
-      (+1.3 SE, 5,100 deals). So it stays off: no win on the bot built for it.
+      (+1.3 SE, 5,100 deals). So it stayed off at first: no win on the bot built for it.
       - The part's own spots on the Mark bot 2 tables (hands whose first difference is a river decision facing a bet
         where it moved his range, 235 of 34,800 hands): -1.6 ± 1.9 bb/100. Calls that become folds -2.18 ± 3.59bb a
         hand (174); raises that become calls -12.72 ± 2.36 (49, main's equity 0.69: the raise came back 55.2bb, the
@@ -1126,6 +1135,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         known were losers. Against it: 6 to 13 hands, the numbers 0.4 / 15bb / 10 picked on the same hands, and bot 2
         shows a player can have that weak share and still pay bluff-catchers off. A bot with his value-heavy big river
         bets (strength by size of the pot, not only a cut at 0.4) is what a fair simulator test would need.
+      - Marwin's OK came on 9 Dec with all of this in front of him, so the part is on since v1.8.61. If bluff-catchers
+        it folds turn out to have been ahead (his cards shown after the fold, or weak hands in his shown big river
+        bets), it goes off again.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markbets/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js, botrate.js, tdcalls.js, added.js).
   - Part 4, his answers to hero's river raises: researched, not built (9 Dec;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.60
+// @version      1.8.61
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1746,17 +1746,20 @@ function ENGINE() {
   const PF_RECENT = { lam: 0.95, sd: 0.5, sdFold: 0.3, max: 60 };
   // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
-  // `parts`, on only once his logged hands and the simulator back it; with every part off Mark mode changes no advice.
+  // `parts`, on only once his logged hands and the simulator back it (or, where the simulator can't judge a part, his
+  // logged hands alone); with every part off Mark mode changes no advice.
   // input.markMode: false ignores the tag; an object replaces parts' switches ({ riverAnswer: false } turns part 1 off).
   // The result's markMode says when it was on and which parts shaped the advice.
-  // Parts (each off until the simulator and Marwin back it):
+  // Parts (each went on once the simulator or, where it can't judge, his logged hands backed it, with Marwin's OK;
+  // input.markMode { checkedTo: false, riverBets: false } is the v1.8.60 default):
   // - riverAnswer (part 1, on since v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
   //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
   //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
   //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
   //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
   //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
-  // - checkedTo (part 2, off until its simulator result): how often he bets when hero checks to him heads-up. The read
+  // - checkedTo (part 2, on since v1.8.61: the value-only version passed its simulator rule,
+  //   sims/2026-12-09-markchecked2/; Marwin's OK, 9 Dec): how often he bets when hero checks to him heads-up. The read
   //   keeps one bet rate a street, and his went up with his first-to-act betting while his bets after hero's check did
   //   not (turn, 21 Nov on: read 0.43, he bet 0.25 of 48). With hero first to act against him alone, the rate he bets
   //   the street at after hero's check (the lookahead's current street, the river, turn and flop solvers' fixed
@@ -1767,24 +1770,26 @@ function ENGINE() {
   //   advice is main's, so the part adds value bets and can't add a bluff (Marwin, 3 Dec). In the first simulator run
   //   202 of the 1,076 checks it turned into bets had under 0.5 equity, near ties flipped by the changed rate, and all
   //   of its gain was at 0.7+. Nothing else of the read moves, his ranges neither.
-  // - riverBets (part 3, off: no win in its simulator run, sims/2026-12-09-markbets/): how weak his river first bets are once the pot is big. The
-  //   read's betting range keeps bluffs and noise at every size, and with 15bb or more in (CHIP_TILT's line) his don't:
-  //   at a showdown such a bet was a hand beating under 0.4 of all hands 2 times in 74, where the read says 0.16 (z -3.2;
-  //   under 15bb in on target, 0.31 against 0.30, n 36; everyone else with 15bb+ in 0.10 against 0.12, n 178), and
-  //   Marwin's bluff-catcher calls of his river bets (equity read 0.25-0.45) lost 13 of 13. Facing his river first bet
-  //   with MARK_RIVER_BETS.from big blinds or more in, the weak hands of his range (beating under `cut` of all hands on
-  //   the board) are scaled by m <= 1 so that their share is his own: the weak hands among his shown river first bets
-  //   with that much in (tally.rvBets, kept by the tracker), with `k` shows at the read's share behind them, and only
-  //   when that is lower than the read's. Every show counts, at a showdown or after everyone folded (`sd: true` counts
-  //   showdowns only): shows after a fold are his pick and hold more bluffs (6 of 34), so counting them keeps the read
-  //   from talking itself into "he never bluffs" once hero stops calling. Heads-up, where the river solver decides. One
-  //   way, and under part 1's guard (MARK_RIVER.guard): a stronger betting range folds hero's bluff-catchers, and when
-  //   the solve against it raises with hero's equity under the guard, the advice is the solve against the read's range,
-  //   so the part adds no bluffs (Marwin, 3 Dec). Folds only since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59
-  //   rule): where the solve against the read's range raises, the advice is that solve unless the reweighted one folds at
-  //   least half the time, so the part never turns a raise into a call (those lost 12.7 +- 2.4bb each in its simulator
-  //   run; his folds to river raises, part 4, say the same).
-  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: false, riverBets: false } };
+  // - riverBets (part 3, on since v1.8.61 on his logged hands, Marwin's OK, 9 Dec: its simulator run was no win, on a
+  //   bot that pays bluff-catchers off where he doesn't, sims/2026-12-09-markbets/): how weak his river first bets are
+  //   once the pot is big. The read's betting range keeps bluffs and noise at every size, and with 15bb or more in
+  //   (CHIP_TILT's line) his don't: at a showdown such a bet was a hand beating under 0.4 of all hands 2 times in 74,
+  //   where the read says 0.16 (z -3.2; under 15bb in on target, 0.31 against 0.30, n 36; everyone else with 15bb+ in
+  //   0.10 against 0.12, n 178), and Marwin's bluff-catcher calls of his river bets (equity read 0.25-0.45) lost 13 of
+  //   13. Facing his river first bet with MARK_RIVER_BETS.from big blinds or more in, the weak hands of his range
+  //   (beating under `cut` of all hands on the board) are scaled by m <= 1 so that their share is his own: the weak
+  //   hands among his shown river first bets with that much in (tally.rvBets, kept by the tracker), with `k` shows at
+  //   the read's share behind them, and only when that is lower than the read's. Every show counts, at a showdown or
+  //   after everyone folded (`sd: true` counts showdowns only): shows after a fold are his pick and hold more bluffs (6
+  //   of 34), so counting them keeps the read from talking itself into "he never bluffs" once hero stops calling.
+  //   Heads-up, where the river solver decides. One way, and under part 1's guard (MARK_RIVER.guard): a stronger
+  //   betting range folds hero's bluff-catchers, and when the solve against it raises with hero's equity under the
+  //   guard, the advice is the solve against the read's range, so the part adds no bluffs (Marwin, 3 Dec). Folds only
+  //   since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59 rule): where the solve against the read's range raises,
+  //   the advice is that solve unless the reweighted one folds at least half the time, so the part never turns a raise
+  //   into a call (those lost 12.7 +- 2.4bb each in its simulator run; his folds to river raises, part 4, say the
+  //   same).
+  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: true, riverBets: true } };
   const MARK_RIVER = { guard: 0.5 };
   const MARK_CHECKED = { k: 10, guard: 0.5 };
   const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false, folds: true };
@@ -10711,7 +10716,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.60";
+var PATIO_VERSION = "1.8.61";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
