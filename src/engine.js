@@ -1730,18 +1730,76 @@
   const PF_RECENT = { lam: 0.95, sd: 0.5, sdFold: 0.3, max: 60 };
   // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
-  // `parts`, on only once his logged hands and the simulator back it; with every part off Mark mode changes no advice.
+  // `parts`, on only once his logged hands and the simulator back it (or, where the simulator can't judge a part, his
+  // logged hands alone); with every part off Mark mode changes no advice.
   // input.markMode: false ignores the tag; an object replaces parts' switches ({ riverAnswer: false } turns part 1 off).
   // The result's markMode says when it was on and which parts shaped the advice.
-  // Parts (each off until the simulator and Marwin back it):
+  // Parts (each went on once the simulator or, where it can't judge, his logged hands backed it, with Marwin's OK;
+  // input.markMode { checkedTo: false, riverBets: false } is the v1.8.60 default):
   // - riverAnswer (part 1, on since v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
   //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
   //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
   //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
   //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
   //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
-  const MARK_MODE = { parts: { riverAnswer: true } };
+  // - checkedTo (part 2, on since v1.8.61: the value-only version passed its simulator rule,
+  //   sims/2026-12-09-markchecked2/; Marwin's OK, 9 Dec): how often he bets when hero checks to him heads-up. The read
+  //   keeps one bet rate a street, and his went up with his first-to-act betting while his bets after hero's check did
+  //   not (turn, 21 Nov on: read 0.43, he bet 0.25 of 48). With hero first to act against him alone, the rate he bets
+  //   the street at after hero's check (the lookahead's current street, the river, turn and flop solvers' fixed
+  //   strategies) is his own count for that street (tally.chkTo, kept by the tracker), with MARK_CHECKED.k chances at the
+  //   read's rate behind it, and only when that is lower than the read's: a lower rate takes value from checking strong
+  //   hands (so they bet) and adds none to betting weak ones. Since v1.8.59 only with a made hand that beats
+  //   MARK_CHECKED.guard or more of his range on this board (`{ guard: 0 }` is the v1.8.58 rule): behind his range the
+  //   advice is main's, so the part adds value bets and can't add a bluff (Marwin, 3 Dec). In the first simulator run
+  //   202 of the 1,076 checks it turned into bets had under 0.5 equity, near ties flipped by the changed rate, and all
+  //   of its gain was at 0.7+. Nothing else of the read moves, his ranges neither.
+  // - riverBets (part 3, on since v1.8.61 on his logged hands, Marwin's OK, 9 Dec: its simulator run was no win, on a
+  //   bot that pays bluff-catchers off where he doesn't, sims/2026-12-09-markbets/): how weak his river first bets are
+  //   once the pot is big. The read's betting range keeps bluffs and noise at every size, and with 15bb or more in
+  //   (CHIP_TILT's line) his don't: at a showdown such a bet was a hand beating under 0.4 of all hands 2 times in 74,
+  //   where the read says 0.16 (z -3.2; under 15bb in on target, 0.31 against 0.30, n 36; everyone else with 15bb+ in
+  //   0.10 against 0.12, n 178), and Marwin's bluff-catcher calls of his river bets (equity read 0.25-0.45) lost 13 of
+  //   13. Facing his river first bet with MARK_RIVER_BETS.from big blinds or more in, the weak hands of his range
+  //   (beating under `cut` of all hands on the board) are scaled by m <= 1 so that their share is his own: the weak
+  //   hands among his shown river first bets with that much in (tally.rvBets, kept by the tracker), with `k` shows at
+  //   the read's share behind them, and only when that is lower than the read's. Every show counts, at a showdown or
+  //   after everyone folded (`sd: true` counts showdowns only): shows after a fold are his pick and hold more bluffs (6
+  //   of 34), so counting them keeps the read from talking itself into "he never bluffs" once hero stops calling.
+  //   Heads-up, where the river solver decides. One way, and under part 1's guard (MARK_RIVER.guard): a stronger
+  //   betting range folds hero's bluff-catchers, and when the solve against it raises with hero's equity under the
+  //   guard, the advice is the solve against the read's range, so the part adds no bluffs (Marwin, 3 Dec). Folds only
+  //   since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59 rule): where the solve against the read's range raises,
+  //   the advice is that solve unless the reweighted one folds at least half the time, so the part never turns a raise
+  //   into a call (those lost 12.7 +- 2.4bb each in its simulator run; his folds to river raises, part 4, say the
+  //   same).
+  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: true, riverBets: true } };
   const MARK_RIVER = { guard: 0.5 };
+  const MARK_CHECKED = { k: 10, guard: 0.5 };
+  const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false, folds: true };
+  // His shown river first bets with cfg.from big blinds or more in (list of { c cards, b board, put, sd }): how many,
+  // and how many were weak (beating under cfg.cut of all hands on the board, as boardStrength ranks them).
+  function markWeakBets(list, cfg) {
+    const c = Object.assign({}, MARK_RIVER_BETS, cfg);
+    let n = 0, weak = 0;
+    for (const e of list || []) {
+      if (!e || !(e.put >= c.from) || (c.sd && !e.sd) || typeof e.c !== 'string' || typeof e.b !== 'string' || e.c.length !== 4 || e.b.length !== 10) continue;
+      const h = e.c.match(/../g).map(parseCard), b = e.b.match(/../g).map(parseCard);
+      if (h.concat(b).some((x) => !(x >= 0 && x < 52)) || new Set(h.concat(b)).size !== 7) continue;
+      const hs = boardStrength(b).hs[COMBO_INDEX[h[0] * 52 + h[1]]];
+      if (!(hs >= 0)) continue;
+      n++; if (hs < c.cut) weak++;
+    }
+    return { n, weak };
+  }
+  // His bet rate after hero's check on `street` from his own chances (list of { n street, y 1 bet / 0 check }), k chances
+  // at the read's rate `base` behind it.
+  function markCheckedRate(list, street, base, cfg) {
+    let n = 0, y = 0;
+    for (const e of list || []) if (e && e.n === street) { n++; if (e.y) y++; }
+    const k = cfg && cfg.k > 0 ? cfg.k : MARK_CHECKED.k;
+    return { rate: (y + k * base) / (n + k), n, bets: y };
+  }
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
     const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
@@ -2126,6 +2184,12 @@
       const keep = W.bluffShare;
       for (let k = 0; k < NUM_COMBOS; k++) if (W[k] > 0) W[k] *= Math.exp(8 * bias * (q[k] - 0.5));
       W.bluffShare = keep;
+    }
+    // Mark mode's part 3 (stats.weakBet, set by createAnalysis for him alone when hero faces his river first bet): the
+    // weak hands of his betting range at his own share.
+    if (!noTilt && stats.weakBet && stats.weakBet.m < 1 && strengths[5] && actions.river === 'bet') {
+      const hs = strengths[5].hs, cut = stats.weakBet.cut, m = stats.weakBet.m;
+      for (let k = 0; k < NUM_COMBOS; k++) if (W[k] > 0 && hs[k] < cut) W[k] *= m;
     }
     return W;
   }
@@ -6433,7 +6497,28 @@
         stats.initiative = INIT; stats.roles = rl;
         if (statsHU) { statsHU.initiative = INIT; statsHU.roles = rl; }
       }
-      const W = buildRange(stats, actions, strengths, dead, o.sizes, o.pfAggressor, o.position, untilted);
+      let W = buildRange(stats, actions, strengths, dead, o.sizes, o.pfAggressor, o.position, untilted);
+      // Mark mode's part 3 (MARK_MODE.parts.riverBets): hero faces his river first bet heads-up with the pot big; the
+      // weak hands of his betting range are scaled to his own share of them in such bets, when that is lower than the
+      // read's. Only where the river solver decides (its no-bluff guard is there).
+      if (MM && MM.parts.riverBets && o.profile === 'mark' && street === 5 && toCall > 0 && actions.river === 'bet' && strengths[5]
+        && input.opponents.length === 1 && input.riverSolver !== false && stack > 0) {
+        const cfg = Object.assign({}, MARK_RIVER_BETS, typeof MM.parts.riverBets === 'object' ? MM.parts.riverBets : {});
+        const put = o.committed != null && isFinite(+o.committed) ? +o.committed / Math.max(1e-9, bigBlind) : 0;
+        const own = put >= cfg.from ? markWeakBets(o.tally && o.tally.rvBets, cfg) : null;
+        if (own && own.n > 0 && cfg.k > 0) {
+          const hs = strengths[5].hs;
+          let A = 0, B = 0;
+          for (let k = 0; k < NUM_COMBOS; k++) if (W[k] > 0) { if (hs[k] < cfg.cut) A += W[k]; else B += W[k]; }
+          const a = A + B > 0 ? A / (A + B) : 0, rate = (own.weak + cfg.k * a) / (own.n + cfg.k);
+          if (A > 0 && B > 0 && rate < a - 1e-9) {
+            stats.weakBet = { cut: cfg.cut, m: (rate * B) / (A * (1 - rate)) };
+            if (statsHU) statsHU.weakBet = stats.weakBet;
+            W = buildRange(stats, actions, strengths, dead, o.sizes, o.pfAggressor, o.position, untilted);
+            markUse.riverBets = { rate: Math.round(rate * 1000) / 1000, read: Math.round(a * 1000) / 1000, n: own.n, weak: own.weak };
+          }
+        }
+      }
       // Not acted on this street yet: what they bet after hero's check (the lookahead's current street, the river,
       // turn and flop solvers' fixed strategies) follows their role then. Past streets are in the range already.
       // Hero's multiway bets get more folds from the first answers (MW_BET_FOLD), on this street only.
@@ -6458,6 +6543,23 @@
             b.betFreq = oddsScale(b.betFreq != null ? b.betFreq : S.betFreq, mult);
             S.byStreet = Object.assign({}, S.byStreet, { [street]: b });
           }
+        }
+      }
+      // Mark mode's part 2 (MARK_MODE.parts.checkedTo): hero first to act against him alone, so a check hands him the
+      // bet; he bets at his own rate after hero's checks on this street, when that is lower than the read's.
+      if (MM && MM.parts.checkedTo && o.profile === 'mark' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
+        const cc = Object.assign({}, MARK_CHECKED, typeof MM.parts.checkedTo === 'object' ? MM.parts.checkedTo : null);
+        const base = streetStats(stats, street).betFreq;
+        const own = markCheckedRate(o.tally && o.tally.chkTo, street, base, cc);
+        // Only with a made hand ahead of his range (v1.8.59, MARK_CHECKED.guard): behind it the advice is main's, so the
+        // part can't add a bet with a weak hand.
+        const ahead = cc.guard > 0 ? rangeShare(COMBO_INDEX[hero[0] * 52 + hero[1]], W, board, current.hs) : 1;
+        if (own.n > 0 && own.rate < base && ahead >= (cc.guard > 0 ? cc.guard : 0)) {
+          for (const S of statsHU ? [stats, statsHU] : [stats]) {
+            S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
+          }
+          markUse.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
+          if (cc.guard > 0) markUse.checkedTo.ahead = Math.round(ahead * 1000) / 1000;
         }
       }
       const qCont = rangeQuantiles(W, respNow);
@@ -7294,6 +7396,31 @@
         const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
         if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
         if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else if (markUse.riverBets) {
+        // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
+        // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
+        // read's range, so the part folds bluff-catchers and never turns one into a bluff raise.
+        // Folds only (v1.8.60, MARK_RIVER_BETS.folds; `{ folds: false }` is the v1.8.59 rule): where the solve against
+        // the read's range raises (10%+ of the time), the advice is that solve unless the reweighted one folds at least
+        // half the time. A stronger betting range also made thin value raises look worse, and in the simulator the
+        // raises it turned into calls lost 12.7 +- 2.4bb each (49 hands; sims/2026-12-09-markbets/), as his folds to
+        // river raises say they would (part 4). So the part turns calls and raises into folds, and nothing else.
+        const cfgB = Object.assign({}, MARK_RIVER_BETS, typeof MM.parts.riverBets === 'object' ? MM.parts.riverBets : {});
+        const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
+        const freqOf = (S, f) => (S ? S.actions.reduce((t, a) => t + (f(a) ? a.freq : 0), 0) : 0);
+        const own = riverSolve(rcfg);
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        const aggr = own && own.actions.some((a) => a.freq >= 0.1 && isUp(a));
+        const guarded = !!(own && aggr && eq < MARK_RIVER.guard);
+        let plain = null;
+        if (own && (guarded || cfgB.folds !== false)) {
+          const W0 = buildRange(Object.assign({}, o.stats, { weakBet: null }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+          plain = riverSolve(Object.assign({}, rcfg, { oppW: W0 }));
+        }
+        solved = own;
+        if (guarded) { solved = plain; markUse.riverBets.guard = true; }
+        else if (plain && cfgB.folds !== false && plain.actions.some((a) => a.freq >= 0.1 && isUp(a)) && freqOf(own, (a) => a.kind === 'fold') < 0.5) { solved = plain; markUse.riverBets.kept = true; }
+        markUse.eq = Math.round(eq * 1000) / 1000;
       } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
@@ -7932,7 +8059,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

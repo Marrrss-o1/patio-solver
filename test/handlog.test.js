@@ -274,7 +274,8 @@ test('import: reads rebuilt from the hand log match the reads built at the table
   same(Object.keys(r.db.players), Object.keys(live.db.players));
   // Entry times (`at`, v1.8.46) come out shifted by a few seconds a hand (the rebuild's clock puts the last raw event at the
   // hand's log time, but shows arrive after it), so they are compared by order only.
-  const noAt = (tl) => { const c = JSON.parse(JSON.stringify(tl)); for (const k of ['shows', 'jamShows', 'mwFolds', 'vsRaise']) for (const x of c[k] || []) delete x.at; return c; };
+  // Shown river bets (rvBets, v1.8.59) are recorded with their show, so their `t` shifts the same way.
+  const noAt = (tl) => { const c = JSON.parse(JSON.stringify(tl)); for (const k of ['shows', 'jamShows', 'mwFolds', 'vsRaise']) for (const x of c[k] || []) delete x.at; for (const x of c.rvBets || []) delete x.t; return c; };
   const order = (tl) => (tl.shows || []).map((x) => x.at).map((x, i, a) => (i ? Math.sign(x - a[i - 1]) : 0));
   for (const id of Object.keys(live.db.players)) {
     same(noAt(r.db.players[id].tally), noAt(live.db.players[id].tally));
@@ -358,7 +359,7 @@ test('leave out (v1.8.47): the reads come back as if the hands were never played
   for (const id of ['A', 'V', 'W']) near(res.db.players[id].tally, truth.db.players[id].tally, id + '.');
   // From the reads built at the table (entry times a few seconds off a rebuild's): the counts and the read's accuracy.
   const res2 = await T.dropHands(JSON.parse(JSON.stringify(live.db)), hands, isOut, { setup });
-  const counts = (tl) => { const c = JSON.parse(JSON.stringify(tl)); for (const k of ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent']) c[k] = (c[k] || []).length; return c; };
+  const counts = (tl) => { const c = JSON.parse(JSON.stringify(tl)); for (const k of ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'rvBets']) c[k] = (c[k] || []).length; return c; };
   for (const id of ['A', 'V', 'W']) near(counts(res2.db.players[id].tally), counts(truth.db.players[id].tally), id + '.');
   assert.ok(res2.check < 1e-9, String(res2.check));
   // Reads that saw a hand the log doesn't have (it started and was never played, but shrank the counts): `check` says so.

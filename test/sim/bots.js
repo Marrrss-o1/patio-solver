@@ -181,6 +181,10 @@ function legacyBot(cfg) {
         // Old bots bet (0.5 + 0.3 * uniform) x pot: four equal slices of that range.
         const out = [0.5375, 0.6125, 0.6875, 0.7625].map((f) => ({ t: 'raise', to: Math.round(f * pot), p: pBet / 4 }));
         out.push({ t: 'check', p: 1 - pBet });
+        if (P.bigWeak && P.bigWeak.mult && P.bigWeak.mult[si] != null && P.bigWeak.mult[si] !== 1 && hp < P.bigWeak.cut) {
+          const m = P.bigWeak.mult[si], chk = out[out.length - 1];
+          for (const o of out) if (o.t === 'raise' && v.put + o.to >= P.bigWeak.put * bb) { chk.p += o.p * (1 - m); o.p *= m; }
+        }
         return out;
       }
       const f = toCall / Math.max(1, pot - toCall);
@@ -362,6 +366,12 @@ const HOME_DEFAULT = {
   // after betting or raising the street and getting raised by hero, the continue cut moves by this (he folded 10 of 15 to
   // Marwin's river raises, read 32%).
   tag: null, openShift: null, riverAbsBB: null, sizeTellSt: null, heroRaiseCut: null,
+  // Mark bot 2 (9 Dec, Mark mode part 3; off by default). bigWeak { put, cut, mult: [flop, turn, river] }: a first bet on
+  // that street that brings the bot's chips in the hand to put big blinds or more is made mult times as often with a hand
+  // that beats under cut of all hands (the rest of those bets become checks). Mark's river first bets with 15bb+ in were
+  // weak hands (under 0.4) 2 times in 74 at a showdown where his read said 0.16; the plain Mark bot's 0.15-0.20 (read
+  // 0.17), since its bets barely depend on strength (betw 0.3).
+  bigWeak: null,
 };
 // BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
 // what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
@@ -518,6 +528,10 @@ function homeBot(params) {
         const out = [{ t: 'raise', to: bb, p: pBet * P.minBet }];
         grid.forEach((s, i) => out.push({ t: 'raise', to: Math.max(bb, Math.round(s * pot)), p: pBet * (1 - P.minBet) * ws[i] }));
         out.push({ t: 'check', p: 1 - pBet });
+        if (P.bigWeak && P.bigWeak.mult && P.bigWeak.mult[si] != null && P.bigWeak.mult[si] !== 1 && hp < P.bigWeak.cut) {
+          const m = P.bigWeak.mult[si], chk = out[out.length - 1];
+          for (const o of out) if (o.t === 'raise' && v.put + o.to >= P.bigWeak.put * bb) { chk.p += o.p * (1 - m); o.p *= m; }
+        }
         return out;
       }
       const f = toCall / Math.max(1, pot - toCall);
