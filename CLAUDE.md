@@ -17,7 +17,8 @@ src/engine.js            The solver (exploitative Monte Carlo + CFR solvers). Pu
                          flopSolve/preflopSolve (cfr loop, showAdd, foldValues, riverExtra) needs the same change
                          there; the "kernels: ... bit-identical" test catches drift for the spots it covers.
                          The manifest allows 'wasm-unsafe-eval' for this.
-src/tracker.js           Socket events -> hand state, opponent tallies, solver input, linked reads. Pure JS, unit-tested.
+src/tracker.js           Socket events -> hand state, opponent tallies, solver input, linked reads, Mark mode's tag.
+                         Pure JS, unit-tested.
 src/userscript-core.js   iPhone/userscript UI + in-page socket hook + Web Worker solver. Since v1.8.51 the computer's full
                          solve on the phone's cores, reads and hand log in the site's IndexedDB, reads files (Known
                          gaps: Phone). The build adds extension/handlog.js and PATIO_VERSION.
@@ -885,6 +886,31 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   seated players, so an account that played one session and left could only be joined once it sat down again (11 Nov:
   Mark played 18 hands as "Mark" on a new account, K98C..., then went back to his usual one; "Who is this?" never asked,
   since that release went in as the session started).
+- Mark mode (v1.8.56; Marwin, 9 Dec: "a thing for specifically playing with him, so everything is custom, and it is turned
+  on when it detects the same account, or when it asks me to link and I link it to this"): settings for Mark alone, each
+  built from his own hands. Plan: https://claude.ai/artifact/9JHChZN6mY6JUTAfaG5iH8; the analysis it builds on:
+  analysis/2026-12-08-mark.md.
+  - The tag lives in the reads, never in the code (the repo is public: no account ids): `db.profiles.mark` { ids
+    {id: time}, by 'auto' / 'hand', at, off }. `profileOf(id)` is 'mark' for every id in a read group (`groupOf`) that
+    holds a tagged id, unless off. So linking an account to his read (the "Same player as the older read?" and "Who is
+    this?" questions, or Link reads) turns it on for that account, and splitting one off turns it off for it
+    (`markFollowLink`, `markFollowSplit`; splitting off the group's oldest id leaves the rest tagged). Reads files and
+    the site backup carry it (every db key but history); Import's rebuild keeps it.
+  - First start (`seedMark`, at panel start and each new hand while nothing is decided): the read group with the most
+    hands, 100 or more, that has used one of Mark's known names (`MARK_SEED.names`, whole names now or before, case
+    ignored: Primechoo, MarkMaodjaoj, MarkMaxMoney, PermPetch, PermPocket, PermPot, MaPokerrk, Mark) and doesn't hold hero
+    is tagged 'auto', and the panel says so for two hands. Decided once: a profile that exists, even off or moved, is
+    never seeded again. Rebuilds (rebuildReads, dropHands) never seed (`tracker.markSeed = false`).
+  - Link reads: "Mark mode on / off: <his accounts>" with Turn off / Turn on (`setMarkOn`), and "This is Mark" on each
+    account row (`setMark(id, 'hand')`, which moves the tag to that player's group; hero's account and accounts with no
+    read are refused). "Mark mode" badges sit on his reads row and on advice made in Mark mode.
+  - Engine: solverInput passes `opponents[].profile`; `markModeOf(input)` is on when an opponent is tagged
+    (`input.markMode: false` ignores the tag, an object turns parts on or off over `MARK_MODE.parts`). The result
+    carries `markMode` { parts } (null when off) and `opponents[].profile`; the hand log keeps `advice.markMode` {on,
+    parts}, the reads' `profile` and the player's `markMode`. No parts yet, so the advice is bit-identical with the tag
+    on or off (test "Mark mode: with no part in, the advice is identical"). Each part will be its own switch in `MARK_MODE.parts`, fitted on
+    Mark's hands only, in on its own simulator win (a Mark bot fitted to his hands; plain v16r not below -1 SE) with
+    Marwin's OK. `MARK=1 npm run test:extension` / `test:mobile` tap "This is Mark", check the badges, then turn it off.
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

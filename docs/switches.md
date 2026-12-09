@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56). Update a row
 when its switch changes.
 
 Columns:
@@ -93,6 +93,12 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | `flopSolver` | off | | sim 4-handed -39.4 ± 16.7; heads-up +1.0 ± 28.8 |
 | `lookahead`, `lookaheadChecked` | on | lookaheadChecked v1.7.9 | lines by what each player did (v1.7.0) +27 ± 15 4-handed; checked lines about +9 ± 10 |
 | `blueprint` | off | | sim 3-handed -9.6 ± 18.9, 4-handed -25.5 ± 13.7 |
+
+## Per player
+
+| switch | default | since | decided on | would change it |
+| --- | --- | --- | --- | --- |
+| `markMode` (Mark mode: settings for Mark alone, on when an opponent's read is tagged as his, `opponents[].profile` 'mark'; an object switches parts on or off, false ignores the tag) | on, no parts yet (`MARK_MODE.parts` empty, so the advice is identical) | v1.8.56 | Marwin, 9 Dec: a profile custom to Mark, on for his account and any account linked to it; each part goes in on its own sim win | each part's own evidence (CLAUDE.md, Mark mode) |
 
 ## Not built
 

@@ -110,6 +110,51 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     const joined = await text();
     console.log(/Reads joined/.test(joined) && !/Who is this/.test(joined) ? 'WHO JOINED' : 'WHO NOT JOINED\n' + joined);
   }
+  // MARK=1: Mark mode (v1.8.56). "This is Mark" in Link reads, the badge in the reads and on the advice of a replayed
+  // hand, then "Turn off".
+  if (process.env.MARK) {
+    const text = () => page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+    const click = (q) => page.evaluate((s) => document.getElementById('patio-solver-host').shadowRoot.querySelector(s).click(), q);
+    const has = (q) => page.evaluate((s) => !!document.getElementById('patio-solver-host').shadowRoot.querySelector(s), q);
+    const badge = (q) => page.evaluate((s) => [...document.getElementById('patio-solver-host').shadowRoot.querySelectorAll(s)].some((b) => /Mark mode/.test(b.textContent)), q);
+    const snap0 = msgs.find((m) => m.snap).snap;
+    const heroP = snap0.players.find((p) => p.authUserId === snap0.heroAuthId);
+    const opp = snap0.players.find((p) => p.authUserId !== snap0.heroAuthId).authUserId;
+    const open = await page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.bd').style.display !== 'none');
+    if (!open) await click('[data-a="toggle"]');
+    await page.waitForTimeout(200);
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    console.log('--- Mark mode ---');
+    console.log(/nobody is tagged as Mark yet/.test(await text()) && await has(`[data-a="markSet"][data-id="${opp}"]`) ? 'MARK OFFERED' : 'MARK NOT OFFERED\n' + await text());
+    await click(`[data-a="markSet"][data-id="${opp}"]`);
+    await page.waitForTimeout(200);
+    const on = await text();
+    console.log(/Mark mode on:/.test(on) && await has('[data-a="markOff"]') ? 'MARK ON: ' + on.split('\n').find((l) => /Mark mode on:/.test(l)) : 'MARK NOT ON\n' + on);
+    await page.screenshot({ path: path.join(out, 'mobile_mark_links.png') });
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    for (const m of msgs) {
+      if (m.ev === 'hook:attached') continue;
+      await page.evaluate(m => { GameManager.state.players = m.snap.players; __L.forEach(f => f(m.ev, m.data)); }, m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? 300 : 30);
+      if (m.ev === 'game:player_turn_started' && m.data && m.data.playerID === heroP.id) {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && await page.evaluate(() => /Thinking/.test(document.getElementById('patio-solver-host').shadowRoot.querySelector('.bar').innerText))) await page.waitForTimeout(100);
+        break;
+      }
+    }
+    if (await page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.bd').style.display === 'none')) await click('[data-a="toggle"]');
+    await page.waitForTimeout(200);
+    console.log(await badge('.opp .badge') ? 'MARK BADGE IN READS' : 'NO MARK BADGE IN READS');
+    console.log(await badge('.badge') && /Mark mode/.test(await page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.bar').innerText)) ? 'MARK BADGE ON ADVICE' : 'NO MARK BADGE ON ADVICE');
+    await page.screenshot({ path: path.join(out, 'mobile_mark.png') });
+    await click('[data-a="links"]');
+    await page.waitForTimeout(200);
+    await click('[data-a="markOff"]');
+    await page.waitForTimeout(200);
+    console.log(/Mark mode off:/.test(await text()) && !(await badge('.opp .badge')) ? 'MARK OFF' : 'MARK NOT OFF\n' + await text());
+  }
   // FILES=1 (v1.8.51): Export reads and the hand log as files, Import a reads file from "the computer" (Replace), the
   // reads and log kept in IndexedDB over a reload, and an older version's reads moved over from localStorage.
   if (process.env.FILES) {
