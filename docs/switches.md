@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57). Update a row
 when its switch changes.
 
 Columns:
@@ -99,6 +99,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | switch | default | since | decided on | would change it |
 | --- | --- | --- | --- | --- |
 | `markMode` (Mark mode: settings for Mark alone, on when an opponent's read is tagged as his, `opponents[].profile` 'mark'; an object switches parts on or off, false ignores the tag) | on, no parts yet (`MARK_MODE.parts` empty, so the advice is identical) | v1.8.56 | Marwin, 9 Dec: a profile custom to Mark, on for his account and any account linked to it; each part goes in on its own sim win | each part's own evidence (CLAUDE.md, Mark mode) |
+| `markMode.riverAnswer` (Mark mode part 1: his answers to hero's heads-up river bets without RIVER_MADE_CALL's floor, under the no-bluff guard `MARK_RIVER.guard` 0.5) | off | v1.8.57 | logs: his 118 heads-up river bets -84.9 -> -80.6 nats (1-8 Dec -27.0 -> -21.5, 25bb+ -23.0 -> -18.5); 7 of 242 logged picks change, none adds a bet; sim PENDING (Mark bot above +1 SE, plain v16r not below -1 SE) | the sim result; his folds to big river bets going back to his read (the floor fitted him to 11 Nov) |
 
 ## Not built
 

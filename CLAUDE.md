@@ -906,11 +906,35 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     read are refused). "Mark mode" badges sit on his reads row and on advice made in Mark mode.
   - Engine: solverInput passes `opponents[].profile`; `markModeOf(input)` is on when an opponent is tagged
     (`input.markMode: false` ignores the tag, an object turns parts on or off over `MARK_MODE.parts`). The result
-    carries `markMode` { parts } (null when off) and `opponents[].profile`; the hand log keeps `advice.markMode` {on,
-    parts}, the reads' `profile` and the player's `markMode`. No parts yet, so the advice is bit-identical with the tag
-    on or off (test "Mark mode: with no part in, the advice is identical"). Each part will be its own switch in `MARK_MODE.parts`, fitted on
-    Mark's hands only, in on its own simulator win (a Mark bot fitted to his hands; plain v16r not below -1 SE) with
-    Marwin's OK. `MARK=1 npm run test:extension` / `test:mobile` tap "This is Mark", check the badges, then turn it off.
+    carries `markMode` { parts, used } (null when off; `used` says what a part did on this decision) and
+    `opponents[].profile`; the hand log keeps `advice.markMode` {on, parts, used}, the reads' `profile` and the player's
+    `markMode`. With every part off (the default) the advice is bit-identical with the tag on or off (test "Mark mode:
+    with no part in, the advice is identical"). Each part is its own switch in `MARK_MODE.parts`, fitted on Mark's hands
+    only, in on its own simulator win (the Mark bot, test/sim/README.md "Mark bot, v16r-mark", tables pooled above +1 SE;
+    plain v16r with the old Mark bot tagged not below -1 SE) with Marwin's OK. `MARK=1 npm run test:extension` /
+    `test:mobile` tap "This is Mark", check the badges, then turn it off.
+  - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, off; `input.markMode: { riverAnswer: true }` turns it on):
+    at hero's heads-up river decisions with nothing to call against Mark, the river solver reads his answer to hero's
+    bet without RIVER_MADE_CALL's floor (made hands no longer call whatever his read says). No-bluff guard
+    (`MARK_RIVER.guard` 0.5; Marwin, 3 Dec: no more river bluffs): when that solve plays a bet or raise 10%+ of the time
+    with hero's equity against his range under 0.5 (`rangeShare`), the advice is main's solve (`used.riverAnswer`
+    'guard', else 'on', with `used.eq`). So the part can only turn bets into checks or change their size where hero is
+    ahead of his range; main's own bluffs stay as they are. Multiway rivers, the turn solver's river subgames and the
+    lookahead keep the floor.
+    - Why (analysis/2026-12-08-mark.md; scripts/2026-12-09-markmode/p1score.js): since 21 Nov the floor made 72% of his
+      range call hero's 25bb+ river bets, and 31% did (n 16). Over his 118 heads-up river bets with nothing to call
+      (frozen captures re-solved on main with and without the floor) the read without the floor scores -80.6 nats
+      against -84.9 (predicted fold 0.37 / 0.32, done 0.37); 1-8 Dec -21.5 against -27.0 (done 0.69); 25bb+ -18.5
+      against -23.0; under 8bb -36.6 against -36.1; to 11 Nov -39.1 against -37.6 (the floor fitted him then). A bet-size
+      term on top (his own fold by bet size in big blinds) added nothing (within 1 nat), so it was left out.
+    - Log replay (scripts/2026-12-09-markmode/: caprv.js, solvep1.js, p1an.js; all 351 heads-up river decisions against
+      him, frozen captures, computer budget, mix off): 7 of the 242 with nothing to call change pick, none of the 109
+      facing a bet; the guard kept main's solve at 44. Two pot-size bets become checks (#977, trips 48bb into 48bb: he had a pair
+      of kings and called Marwin's 20bb; #3294, KJo's 49bb, 8 Dec #123: he had fours full and called) and five get
+      smaller (#479 60bb -> 20bb, he had two pair; #2316 32bb -> 21bb, he had a full house and raised; #997 16 -> 8bb,
+      he had a flush and raised; #1288 66 -> 43.5bb; #2655 10 -> 3.5bb, he folded).
+    - Simulator: PENDING (sims/2026-12-09-markriver/, CHUNKS.md; rule set before the runs: Mark-bot tables pooled above
+      +1 SE, plain v16r not below -1 SE).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

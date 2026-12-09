@@ -436,6 +436,9 @@ bots, seed and block size), so a third arm can be added later without replaying 
   3.5-5bb opens 0.03 against 0.13), the shape of his bet sizes (his turn bets are 45-85% of the pot 0.51-0.67 of the
   time, the bot spreads them wider), his shown strength in big pots (0.80 of the read's range at 50bb+, the bot 0.68,
   as for every bot set), the TD and result rows (hero 3.9 bb a hand simulated against 0.84 at the table).
+  The old Mark bot on the same hands (v16r's f4, seeds 13202-13205, bot/tcv.txt): 54 rows off. It folds 0.36 to
+  Marwin's 25bb+ river bets (Mark 0.67, the new bot 0.72) and bets first to act heads-up 0.11 on the flop and 0.22 on
+  the turn (Mark 0.53 and 0.53, the new bot 0.51 and 0.49).
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that

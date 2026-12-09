@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.56
+// @version      1.8.57
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1376,6 +1376,23 @@ function ENGINE() {
     return q;
   }
 
+  // Hero's showdown share against a range W on the river: the weight of the hands hero beats plus half the ties, over
+  // the weight of the hands that share no card with hero or the board (hs: strengths[5].hs, higher is stronger).
+  function rangeShare(heroCombo, W, board, hs) {
+    const used = new Uint8Array(52);
+    for (const c of board) used[c] = 1;
+    used[COMBO_HI[heroCombo]] = 1; used[COMBO_LO[heroCombo]] = 1;
+    const me = hs[heroCombo];
+    let tot = 0, got = 0;
+    for (let k = 0; k < NUM_COMBOS; k++) {
+      const w = W[k];
+      if (!(w > 0) || used[COMBO_HI[k]] || used[COMBO_LO[k]]) continue;
+      tot += w;
+      if (hs[k] < me) got += w; else if (hs[k] === me) got += w / 2;
+    }
+    return tot > 0 ? got / tot : 0.5;
+  }
+
   function sigmoid(x) {
     return 1 / (1 + Math.exp(-x));
   }
@@ -1732,7 +1749,15 @@ function ENGINE() {
   // `parts`, on only once his logged hands and the simulator back it; none is in yet, so Mark mode changes no advice.
   // input.markMode: false ignores the tag; an object replaces parts' switches. The result's markMode says when it was on
   // and which parts shaped the advice.
-  const MARK_MODE = { parts: {} };
+  // Parts (each off until the simulator and Marwin back it):
+  // - riverAnswer (part 1, v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
+  //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
+  //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
+  //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
+  //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
+  //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
+  const MARK_MODE = { parts: { riverAnswer: false } };
+  const MARK_RIVER = { guard: 0.5 };
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
     const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
@@ -6302,6 +6327,8 @@ function ENGINE() {
     const BRC = input.betRecent === false ? null : Object.assign({}, BET_RECENT, input.betRecent && typeof input.betRecent === 'object' ? input.betRecent : {});
     // Mark mode (MARK_MODE): null unless an opponent carries the Mark tag and input.markMode isn't false.
     const MM = markModeOf(input);
+    // Which Mark mode parts shaped this advice, and how (result.markMode.used).
+    const markUse = {};
     const PRon = input.pfRecent === true || (!!input.pfRecent && typeof input.pfRecent === 'object');
     const PRC = input.pfRecent === false ? null : Object.assign({}, PF_RECENT, input.pfRecent && typeof input.pfRecent === 'object' ? input.pfRecent : {});
     const opps = input.opponents.map((o) => {
@@ -7263,10 +7290,11 @@ function ENGINE() {
       const o = opps[0], oi = input.opponents[0];
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call', turn: 'call' }, input.heroActions || {});
-      solved = riverSolve({ raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
+      const oppW = buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+      const rcfg = { raisePrice: input.raisePrice !== false, allinRaise: input.riverAllinRaise !== false,
         board, heroCombo, strengths: strengths[5], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
-        oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
+        oppW,
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
         aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
@@ -7274,7 +7302,15 @@ function ENGINE() {
         // Hero checks first: the player's own check-bet tilt shapes their bets after the check (CHECK_BET_TILT.tree, off).
         checkBet: cbt && cbt.tree && toCall <= 0 && o.pending ? checkBetLearned(oi.tally && oi.tally.shows, cbt).tilt : 0,
         iterations: input.riverIterations,
-      });
+      };
+      // Mark mode's river answers (MARK_MODE.parts.riverAnswer): no made-hand floor for him, under the no-bluff guard.
+      if (MM && MM.parts.riverAnswer && oi.profile === 'mark' && toCall <= 0 && RMC > 0) {
+        solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 }));
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
+        if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
+        if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
     }
@@ -7761,7 +7797,7 @@ function ENGINE() {
         street, streetName, pot, potWin, toCall, stack, bigBlind, realize, inPosition, lookahead,
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
-        markMode: MM ? { parts: MM.on.slice() } : null,
+        markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -7912,7 +7948,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, markModeOf, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -9569,7 +9605,7 @@ ENGINE();
         if (r.quick) a.quick = true;
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
-        if (r.markMode) a.markMode = { on: true, parts: (r.markMode.parts || []).slice() };
+        if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
@@ -10444,7 +10480,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.56";
+var PATIO_VERSION = "1.8.57";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
