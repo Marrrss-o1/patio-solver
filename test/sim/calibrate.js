@@ -3,7 +3,11 @@
 //   node test/sim/calibrate.js <export.json> [more.json ...] [--rounds 14] [--hands 8000] [--players 4]
 //        [--min-hands 15] [--out test/sim/profiles.json] [--names names.json] [--fixed '{"sizeTell":-0.6}']
 //        [--workers 4] [--init <profiles of the same logs>] [--fit-raised] [--fit-husize] [--fit-betw] [--fit-pot]
+//        [--only <name>] [--from <ISO time>]
 //
+// --only <name> (Mark mode, v1.8.56): one player's bot from that player's hands alone. Only that name is profiled, so
+// `pool` is the same player and every pooled fit (sizing, calling softness, fold by size, ...) comes from their own
+// hands too; f1 and pool sit at the table with the hero bot (use --players 3). --from keeps hands from that time on.
 // Each friend with enough hands becomes a profile f1, f2, ... (most hands first) plus `pool` (everyone together).
 // Targets are the friend's numbers from profile.js, shrunk toward the pool by sample size. The bots then play
 // 4-handed tables (a baseline player in the fourth seat, rotating lineups) and every round each parameter moves
@@ -63,9 +67,12 @@ const seenT = new Set();
 // Hands in test/exclude-hands.json (deliberate chip dumps, sessions not played for real) and hands an export marks
 // `excluded` are left out, as in loadHands.
 const DROP = require('../merge-logs.js').excluder();
+const FROM = opt('from', null) ? Date.parse(opt('from', null)) : null;
+const ONLY = opt('only', null);
 const entries = files.flatMap((f) => JSON.parse(fs.readFileSync(f, 'utf8'))).filter((h) => (h.t == null || !seenT.has(h.t)) && (seenT.add(h.t), true))
-  .filter((h) => !DROP(h));
+  .filter((h) => !DROP(h)).filter((h) => FROM == null || (h.t != null && h.t >= FROM));
 const tallies = prof.profileEntries(entries);
+if (ONLY) for (const k of Object.keys(tallies)) if (k !== ONLY) delete tallies[k];
 const names = Object.keys(tallies).filter((n) => tallies[n].hands >= MIN_HANDS).sort((a, b) => tallies[b].hands - tallies[a].hands);
 const pool = prof.summarize(prof.mergeTallies(Object.values(tallies)));
 const real = {};
@@ -333,7 +340,8 @@ const out = {};
 for (const id of ids) {
   const p = params[id];
   const rp = {};
-  for (const [k, v] of Object.entries(p)) rp[k] = Array.isArray(v) ? v.map(r3) : r3(v);
+  // Nested parameters (cutShift, pfContShiftN, ... from --fixed) are written as they are; r3 would make them null.
+  for (const [k, v] of Object.entries(p)) rp[k] = Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? clone(x) : r3(x))) : v && typeof v === 'object' ? clone(v) : r3(v);
   const meas = {};
   const tgt = {};
   for (const [k] of STATS) { tgt[k] = r3(targets[id][k]); meas[k] = last[id] ? r3(statVal(last[id], k)) : null; }

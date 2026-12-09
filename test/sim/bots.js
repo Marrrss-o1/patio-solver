@@ -351,12 +351,24 @@ const HOME_DEFAULT = {
   // bigger there than on the flop and turn (+0.23 to +0.63, pot-adjusted), the bots not at all, so one river offset for
   // every bot: v16r has [0, 0, 0.55] (0.55 to move the bots' log size by about 0.3, since the size grid is capped).
   sizeSt: null,
+  // Mark bot (9 Dec, Mark mode; all off by default). tag: a label written on this bot's BOT_DUMP lines, so the fit can pick
+  // one player's decisions (test/sim/fit-v14.js --mark). openShift { first | hero | others: { hu | mw: [flop, turn,
+  // river] } }: checked to (nobody has bet the street), the log-odds of betting move by this when nobody has acted on the
+  // street yet (first), when hero has checked (hero), or when only others have (others); Mark bet the turn 10% after
+  // Marwin's strong turn checks (read 42%) and 51-60% first to act. riverAbsBB [under 8bb, 8-25bb, 25bb+]: the
+  // heroRiverAbs threshold also moves by the size of hero's river bet in big blinds (Mark since 21 Nov folds all but
+  // strong hands to 25bb+ river bets and calls small ones light). sizeTellSt [flop, turn, river]: sizeTell by street
+  // (null keeps sizeTell; his 15bb+ river bets were weak 1 time in 30 at showdown). heroRaiseCut [flop, turn, river]:
+  // after betting or raising the street and getting raised by hero, the continue cut moves by this (he folded 10 of 15 to
+  // Marwin's river raises, read 32%).
+  tag: null, openShift: null, riverAbsBB: null, sizeTellSt: null, heroRaiseCut: null,
 };
 // BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
 // what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
 const BOT_DUMP = process.env.BOT_DUMP || null;
 const dump = (o) => { if (BOT_DUMP) require('fs').appendFileSync(BOT_DUMP, JSON.stringify(o) + '\n'); };
 const sizeBucket = (f) => (f < 0.45 ? 0 : f < 0.85 ? 1 : 2);
+const bbBucket = (b) => (b < 8 ? 0 : b < 25 ? 1 : 2);
 const pfBucket = (toBB) => (toBB <= 2.5 ? 0 : toBB <= 3.5 ? 1 : toBB <= 5 ? 2 : toBB <= 8 ? 3 : 4);
 const SIZES = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5];
 // With a wide spread (sizeSd above 0.45, as the real friends bet) the grid reaches tiny bets and 2x overbets too.
@@ -441,7 +453,7 @@ function homeBot(params) {
         // 60% to a 4-bet to 60bb; the friends who had re-raised folded 1 of 9 above 30bb).
         if (P.rrStick > 0 && v.seq.pre.includes('3bet')) pCont = Math.max(pCont, P.rrStick);
         const pRR = Math.min(pCont, sig((tbN - pct) / (w * 0.7)));
-        if (BOT_DUMP && v.real && v.raises === 1) dump({ pf: 1, hero: vsHero ? 1 : 0, toBB: raiseBB, pb, limpers: v.limpers, pct, w, pCont, tb0: P.threeBet * hrr, cont, J, n: v.n });
+        if (BOT_DUMP && v.real && v.raises === 1) dump({ pf: 1, hero: vsHero ? 1 : 0, toBB: raiseBB, pb, limpers: v.limpers, pct, w, pCont, tb0: P.threeBet * hrr, cont, J, n: v.n, tag: P.tag || undefined });
         const out = [];
         if (v.raises < 8) {
           const minTo = v.cur + v.lastRaise;
@@ -490,8 +502,15 @@ function homeBot(params) {
         // last bettor): bet leadHu [flop, turn] times as often, every hand alike. Friends lead there 11% / 13% (all logs to
         // 5 Nov), v11 bots 31% / 26%.
         if (P.leadHu && si <= 1 && v.nOpp === 1 && v.prevAgg >= 0 && v.prevAgg !== v.seat && !v.prevAggActed) pBet *= P.leadHu[si];
+        const spot = v.actedNow === 0 ? 'first' : v.heroChecked ? 'hero' : 'others', huO = v.nOpp === 1 ? 'hu' : 'mw';
+        if (P.openShift) {
+          const row = P.openShift[spot] && P.openShift[spot][huO], sh = row ? row[si] || 0 : 0;
+          if (sh) { const q = clamp(pBet, 1e-4, 1 - 1e-4); pBet = sig(Math.log(q / (1 - q)) + sh); }
+        }
+        if (BOT_DUMP && v.real && P.tag) dump({ open: 1, st: v.street, spot, hu: huO === 'hu' ? 1 : 0, p: pBet, tag: P.tag });
         // Bet size: a min-bet sometimes, otherwise around their usual size, bigger when stronger.
-        const target = Math.log(P.betSize) + P.sizeTell * (hp - 0.7) + (P.potSlope ? P.potSlope * (Math.log(Math.max(1, pot / bb)) - Math.log(12)) : 0) +
+        const tell = P.sizeTellSt && P.sizeTellSt[si] != null ? P.sizeTellSt[si] : P.sizeTell;
+        const target = Math.log(P.betSize) + tell * (hp - 0.7) + (P.potSlope ? P.potSlope * (Math.log(Math.max(1, pot / bb)) - Math.log(12)) : 0) +
           (P.sizeSt ? P.sizeSt[si] || 0 : 0);
         const sd = P.sizeSd, grid = sd > 0.45 || P.potSlope ? SIZES_WIDE : SIZES;
         let ws = grid.map((s) => Math.exp(-Math.pow(Math.log(s) - target, 2) / (2 * sd * sd)));
@@ -515,7 +534,10 @@ function homeBot(params) {
       const hpNow = hpOn && v.put + toCall >= P.hpPut * bb;
       if (hpNow) tc += P.hpCall;
       if (P.bigCall && pot >= P.bigPot * bb) tc += P.bigCall;
-      if (P.raisedCut && (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise')) tc += P.raisedCut;
+      const ownAgg = (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise');
+      if (P.raisedCut && ownAgg) tc += P.raisedCut;
+      const raisedByHero = ownAgg && v.raises >= 2 && v.lastAgg === v.heroSeat;
+      if (P.heroRaiseCut && raisedByHero) tc += P.heroRaiseCut[si] || 0;
       if (P.potCall) tc += P.potCall * Math.log(Math.max(2, pot / bb) / 10);
       // v11: the first heads-up answer to hero's flop or turn bet folds more (heroHuCut on the cut). Friends fold to
       // Marwin's heads-up flop and turn bets 46% (n 110), about as the read says, and to each other's 41% (n 187); v10
@@ -556,8 +578,8 @@ function homeBot(params) {
       // friends fold 36% (n 72, all logs to 5 Nov; the made-call read says 36%): weak hands at the top of a weak range
       // fold although the friends call with them as read.
       let abs = null;
-      if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1)) {
-        const shift = P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0;
+      if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1) && !(P.heroRaiseCut && raisedByHero)) {
+        const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
         abs = sig((hp - P.heroRiverAbs - shift) / (P.heroRiverW || 0.02));
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
       }
@@ -565,9 +587,9 @@ function homeBot(params) {
       const pRv = v.raises < 4 ? Math.min(pCont, reR * P.raiseProb * sig((hpC - (P.raise[si] + P.mw * k)) / (P.w * 0.6))) : 0;
       const pRb = v.raises < 3 ? reR * P.bluffRaise * (strongDraw ? 2 : air ? 1 : 0.5) : 0;
       const pRaise = pRv + (1 - pCont) * pRb;
-      if (BOT_DUMP && v.real && first) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
-        abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
-        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0 });
+      if (BOT_DUMP && v.real && (first || (P.tag && raisedByHero))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
+        abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
+        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1 });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];
       // Raise sizes: min-raises, all-ins and bigger raises in the friends' mix (the old bots: always raiseX).

@@ -3689,5 +3689,55 @@ test('Mark mode: with no part in, the advice is identical with and without the t
   assert.deepStrictEqual(t.hand.advice[0].reads.map((r) => r.profile), ['mark', undefined]);
 });
 
+test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet his read without the made-hand floor, never adding a bluff', () => {
+  // The riverMadeCall test's spot: a player who check-called the flop and the turn and checks the river to hero.
+  const spot = (hero, profile, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile }],
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
+  const on = { markMode: { riverAnswer: true } };
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
+  // Off by default: the tag alone changes nothing (MARK_MODE.parts.riverAnswer false).
+  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, false);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark'))), evs(E.analyzeSync(spot('Ah Ad'))));
+  // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
+  const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
+  assert.deepStrictEqual(evs(v), evs(vOff));
+  assert.ok(v.ranked[0].foldP > vMain.ranked[0].foldP + 0.05, `${vMain.ranked[0].foldP} -> ${v.ranked[0].foldP}`);
+  assert.deepStrictEqual(v.markMode, { parts: ['riverAnswer'], used: { riverAnswer: 'on', eq: v.markMode.used.eq } });
+  assert.ok(v.markMode.used.eq > 0.95);
+  // Top pair: the pot-size bet main makes is a check now (his made hands fold to it).
+  const kq = E.analyzeSync(spot('Ks Qs', 'mark', on));
+  assert.strictEqual(E.analyzeSync(spot('Ks Qs')).best.kind, 'bet');
+  assert.strictEqual(kq.best.kind, 'check');
+  // Air: without the floor he folds more, so the solve would bluff more; the guard keeps main's solve (no bluff added).
+  for (const h of ['Qs Js', '6d 5d']) {
+    const a = E.analyzeSync(spot(h, 'mark', on)), m = E.analyzeSync(spot(h)), o = E.analyzeSync(spot(h, undefined, { riverMadeCall: false }));
+    assert.ok(o.ranked[0].ev > m.ranked[0].ev + 20, `${h}: the floorless solve bluffs for more`);
+    assert.deepStrictEqual(evs(a), evs(m), h);
+    assert.strictEqual(a.markMode.used.riverAnswer, 'guard');
+    assert.ok(a.markMode.used.eq < E.MARK_RIVER.guard);
+  }
+  // Facing his bet, against anyone else, or with Mark mode off: identical to main, and nothing used.
+  const facing = (profile, extra) => E.analyzeSync(riverSpot('Qs Js', Object.assign({ seed: 5, heroPotTilt: false,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'check', river: 'bet' }, sizes: { river: 0.6 }, profile }] }, extra)));
+  const f = facing('mark', on);
+  assert.deepStrictEqual(evs(f), evs(facing()));
+  assert.deepStrictEqual(f.markMode, { parts: ['riverAnswer'] });
+  const other = E.analyzeSync(spot('Ks Qs', undefined, on));
+  assert.deepStrictEqual(evs(other), evs(E.analyzeSync(spot('Ks Qs'))));
+  assert.strictEqual(other.markMode, null);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', 'mark', { markMode: false }))), evs(E.analyzeSync(spot('Ks Qs'))));
+  // Multiway rivers are unchanged (the part is heads-up only).
+  const mw = (profile, extra) => E.analyzeSync(Object.assign(spot('Ks Qs', profile, extra), { iterations: 1500 }, {
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile },
+      { name: 'W', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }] }));
+  assert.deepStrictEqual(evs(mw('mark', on)), evs(mw()));
+  // The hand log's advice says what the part did.
+  const t = new T({ players: {} });
+  t.hand = { board: [], finished: false };
+  t.noteAdvice('Check', 0, kq);
+  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer'], used: { riverAnswer: 'on', eq: kq.markMode.used.eq } });
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log('\nAll tests passed');

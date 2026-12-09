@@ -16,6 +16,8 @@
 //   --bot-params JSON  overrides for every friend profile's bot parameters (friends, home:<id>), e.g.
 //                      '{"sizeTell":-0.6}' (bigger bets with weaker hands, as in the logs; see bots.js)
 //   --bb CHIPS         big blind in chips (default 2, like the real lobby; small blind is half)
+//   --mark ID          Mark mode (v1.8.56): every seat played by profile ID (home:ID, or an exploiter on @home:ID) is
+//                      tagged as Mark in hero's reads, as the panel tags his accounts, so the solver gets his profile
 // What is measured
 //   --agent X          solver (default) | baseline | bot:<spec>
 //   --a-opts JSON      extra analyzeSync input for A, e.g. '{"preflopSolver":false}'
@@ -144,6 +146,7 @@ function buildConfig(args) {
     seatStacks: args['seat-stacks'] ? String(args['seat-stacks']).split(',').map((x) => (x === '' ? 0 : Math.round(+x * bb))) : null,
     tag: args.tag || null, quiet: !!args.quiet, variants, profiles: loadProfiles(args['bot-params'] ? JSON.parse(args['bot-params']) : null),
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
+    mark: args.mark ? String(args.mark) : null,
   };
 }
 
@@ -153,7 +156,8 @@ function lineup(cfg, block) {
   const s = cfg.bots;
   if (s === 'mixed') return Array.from({ length: k }, (_, i) => MIX[i % MIX.length]);
   if (s === 'friends') {
-    const ids = Object.keys(cfg.profiles).filter((id) => id !== 'pool' && id !== 'hero');
+    // --mark: Mark's profile sits in its own seat (home:<id> in the list), never in the friends' rotation too.
+    const ids = Object.keys(cfg.profiles).filter((id) => id !== 'pool' && id !== 'hero' && id !== cfg.mark);
     if (!ids.length) return Array.from({ length: k }, () => 'home');
     const order = ids.map((id, i) => [keyed(cfg.seed, block, i, 5150), id]).sort((x, y) => x[0] - y[0]).map((x) => 'home:' + x[1]);
     return Array.from({ length: k }, (_, i) => order[i % order.length]);
@@ -190,6 +194,13 @@ function playBlock(cfg, block) {
     ? solverAgent({ src: cfg.solverBots[s].src, iters: cfg.iters, riverIters: cfg.riverIters, budget: cfg.budget, blueprint: '' }) : shared[j])));
   const watchersOf = (set) => set.map((b, j) => (b.onEvent ? { seat: j + 1, onEvent: (ev, data, snapFn) => b.onEvent(ev, data, snapFn) } : null)).filter(Boolean);
   const heroes = cfg.variants.map((v) => makeHero(v, cfg));
+  // --mark: the seats Mark's profile plays (seat j + 1 is account 'P' + (j + 1) in game.js) carry the Mark tag in each
+  // hero's reads from the start of the block, as on the panel. Trackers without Mark mode ignore it.
+  if (cfg.mark) {
+    const ids = {};
+    specs.forEach((s, j) => { if (s === 'home:' + cfg.mark || String(s).endsWith('@home:' + cfg.mark)) ids['P' + (j + 1)] = 0; });
+    if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = { mark: { ids, by: 'hand', at: 0 } };
+  }
   const stacks = new Array(n).fill(cfg.stack);
   if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) stacks[i + 1] = x; });
   const deal = (d, rot, salt) => {
@@ -328,6 +339,7 @@ function blockKey(cfg) {
   if (cfg.budget) k.push({ budget: cfg.budget, settings: require('./agents.js').BUDGETS[cfg.budget] });
   if (process.env.BOTCLIFF === '0') k.push('noBotCliff');
   if (cfg.seatStacks) k.push({ seatStacks: cfg.seatStacks });
+  if (cfg.mark) k.push({ mark: cfg.mark });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));
   return crypto.createHash('sha1').update(JSON.stringify(k)).digest('hex').slice(0, 16);
