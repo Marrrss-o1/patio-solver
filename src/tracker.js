@@ -945,7 +945,9 @@
             const t = r.tally;
             if (!t.mwFolds) t.mwFolds = [];
             const ck = p.seq[key].length >= 2 && p.seq[key][0] === 'check';
-            t.mwFolds.push({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k, at: this.now() });
+            // b: the bet in big blinds (MW_BET_SLOPE.chip), since v1.8.63.
+            t.mwFolds.push(Object.assign({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k },
+              h.bigBlind > 0 ? { b: Math.round((facing / h.bigBlind) * 10) / 10 } : {}, { at: this.now() }));
             if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
           }
           if (kind !== 'fold') mo.stayed = true;
@@ -1426,11 +1428,52 @@
                   ck: mine.some((y) => y.st === st && y.act === 'check') ? 1 : 0,
                   ag: mine.some((y) => y.st !== 'pre' && (y.act === 'bet' || y.act === 'raise')) ? 1 : 0,
                   rr: mine.some((y) => y.st === 'pre' && /^\dbet$/.test(y.act)) ? 1 : 0, k,
-                }, e.t > 0 ? { at: e.t } : {}));
+                }, e.bigBlind > 0 ? { b: Math.round((bet.amt / e.bigBlind) * 10) / 10 } : {}, e.t > 0 ? { at: e.t } : {}));
                 if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
                 n++;
               }
             }
+            if (x.act !== 'fold') break;
+          }
+        }
+      }
+      return n;
+    }
+
+    // The bet in big blinds (`b`, MW_BET_SLOPE.chip) on first answers to hero's multiway bets stored before v1.8.63
+    // (tally.mwFolds): each stored hand's answers, found as tagMwFolds finds them, set `b` on the player's own entry of
+    // that hand (same street, size, answer and opponents, recorded while the hand ran). Entries no stored hand covers keep
+    // none (the engine counts them at the full shift, as before). Meant to run once. Returns how many were filled in.
+    tagMwChips(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && e.bigBlind > 0 && e.t > 0).sort((a, b) => a.t - b.t);
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        for (const st of ['flop', 'turn', 'river']) {
+          const i = log.findIndex((x) => x.st === st && x.hero && x.act === 'bet');
+          if (i < 0) continue;
+          const bet = log[i];
+          const folded = new Set(log.slice(0, i).filter((x) => x.act === 'fold').map((x) => x.who));
+          const k = e.players.filter((p) => p && !p.hero && !folded.has(p.name)).length;
+          if (k < 2 || !(bet.pot > 0)) continue;
+          const f = Math.round((bet.amt / bet.pot) * 1000) / 1000;
+          if (!(f >= 0.3)) continue;
+          for (const x of log.slice(i + 1)) {
+            if (x.st !== st || x.hero) break;
+            if (x.act !== 'fold' && x.act !== 'call' && x.act !== 'raise') break;
+            const id = idFor(x.who, e.t, e.raw);
+            const t = id && this.db.players[id] && this.db.players[id].tally;
+            const y = x.act === 'fold' ? 1 : 0, sn = { flop: 3, turn: 4, river: 5 }[st];
+            const m = t && Array.isArray(t.mwFolds) ? t.mwFolds.find((a) => a && a.b == null && a.n === sn && a.y === y && a.k === k && Math.abs(a.f - f) < 0.0015 && a.at >= e.t - 5e3 && a.at <= e.t + 18e5) : null;
+            if (m) { m.b = Math.round((bet.amt / e.bigBlind) * 10) / 10; n++; }
             if (x.act !== 'fold') break;
           }
         }

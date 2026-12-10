@@ -1179,7 +1179,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -1193,6 +1193,7 @@ function slim(r) {
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
       if (!d.ctTagged) { tracker.tagChkTo(hands); d.ctTagged = 1; }
       if (!d.rvTagged) { tracker.tagRvBets(hands); d.rvTagged = 1; }
+      if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
       saveDb(true);
     });
   }
