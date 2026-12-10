@@ -59,6 +59,9 @@ const OUT = opt('out', path.join(__dirname, 'profiles.json'));
 const NAMES_OUT = opt('names', null);
 // --fixed '{"sizeTell":-0.6}': friend parameters held at these values (not fitted), e.g. sizeTell from the shown bets.
 const FIXED = JSON.parse(opt('fixed', '{}'));
+// --fixed-by <file.json> (v17r): parameters held per player, { name | 'pool': {...} }, on top of --fixed (e.g. sbPlay, the
+// small blind's play in unraised pots, from each player's own hands).
+const FIXED_BY = opt('fixed-by', null) ? JSON.parse(fs.readFileSync(opt('fixed-by', null), 'utf8')) : {};
 const BB = 2, STACK = 300;
 
 // ---------- targets ----------
@@ -118,6 +121,7 @@ function targetsFor(s) {
   return t;
 }
 const ids = names.map((_, i) => 'f' + (i + 1)).concat(['pool']);
+const fixedBy = (id) => clone(FIXED_BY[id === 'pool' ? 'pool' : names[ids.indexOf(id)]] || {});
 const targets = {};
 names.forEach((n, i) => { targets[ids[i]] = targetsFor(real[n]); });
 targets.pool = Object.assign({}, poolT);
@@ -200,14 +204,14 @@ for (const id of ids) {
   const p = clone(bots.HOME_DEFAULT);
   p.vpip = t.vpip; p.pfr = t.pfr; p.cont = 1 - t.vsOpenFold; p.threeBet = t.vsOpen3b; p.callBig = t.callBig;
   p.openBB = t.openSize; p.betSize = t.betPct; p.openShove = t.openShove;
-  if (id !== 'hero') { p.callMw = [0, 0, 0]; p.lineBet = [0, 0, 0, 0]; p.callHu = 0; Object.assign(p, FIXED); }
+  if (id !== 'hero') { p.callMw = [0, 0, 0]; p.lineBet = [0, 0, 0, 0]; p.callHu = 0; Object.assign(p, FIXED, fixedBy(id)); }
   params[id] = p;
 }
 // --init <profiles.json>: start from a fit of the same logs (same ids), with the small steps of a late round.
 const INIT = opt('init', null);
 if (INIT) {
   const init = JSON.parse(fs.readFileSync(INIT, 'utf8'));
-  for (const id of ids) if (init[id]) params[id] = Object.assign(clone(bots.HOME_DEFAULT), init[id].params, id !== 'hero' ? FIXED : {});
+  for (const id of ids) if (init[id]) params[id] = Object.assign(clone(bots.HOME_DEFAULT), init[id].params, id !== 'hero' ? Object.assign({}, FIXED, fixedBy(id)) : {});
 }
 // [stat, param, index or null, direction, step, lo, hi, mode]
 const CTRL = [
@@ -215,7 +219,7 @@ const CTRL = [
   ['pfr', 'pfr', null, 1, 0.9, 0.01, 0.6],
   ['vsOpenFold', 'cont', null, -1, 0.8, 0.05, 0.97],
   ['vsOpen3b', 'threeBet', null, 1, 0.8, 0.005, 0.5],
-  ['callBig', 'callBig', null, 1, 0.6, 0.05, 0.9],
+  ['callBig', 'callBig', null, 1, 0.6, 0.05, 1.5], // above 1 (v17r): the cliff and the (8bb / call)^0.25 fade keep 20-35bb calls under it
   ['openSize', 'openBB', null, 1, 0.7, 2, 10, 'ratio'],
   ['openShove', 'openShove', null, 1, 0.8, 0, 0.8],
   ['limpFold', 'limpCont', null, -1, 0.9, 0.1, 1.5],
@@ -223,9 +227,9 @@ const CTRL = [
   ['betPct', 'betSize', null, 1, 0.7, 0.15, 1.2, 'ratio'],
 ];
 ['flop', 'turn', 'river'].forEach((st, i) => {
-  CTRL.push([st + 'Bet', 'val', i, -1, 0.7, 0.4, 0.99]);
+  CTRL.push([st + 'Bet', 'val', i, -1, 0.7, 0.15, 0.995]);
   CTRL.push([st + 'Fold', 'call', i, 1, 0.7, 0.05, 0.97]);
-  CTRL.push([st + 'Raise', 'raise', i, -1, 0.5, 0.6, 0.995]);
+  CTRL.push([st + 'Raise', 'raise', i, -1, 0.5, 0.4, 0.999]);
 });
 
 // ---------- simulate and measure ----------
