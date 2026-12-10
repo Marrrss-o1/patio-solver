@@ -214,6 +214,45 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   A capped solve's all-in is less than hero's stack: since v1.8.37 the advice names it a call, a bet of that size or a
   raise (at least 2x the call; `solvedResult`'s `atTable`). Before, the panel said "All-in" for it (an 8 Nov extended
   fuzz: 4 of 6,300 random spots; none of the 190 logged multiway turn and river decisions, so no logged pick changes).
+  All-in players don't answer bets, and made hands call the Monte Carlo's river bets (v1.8.66; 10 Dec evening review,
+  follow-up 4: at #114 KK shoved 22bb as a bluff into a 36bb side pot while rada was all-in for the main pot, read top
+  pair folding like the rest of the checking range, and tawan called with A8). Both on; `input.sidePotHU: false` and
+  `input.mcMadeCall: false` are the v1.8.65 rule.
+  - `sidePotHU`: after the flop an all-in player no longer counts as someone who stayed in the Monte Carlo's answers to
+    hero's bet (decide()). With one player left who can act (a side pot) that player answers with the heads-up read
+    (sc.oppHU), the story shift recentred as heads-up (STORY_CENTRE) and no MW_BET_SLOPE; MW_BET_SLOPE counts only players
+    who can act. Before, the all-in made every answer one after a call (multiway read, fold odds x OVERCALL_FOLD 1.3).
+    Logs (all to 10 Dec, 4,872 first answers to bets after the flop, reads from earlier hands): in side pots (n 25) they
+    folded 0.440; heads-up read 0.473 (log-likelihood -14.7), multiway 0.471 (-15.6), multiway x1.3 0.526 (-16.0); hero's
+    bets there folded 0.375 against 0.559 (n 8).
+  - `mcMadeCall` (with `mcRiverCap`): where the Monte Carlo decides the river (a player all-in with side pots, stacks the
+    multiway river solver can't play, six or more opponents), hero's bets meet RIVER_MADE_CALL's floor as in the river
+    solver: a hand beating 55% of all hands on the board continues. Whether a solver runs is decided from the spot
+    (`riverSolverRuns`), so the workers' Monte Carlo shares count the same deals as the final pass. Hero's bets there stop
+    at the pot, the river solver's biggest size (an all-in only up to that): with made hands calling every size, value
+    bets drifted to 1.5x pot and shoves, sizes the floor was never fitted on (`mcRiverCap: false` keeps them). Logs: the
+    floor fits the friends' answers to hero's river bets about as well as the read alone (heads-up -177.2 against -177.4,
+    n 234; first multiway answers -31.8 against -33.0, n 40; since 5 Nov -22.9 against -21.8, n 28).
+  - Log replay (frozen captures, every decision after the flop with an opponent all-in and every Monte Carlo river
+    decision with nothing to call, 48, live budget, mix off): 8 picks change. #114's river shove and #1404's 189-chip
+    overbet into 126 with AK high (equity 0.10) become checks; #3199 and #3414's checks become value bets (equity 0.49
+    and 0.56, two players); #1193's trips bet 118 becomes all-in 231 (pot 235); #411's 35 into 106 a pot-size bet; on the
+    flop #416 (AQ, top pair) bets all-in instead of the pot and #114's flop (KK on 9s 6s Ah) raises to 43 instead of calling.
+  - Simulator (v18r regulars, `--stack-mix real`, live budget, 24 cloud chunks on commit 79c0694, B both on vs A
+    `{"mcMadeCall":false,"sidePotHU":false}`; rule set before the runs: in only if the tables with short bot seats pool
+    above +1 SE and the table-stack tables not below -1 SE): short seats (3-handed 20bb, 4-handed 15/40bb, 5-handed
+    12/30/60bb, every other seat from the table's stacks) +0.7 ± 5.3, +7.4 ± 3.2, +5.0 ± 4.9, pooled +5.5 ± 2.4 (+2.3 SE,
+    7,200 deals); table stacks 3/4/5-handed +5.4 ± 5.4, +1.5 ± 3.4, -2.5 ± 4.7, pooled +1.2 ± 2.5 (4,800); all six
+    +3.4 ± 1.7. By the first decision where the arms differ (bb/100 of all hands): river bets that become checks +1.4 ± 0.5
+    (floor alone) and +0.8 ± 0.9 (side pots), side-pot flop bets that get bigger +0.7 ± 0.4, drift -0.5 ± 1.1.
+  - It adds value bets, not bluffs: B bets 29 rivers A checked, and the fixes only lower the folds the Monte Carlo reads.
+    Solved again against the players who can act alone (the blocks rerun with a dump), hero's share against them was 0.60
+    to 0.84 in the 22 side pots (mean 0.75; by the cards ahead 13 times, tied once) and 0.41 to 0.70 against two players
+    in the 7 others. Those hands -84.7bb luck-corrected. Watch: thin value bets in side pots, where the player left may be
+    stronger than read.
+  - Overbets with the floor (`mcRiverCap: false`): +0.1 ± 0.3 (10 of 10,800 hands differ), not taken.
+  Files: /mnt/project-files/patio-solver/sims/2026-12-10-sidepot/ (CHUNKS.md, RESULTS.md, pool.js, firstdiff.js, added2.js),
+  scripts/2026-12-10-sidepot/.
 - Lookahead (`makePlan`, `playOut`, `playOutMulti` in engine.js) runs on the flop and turn. Heads-up, either side
   can raise once per street (hero raises with about 80%+ equity against the betting range). Multiway is a betting
   round in seat order (hero first OOP, last IP) with one raise per street; after hero checks with players still to
