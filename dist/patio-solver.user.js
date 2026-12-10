@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.63
+// @version      1.8.64
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1472,8 +1472,9 @@ function ENGINE() {
     // Hero's multiway bets of about half the pot or more, first answers (stats.betOdds, MW_BET_FOLD; this street only).
     const bo = stats.betOdds;
     // MW_BET_SLOPE (bo.shift: the log-odds per ln(min(f, cap) / from)), else MW_BET_FOLD's ramped odds.
+    // MW_BET_SLOPE.chip (bo.chip, bo.potBB): the shift only for bets big in chips (mwChipRamp of the bet in big blinds).
     if (bo && n === bo.street && f > bo.from) p = bo.shift != null
-      ? clamp(oddsScale(p, Math.exp(bo.shift * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
+      ? clamp(oddsScale(p, Math.exp(bo.shift * mwChipRamp(bo.chip, f * bo.potBB) * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
       : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
     return stats.commitOdds != null && stats.commitOdds !== 1 ? clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98) : p;
@@ -1612,9 +1613,15 @@ function ENGINE() {
   // shift for everyone, a constant per-player offset (sd 0.3) loses 1.0. Monte Carlo, the multiway turn and river
   // solvers (heads-up reads in fieldStats' fold list). Only when hero opens the betting. Simulator (live budget, 2 Dec):
   // bots given the friends' habit (bots.js cutFirstK) +27.8 ± 16.3 bb/100, plain v16r -18.6 ± 23.4 (CLAUDE.md).
-  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40 };
-  function mwBetShift(cfg, f, k) {
-    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from));
+  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40, chip: null };
+  // MW_BET_SLOPE.chip [lo, hi] (big blinds): the shift x the bet's ramp in chips, 0 at lo or less, 1 at hi or more, linear in
+  // ln(bet in bb) between (null: 1, the v1.8.63 rule). A stored answer without its bet in bb (tally.mwFolds `b`) counts 1.
+  function mwChipRamp(chip, bb) {
+    if (!chip || !(bb > 0)) return 1;
+    return clamp(Math.log(bb / chip[0]) / Math.log(chip[1] / chip[0]), 0, 1);
+  }
+  function mwBetShift(cfg, f, k, bb) {
+    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from)) * mwChipRamp(cfg.chip, bb);
   }
   // A player's own multiplier on MW_BET_SLOPE's shift: the read's heads-up fold at each of their stored first answers above
   // cfg.from (predictAction, as mwBetOdds), + cfg.pa + shift x (1 + u); u maximizes their answers' likelihood plus the
@@ -1625,7 +1632,7 @@ function ENGINE() {
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
-      const w = mwBetShift(cfg, a.f, a.k || 2);
+      const w = mwBetShift(cfg, a.f, a.k || 2, a.b);
       if (!(w > 0)) continue;
       const pa = predictAction(base, { kind: 'face', n: a.n, frac: a.f, mw: false, checked: a.ck ? true : false, aggLine: !!a.ag, reraised: !!a.rr });
       const p = clamp(pa.fold / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.02, 0.98);
@@ -6552,7 +6559,7 @@ function ENGINE() {
       if (MWBS && statsHU && street >= 3 && !(toCall > 0)) {
         const own = mwBetSlopeOwn(stats, MWBS, o.tally && o.tally.mwFolds);
         const k = input.opponents.length;
-        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult };
+        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult, chip: MWBS.chip || null, potBB: pot / bigBlind };
         stats.mwBet = { mult: own.mult, n: own.n, shift: statsHU.betOdds.shift };
       }
       if (INIT && pending) {
@@ -8092,7 +8099,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -9054,7 +9061,9 @@ ENGINE();
             const t = r.tally;
             if (!t.mwFolds) t.mwFolds = [];
             const ck = p.seq[key].length >= 2 && p.seq[key][0] === 'check';
-            t.mwFolds.push({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k, at: this.now() });
+            // b: the bet in big blinds (MW_BET_SLOPE.chip), since v1.8.64.
+            t.mwFolds.push(Object.assign({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k },
+              h.bigBlind > 0 ? { b: Math.round((facing / h.bigBlind) * 10) / 10 } : {}, { at: this.now() }));
             if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
           }
           if (kind !== 'fold') mo.stayed = true;
@@ -9535,11 +9544,52 @@ ENGINE();
                   ck: mine.some((y) => y.st === st && y.act === 'check') ? 1 : 0,
                   ag: mine.some((y) => y.st !== 'pre' && (y.act === 'bet' || y.act === 'raise')) ? 1 : 0,
                   rr: mine.some((y) => y.st === 'pre' && /^\dbet$/.test(y.act)) ? 1 : 0, k,
-                }, e.t > 0 ? { at: e.t } : {}));
+                }, e.bigBlind > 0 ? { b: Math.round((bet.amt / e.bigBlind) * 10) / 10 } : {}, e.t > 0 ? { at: e.t } : {}));
                 if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
                 n++;
               }
             }
+            if (x.act !== 'fold') break;
+          }
+        }
+      }
+      return n;
+    }
+
+    // The bet in big blinds (`b`, MW_BET_SLOPE.chip) on first answers to hero's multiway bets stored before v1.8.64
+    // (tally.mwFolds): each stored hand's answers, found as tagMwFolds finds them, set `b` on the player's own entry of
+    // that hand (same street, size, answer and opponents, recorded while the hand ran). Entries no stored hand covers keep
+    // none (the engine counts them at the full shift, as before). Meant to run once. Returns how many were filled in.
+    tagMwChips(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && e.bigBlind > 0 && e.t > 0).sort((a, b) => a.t - b.t);
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        for (const st of ['flop', 'turn', 'river']) {
+          const i = log.findIndex((x) => x.st === st && x.hero && x.act === 'bet');
+          if (i < 0) continue;
+          const bet = log[i];
+          const folded = new Set(log.slice(0, i).filter((x) => x.act === 'fold').map((x) => x.who));
+          const k = e.players.filter((p) => p && !p.hero && !folded.has(p.name)).length;
+          if (k < 2 || !(bet.pot > 0)) continue;
+          const f = Math.round((bet.amt / bet.pot) * 1000) / 1000;
+          if (!(f >= 0.3)) continue;
+          for (const x of log.slice(i + 1)) {
+            if (x.st !== st || x.hero) break;
+            if (x.act !== 'fold' && x.act !== 'call' && x.act !== 'raise') break;
+            const id = idFor(x.who, e.t, e.raw);
+            const t = id && this.db.players[id] && this.db.players[id].tally;
+            const y = x.act === 'fold' ? 1 : 0, sn = { flop: 3, turn: 4, river: 5 }[st];
+            const m = t && Array.isArray(t.mwFolds) ? t.mwFolds.find((a) => a && a.b == null && a.n === sn && a.y === y && a.k === k && Math.abs(a.f - f) < 0.0015 && a.at >= e.t - 5e3 && a.at <= e.t + 18e5) : null;
+            if (m) { m.b = Math.round((bet.amt / e.bigBlind) * 10) / 10; n++; }
             if (x.act !== 'fold') break;
           }
         }
@@ -10910,7 +10960,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.63";
+var PATIO_VERSION = "1.8.64";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -12136,7 +12186,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -12150,6 +12200,7 @@ function slim(r) {
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
       if (!d.ctTagged) { tracker.tagChkTo(hands); d.ctTagged = 1; }
       if (!d.rvTagged) { tracker.tagRvBets(hands); d.rvTagged = 1; }
+      if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
       saveDb(true);
     });
   }

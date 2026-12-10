@@ -344,10 +344,11 @@ const HOME_DEFAULT = {
   // into two players (n 54) and 0.95 into three or more (n 20); cutShift's one multiway row pools both (MW_BET_SLOPE,
   // engine.js). Fitted by test/sim/fit-v14.js --first-k.
   cutFirstK: null,
-  // v18 (10 Dec): cutFirstKC { '2' | '3': [size bucket][bet in bb: under 8, 8-25, 25+] }, on top of cutFirstK, the same
-  // first answers by the bet's size in chips. The friends fold more to big bets only when they cost them a lot: first
-  // answers to Marwin's 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb (11), 6 of 6 above; into two
-  // 0.53 / 0.73 / 0.67 (32 / 30 / 12) (all logs to 10 Dec; MW_BET_SLOPE.chip, engine.js). Fitted by fit-v14.js --first-kc.
+  // 10 Dec (MW_BET_SLOPE.chip's habit bots): cutFirstKC { '2' | '3': [size bucket][bet in bb: under 8, 8-25, 25+] }, on
+  // top of cutFirstK, the same first answers by the bet's size in chips. The friends fold more to big bets mostly when
+  // they cost them a lot: first answers to Marwin's 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb
+  // (11), 6 of 6 above; into two 0.53 / 0.73 / 0.67 (32 / 30 / 12) (all logs to 10 Dec; MW_BET_SLOPE.chip, engine.js).
+  // Fitted by fit-v14.js --first-kc. Off in every profile in this repo.
   cutFirstKC: null,
   // v16 (11 Nov): sizeSt [flop, turn, river] moves the bet-size target (log of the pot share) by street. The friends'
   // first bets after the flop by others than Marwin, all logs to 10 Nov, against v15r bots at the same pot (in big
