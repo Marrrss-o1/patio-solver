@@ -17,8 +17,18 @@ const fs = require('fs');
   await page.goto('https://pokerpatio.com/mp?game=test');
   await page.waitForTimeout(1500);
   const shots = process.argv[3] ? process.argv[3].split(',').map(Number) : [];
+  // TWO=1 (v1.8.62): a second tab on the same table, as on 10 Dec. Both panels get every message; a few seconds after the
+  // hand ends each says another panel is open. Then the second tab closes, the hand is played again, and the note goes.
+  let page2 = null;
+  if (process.env.TWO) {
+    page2 = await ctx.newPage();
+    page2.on('pageerror', e => errs.push('tab 2: ' + e)); page2.on('console', m => { if (m.type()==='error') errs.push('tab 2: ' + m.text()); });
+    await page2.goto('https://pokerpatio.com/mp?game=test');
+    await page2.waitForTimeout(1500);
+  }
   for (let i = 0; i < msgs.length; i++) {
     await page.evaluate(m => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, m), location.origin), msgs[i]);
+    if (page2) await page2.evaluate(m => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, m), location.origin), msgs[i]);
     await page.waitForTimeout(msgs[i].ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
     if (shots.includes(i)) await page.screenshot({ path: path.join(out, `ext_${i}.png`) });
     // PANELS=1 prints the panel after each turn (to see the advice the extension gave).
@@ -26,6 +36,23 @@ const fs = require('fs');
       console.log('--- after message ' + i + ' ---');
       console.log(await page.evaluate(() => { const h = document.getElementById('patio-solver-host'); return h ? h.shadowRoot.querySelector('.panel').innerText : 'NO PANEL'; }));
     }
+  }
+  if (page2) {
+    const text = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+    const noted = (t) => /Another panel is on this table too/.test(t);
+    await page.waitForTimeout(5000);
+    const a = await text(page), b = await text(page2);
+    console.log(noted(a) && noted(b) ? 'TWO PANELS NOTED IN BOTH' : 'TWO PANELS NOT NOTED\n' + a + '\n---\n' + b);
+    if (!(noted(a) && noted(b))) errs.push('two panels not noted');
+    await page2.close();
+    for (const m of msgs) {
+      await page.evaluate(x => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, x), location.origin), m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
+    }
+    await page.waitForTimeout(5000);
+    const c = await text(page);
+    console.log(noted(c) ? 'NOTE STAYED WITH ONE PANEL' : 'NOTE GONE WITH ONE PANEL');
+    if (noted(c)) errs.push('note stayed');
   }
   // IMPORT=<export.json> loads a hand-log export through the panel's Import button afterwards.
   if (process.env.IMPORT) {

@@ -598,6 +598,20 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   `amt` added, `to`, `pot` before it, `facing`, `stack` before it, `potPct` for bets/raises, blinds as `sb`/`bb`),
   each player's starting `stack`, `advice` (pot, price, equity, hand, top 5 options with EVs, reads, hero's actual
   action in `did` and `followed`), and `net`/`heroNet`/`heroNetBB`, filled in from the next hand's starting stacks.
+- Two panels on one table (v1.8.62): on 10 Dec from 22:08 two panels were open on the table (most likely two tabs), and
+  each logged every hand, with its own advice, under a start time 1-3 ms from the other's (8 hands; 3 with different
+  advice, and at #137 Marwin bet the other panel's size). Both solved every decision on the same computer. A copy has the
+  same dealt cards' ids (`game:cards_dealt_to_player` uniqueIDs, drawn fresh each hand) within 5 s (`COPY_MS`); the
+  start time + hero's cards key misses it. handlog.js `copyKey` / `dropCopies` (the first in list order stays):
+  `exportAll` (Import's rebuild, Leave out, the one-time tags) leaves copies out, Import doesn't add a copy of a hand
+  stored or of another one in the files, and `loadHands` (merge-logs.js) drops them (`info.copies`; `keepCopies` keeps
+  them). File exports keep both, so the export mark still covers every stored time. All logs: these 8 and no others.
+  Both panels check 4 s after a hand ends whether storage holds another copy of it (`copiesOf`, reading only the keys
+  within 5 s; null without getKeys) and say so in red at the top until a hand comes without one (the phone's bar and the
+  computer's folded header say "2 tabs open"). `TWO=1 npm run test:extension` / `test:mobile` open a second tab on the
+  table and check both notes come and go; Import of 10 Dec's doubled export adds 140 hands (8 already here). The live
+  reads were never counted twice (each panel's tracker saw each hand once and the last save wins); a rebuild from the
+  doubled log would have.
 - Preflop shoves and big raises (8+ bb): opponents continue at least at `stats.callBig` (tally `pfBigOpp`/`pfBigCall`,
   prior 0.75 x VPIP, clamped 0.18-0.45). The old size math had them folding 85%+ to a shove, so it shoved 9-5 at 25bb.
   Players already in the pot (limpers, raisers) get a higher floor. Hand log players carry `fit` and `accuracy`
@@ -1667,6 +1681,16 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   all-ins, 0.0-1.4 chips better by the EVs). Simulator (v16r regulars, live budget, on vs `{"allinTieLeft":false}`; rule
   set before the runs: stays on unless below -1 SE): heads-up 25bb +10.8 ± 10.8 (162 of 400 deals differ), 4-handed 150bb
   -13.3 ± 12.7 (9 of 200); pooled +0.7 ± 8.3, so it stays on. Files: sims/2026-11-27-rrread/.
+  Only all-ins that risk the margin (v1.8.62, `input.allinTieRisk`; false is the v1.8.61 rule): the swap replaces an
+  all-in only when it puts at least the margin at risk (the chips it adds, up to what the deepest player still in can
+  match). With less than that left to lose, the fold or check is always within the margin of it, so every such all-in was
+  given up; the result's `allinTieKept` carries `small: true` there. All logs to 10 Dec: 9 swaps, 1.86bb given up by the
+  EVs (10 Dec #62 folded the last chip where calling was +0.45bb; Marwin called; #57 checked a 2-chip flop shove worth
+  0.31bb more and folded the river's last 2 chips; 1 Dec three folds of the last 1-2 chips). On 10 Dec's 319 decisions
+  only those 3 picks change. Simulator (default budget, v16r regulars, B on vs A `{"allinTieRisk":false}`): the rule needs
+  hero under the margin from all-in, so at normal depths every deal is identical; heads-up at 1.5bb +12.3 ± 0.9 (1,000
+  deals), 4-handed at 2bb identical (it never came up). Files: sims/2026-12-10-night/ (allintie/),
+  scripts/2026-12-10-evening/ (tie10.js, out/tie.txt).
 - All-in audit (5 Nov, scripts/2026-11-05-evening/allin-audit.js, allin-sum.js): every hero decision of all logs that
   shoves, calls an all-in or folds to one (84), re-solved on reads rebuilt from earlier hands, against the shown cards.
   Calls of all-ins (opponents always show): preflop 4, predicted equity 0.61, real 0.30 (-0.31 ± 0.12; ATs vs AA 24bb,

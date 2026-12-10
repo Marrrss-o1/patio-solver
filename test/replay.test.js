@@ -3050,15 +3050,37 @@ test('allinTie (on, 1bb): an all-in pick gives way to the best option that is no
   // The call is far ahead of folding: the default 1bb margin keeps it.
   assert.strictEqual(spot({}).best.kind, 'allin');
   assert.strictEqual(spot({ allinTie: true }).best.kind, 'allin');
-  // A margin bigger than the gap folds, and says what it gave up.
-  const wide = spot({ allinTie: 1000 });
+  // A margin bigger than the gap folds, and says what it gave up (allinTieRisk off: the margin is bigger than the 75 chips
+  // the call risks, which allinTieRisk would keep).
+  const wide = spot({ allinTie: 1000, allinTieRisk: false });
   assert.strictEqual(wide.best.kind, 'fold');
   assert.strictEqual(wide.allinTie.kind, 'allin');
   near(wide.allinTie.by, base.best.ev);
   // Hero covers the shover: the call is not hero's whole stack, but it ends the betting, so it counts as all-in too.
-  const deep = spot({ allinTie: 1000 }, 400);
+  const deep = spot({ allinTie: 1000, allinTieRisk: false }, 400);
   assert.notStrictEqual(spot({ allinTie: false }, 400).best.kind, 'fold');
   assert.strictEqual(deep.best.kind, 'fold');
+});
+
+test('allinTieRisk (on): an all-in that puts less than the margin at risk keeps its pick (false: the v1.8.61 rule)', () => {
+  // 10 Dec #62 style: 1 chip left in the small blind at $2/$3, the call of the last chip is worth about +1 chip.
+  const spot = (extra, stack = 1) => E.analyzeSync(Object.assign({
+    hero: C('5d 4s'), board: [], pot: 6, toCall: 1, stack, bigBlind: 3, inPosition: false, tableStyle: 'typical',
+    heroActions: { pre: '' }, heroSizes: {}, heroPosition: 'blinds', heroPfAggressor: false, heroCommitted: 2, heroBet: 2,
+    opponents: [
+      { name: 'V', tally: {}, actions: { pre: 'call' }, sizes: {}, position: 'late', committed: 3, stack: 300, bet: 3, heroIP: false },
+      { name: 'W', tally: {}, actions: { pre: '' }, sizes: {}, position: 'blinds', committed: 3, stack: 200, bet: 3, heroIP: true },
+    ],
+    iterations: 3000, mix: false, seed: 1,
+  }, extra));
+  const old = spot({ allinTieRisk: false });
+  assert.strictEqual(old.best.kind, 'fold', 'the old rule folds the +EV call of the last chip');
+  assert.ok(old.allinTie && old.allinTie.kind === 'allin' && old.allinTie.by > 0);
+  const now = spot({});
+  assert.strictEqual(now.best.kind, 'allin', now.best.kind);
+  assert.strictEqual(now.allinTie, null);
+  assert.ok(now.allinTieKept && now.allinTieKept.kind === 'fold' && now.allinTieKept.small, JSON.stringify(now.allinTieKept));
+  assert.strictEqual(now.best.ev, spot({ allinTie: false }).best.ev);
 });
 
 test('heroPotTilt: flop-passive opponents read stronger in hero\'s pots from 10bb, full tilt from 25bb (false: off)', () => {

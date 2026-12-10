@@ -57,6 +57,20 @@
     backup.save(tracker.db).catch(() => null);
     return handLog.save(tracker.db).then(noteSaved);
   };
+  // Two panels on one table (10 Dec from 22:08, most likely two tabs) each solve every decision on this computer and log
+  // every hand twice. A few seconds after a hand ends, a copy of it in storage from the other panel says so
+  // (handlog.js copiesOf); the next hand without one takes the note away.
+  let twoPanels = false;
+  const COPY_CHECK_MS = 4000;
+  function checkCopies() {
+    if (!tracker) return;
+    const h = tracker.db.history || [];
+    handLog.copiesOf(h.slice(-1)).then((n) => {
+      if (n == null || (n > 0) === twoPanels) return;
+      twoPanels = n > 0;
+      render();
+    }).catch(() => null);
+  }
 
   let tracker = null;
   let ui = { tableStyle: 'typical', x: null, y: 80, collapsed: false, showOptions: true, showLinks: false, showLog: false };
@@ -407,8 +421,12 @@
       const key = (e) => e.t + ':' + (e.hero || []).join('');
       const stored = await handLog.exportAll(tracker.db);
       const have = new Set(stored.map(key));
-      const fresh = [];
-      for (const e of got) if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); fresh.push(e); }
+      const unseen = [];
+      for (const e of got) if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); unseen.push(e); }
+      // Copies from a second panel (of a hand stored here, or both in the files) count as already here: the reads would
+      // count those hands twice (handlog.js dropCopies).
+      const keep = new Set(PatioHandLog.dropCopies(stored.concat(unseen)));
+      const fresh = unseen.filter((e) => keep.has(e));
       const add = await handLog.addHands(fresh);
       if (!add.ok) throw new Error(add.error || 'storage write failed');
       // Names in logs without account ids map to the ids the reads here already use.
@@ -753,7 +771,7 @@
       if (advice && !advice.stale) {
         const r = advice.result;
         root.querySelector('.hd b').textContent = actionText(r.best, advice.ctx.heroStageBet, r.toCall);
-      } else root.querySelector('.hd b').textContent = 'Patio Solver';
+      } else root.querySelector('.hd b').textContent = twoPanels ? 'Patio Solver: 2 tabs open' : 'Patio Solver';
       return;
     }
     root.querySelector('.hd b').textContent = 'Patio Solver';
@@ -762,6 +780,7 @@
     const h = tracker && tracker.hand;
     let html = '';
     if (hookProblem && HOOK_MSG[hookProblem]) html += `<div class="status neg">${esc(HOOK_MSG[hookProblem])}</div>`;
+    if (twoPanels) html += '<div class="status neg">Another panel is on this table too, most likely in a second tab. Close one: both solve every decision on this computer, so each gets about half of it, and every hand is logged twice.</div>';
     const heroCards = h ? h.heroUids.map((u) => h.heroCards[u]).filter(Boolean) : [];
     if (heroCards.length || (h && h.board.length)) {
       html += `<div class="hand">${heroCards.map(cardHtml).join('')}${h.board.length ? '<span class="muted">&nbsp;board</span>' + h.board.map(cardHtml).join('') : ''}</div>`;
@@ -928,6 +947,7 @@
       if (type === 'turn') { /* handled below with payload */ }
       if (type === 'handEnd') { if (advice) advice.stale = true; thinking = false; reqId++; status = 'Hand over. Waiting for the next one…'; render(); }
       if (type === 'handEnd' && ui.showLog && local.keys) refreshLog();
+      if (type === 'handEnd') setTimeout(checkCopies, COPY_CHECK_MS);
       if (type === 'action') checkSize();
       if (type === 'action' || type === 'street' || type === 'cards' || type === 'linkAsk' || type === 'whoAsk') render();
     });
