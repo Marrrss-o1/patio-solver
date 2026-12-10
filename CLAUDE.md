@@ -2160,6 +2160,45 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     -5.1 ± 7.7; on the plain bots flop into 3+ -10.5 ± 10.2. Watch: friends calling hero's big bets into 3+ players
     (the per-player multiplier follows each one's own answers). Files: /mnt/project-files/patio-solver/sims/
     2026-12-02-mwslope/ (CHUNKS.md, RESULTS.md, pool.js, k3diff.js), scripts/2026-12-02-mwfold/ (README.md).
+  - Tried and kept off (10 Dec): the shift by the bet's size in chips (`MW_BET_SLOPE.chip`, null; `input.mwBetSlope:
+    { chip: [5, 25] }` turns it on): the shift x clamp(ln(bet in bb / 5) / ln(25 / 5), 0, 1), none at 5bb or less, all of
+    it from 25bb, one way; per player, each first answer scored with its own bet's ramp (`mwChipRamp`). What went in
+    (v1.8.64, no advice change): the tracker records the bet in big blinds on every first answer (tally.mwFolds `b`;
+    entries stored before fill it in once from the stored hands, `tagMwChips`, `db.mcTagged`, both panels), so a later
+    re-check can score each friend's answers by chips. With `chip` null the engine is bit-identical (bench: all same).
+    - Why (analysis/2026-12-10-evening.md, follow-up 1: since 2 Dec the panel's bets of 1.2 pots or more into 2+ players
+      were folded to 3 times in 12 where it read about 7): the friends' extra folds come with bets big in chips, not big
+      against the pot alone. First answers to 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb (11),
+      1.00 from 25bb (6); into two 0.53 / 0.73 / 0.67 (32 / 30 / 12). The 1.5-pot stabs that got called were small bets
+      into limped pots. Everyone-folds, each day scored with slopes fitted on the days before: shipped +6.36 nats over
+      the slope off, the ramp +7.77; since 3 Dec -1.62 against +1.79 (first answers -3.07 against +1.56). Every ramp
+      from 3-20 to 8-30bb scores about the same.
+    - Log replay (all 909 multiway decisions with nothing to call, frozen captures, live budget, mix off): 91 picks change
+      (39 in kind); bets of 1.2 pots or more go to stronger hands (equity 0.37 -> 0.52; under 0.3 equity 19 -> 9); 10 Dec's
+      three 1.5-pot stabs into three players in 4bb pots (#3399, #3403, #3410) become checks.
+    - Simulator (v17r, live budget, 150bb, 42 cloud chunks, B the ramp vs A main; rule set before the runs: on only if
+      the habit tables pool above +1 SE and the plain ones not below -1 SE). Habit bots (v17r plus the friends' first
+      answers by opponents, size and chips: bots.js `cutFirstKC`, fitted with fit-v14.js --first-kc; 85%+ bets into 3+
+      players fold 0.69 / 0.88 / 0.94 by chips, the friends 0.64 / 0.91 / 1.00): 3-handed -28.2 ± 15.1, 4-handed
+      -16.8 ± 16.4, 5-handed +28.6 ± 15.0, 6-handed +26.0 ± 20.6; pooled +0.2 ± 8.2 (0.0 SE, 5,300 deals). Plain v17r
+      3-handed -13.6 ± 15.8, 4-handed -27.8 ± 18.1, 5-handed -16.6 ± 16.8; pooled -18.7 ± 9.7 (-1.9 SE, 3,600 deals). So
+      it stays off.
+      - Split by the first decision where A and B differ: its own spots (hero opening the betting into 2+ players) add
+        +1.2 ± 5.8 bb/100 on the habit tables (into 3+ +4.5 ± 4.0: air stabs that become checks; into two -3.3 ± 4.2:
+        medium hands' 5-12bb bets) and -20.7 ± 7.2 on the plain ones (into two -16.3 ± 5.5); the rest is drift.
+    - Files: /mnt/project-files/patio-solver/sims/2026-12-10-mwchip/ (CHUNKS.md, RESULTS.md, pool.js, chipdiff.js,
+      profiles-v17r-chip.json, pilot-v16r/), scripts/2026-12-10-mwchip/ (README.md, rep/).
+  - Tried and dropped (10 Dec night): the same fit redone on every hand to 10 Dec, `{ slope: 0.33, slope3: 0.33 }`.
+    Logs: it ties the shipped slopes overall (everyone-folds +5.91 nats over off against +6.36, first answers +4.68
+    against +4.24) and is 1-2 nats better since 3 Dec (-0.75 against -1.62, -1.40 against -3.07); at hero's own sizes the
+    engine's Monte Carlo scores it -1.06 nats against main (since 3 Dec +0.41): into 3+ players it reads bets small in
+    chips better and big ones worse. Log replay: 41 of the 909 picks change, 19 bets become checks (1.2-pot+ bets with
+    equity under 0.3: 19 -> 5). Simulator (v18r, `--stack-mix real`, live budget, 28 cloud chunks; rule set before the
+    runs, a no-loss check since it is the same fit with more hands: in unless below -1 SE): 4-handed +7.2 ± 7.2, 5-handed
+    -27.9 ± 8.1, 6-handed -1.8 ± 12.4; pooled -7.3 ± 4.9 (-1.5 SE, 5,200 deals), so main's slopes stay. Its own spots
+    (hero opening into 2+) -4.6 ± 3.8 bb/100, nearly all into 3+ players, where the air it checks gets folded to by the
+    v18r bots (they fold to big multiway flop bets a little more than the friends). Files: sims/2026-12-10-mwslope3/
+    (CHUNKS.md, RESULTS.md, firstdiff.js).
 - Multiway fold structure (logs, first bets of 25-110% pot answered by 2+ friends, 128 hands): the first to answer
   folds 47%, the last 52% when the rest folded but 69% when someone stayed, and two players both fold 21% (three:
   26%). Multiplying each player's multiway fold rate gave about 38% for two. Since v1.7.2 players answer a bet in turn

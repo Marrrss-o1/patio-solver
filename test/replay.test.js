@@ -1465,6 +1465,36 @@ test('mwBetSlope (v1.8.52): the shift grows with size from 40% of the pot, more 
   assert.ok(!raise.opponents[0].stats.mwBet, 'no shift facing a bet');
 });
 
+test('mwBetSlope chip (v1.8.64): the shift only for bets big in chips, per player from answers to such bets', () => {
+  const cfg = Object.assign({}, E.MW_BET_SLOPE, { chip: [5, 25] });
+  assert.strictEqual(E.mwChipRamp(null, 3), 1);
+  assert.strictEqual(E.mwChipRamp([5, 25], undefined), 1, 'unknown bet: the full shift, as before');
+  assert.strictEqual(E.mwChipRamp([5, 25], 5), 0);
+  assert.strictEqual(E.mwChipRamp([5, 25], 2), 0);
+  assert.strictEqual(E.mwChipRamp([5, 25], 40), 1);
+  assert.ok(Math.abs(E.mwChipRamp([5, 25], Math.sqrt(125)) - 0.5) < 1e-12, 'half way in ln(bet)');
+  assert.strictEqual(E.mwBetShift(cfg, 1.5, 3, 4), 0, 'a 4bb bet: no shift');
+  assert.strictEqual(E.mwBetShift(cfg, 1.5, 3, 30), E.mwBetShift(E.MW_BET_SLOPE, 1.5, 3), '30bb: the full shift');
+  // Per player: answers to bets under `lo` carry no shift, so they don't move the player's multiplier.
+  const st = E.computeStats({}, 'typical');
+  const ans = (y, m, b) => Array.from({ length: m }, () => ({ y, f: 1, n: 3, ck: 0, ag: 0, rr: 0, k: 3, b }));
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, ans(0, 10, 4)).n, 0, 'small bets');
+  assert.ok(E.mwBetSlopeOwn(st, cfg, ans(0, 10, 30)).mult < 0.8, 'big bets called');
+  assert.ok(E.mwBetSlopeOwn(st, cfg, ans(0, 10)).mult < 0.8, 'no b: as before');
+  // Through the engine: the biggest bet (1.5 pots) into three players at 2bb blinds (27 chips, 13.5bb: part of the shift)
+  // and at 10bb blinds (25 chips, 2.5bb: none, as off).
+  const T2 = { bet: 10, check: 20, call: 14, raise: 2, fold: 6 };
+  const O = (nm) => ({ name: nm, tally: T2, actions: { pre: 'call', flop: '' }, committed: 6, stack: 300 });
+  const spot = (bb, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 5h'), board: C('Kc 7d 2s'), pot: 18, toCall: 0, stack: 300, bigBlind: bb,
+    inPosition: false, mix: false, seed: 7, iterations: 6000, lookahead: false, opponents: [O('A'), O('B'), O('D')] }, extra));
+  const fold = (r) => r.ranked.filter((s) => s.kind === 'bet').sort((x, y) => y.amount - x.amount)[0].foldPct;
+  const on2 = fold(spot(2)), ch2 = fold(spot(2, { mwBetSlope: { chip: [5, 25] } })), off2 = fold(spot(2, { mwBetSlope: false }));
+  assert.ok(on2 > ch2 + 0.02 && ch2 > off2 + 0.02, `13.5bb: on ${on2}, chip ${ch2}, off ${off2}`);
+  const ch10 = fold(spot(10, { mwBetSlope: { chip: [5, 25] } })), off10 = fold(spot(10, { mwBetSlope: false }));
+  assert.ok(Math.abs(ch10 - off10) < 1e-9, `2.5bb: chip ${ch10}, off ${off10}`);
+  assert.strictEqual(JSON.stringify(spot(2, { mwBetSlope: { chip: null } }).ranked), JSON.stringify(spot(2).ranked), 'chip null is the v1.8.63 rule');
+});
+
 test('mwBetFold per player (v1.8.29): no answers read as the table, folds raise the odds, calls lower them', () => {
   // A player's own first answers to hero's multiway bets (tally.mwFolds) move the table's x2 (MW_BET_FOLD); with
   // none, or with tau 0, everyone gets x2. Answers under 30% of the pot, preflop ones and answers to someone else
@@ -1608,8 +1638,15 @@ test('tracker: tagMwFolds and tagCheckBet fill in multiway answers and river che
   // Bo's show is in his read with no hck; the second hand's flop bet is under 30% of the pot.
   t.db.players.B.tally.shows = [{ cards: ['Kd', 'Qd'], board: ['Kc', '7d', '2s', '9h', '3c'], actions: { river: 'bet' } }];
   assert.strictEqual(t.tagMwFolds([hand(2, 1, 'call'), hand(1, 4, 'call')]), 2);
-  assert.deepStrictEqual(t.db.players.A.tally.mwFolds, [{ y: 1, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 }]);
-  assert.deepStrictEqual(t.db.players.B.tally.mwFolds, [{ y: 0, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 }]);
+  assert.deepStrictEqual(t.db.players.A.tally.mwFolds, [{ y: 1, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
+  assert.deepStrictEqual(t.db.players.B.tally.mwFolds, [{ y: 0, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
+  // tagMwChips (v1.8.64): an entry stored without its bet in big blinds gets it from its hand, once; others stay as they are.
+  delete t.db.players.A.tally.mwFolds[0].b;
+  t.db.players.B.tally.mwFolds.push({ y: 1, f: 0.5, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 });
+  assert.strictEqual(t.tagMwChips([hand(1, 4, 'call')]), 1);
+  assert.strictEqual(t.db.players.A.tally.mwFolds[0].b, 2);
+  assert.strictEqual(t.db.players.B.tally.mwFolds[1].b, undefined, 'no stored answer of that size');
+  assert.strictEqual(t.tagMwChips([hand(1, 4, 'call')]), 0, 'already there');
   assert.strictEqual(t.tagCheckBet([hand(1, 4, 'call')]), 1);
   assert.strictEqual(t.db.players.B.tally.shows[0].hck, true);
   assert.strictEqual(t.tagCheckBet([hand(1, 4, 'call')]), 0, 'already there');
@@ -4039,6 +4076,29 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   t.hand = { board: [], finished: false };
   t.noteAdvice('Fold', 0, on);
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer', 'riverBets'], used: on.markMode.used });
+});
+
+test('tracker (v1.8.64): first answers to hero\'s multiway bets record the bet in big blinds, the same from stored hands', () => {
+  // Random three- and four-handed hands through one tracker: every mwFolds entry carries b (hero's bet in big blinds),
+  // tagMwFolds on the stored hands gives the same entries, and tagMwChips puts b back on entries saved without it.
+  const r = F.rng32(20261210);
+  const live = new T({ players: {} });
+  for (let h = 0; h < 140; h++) { const hand = F.randomHand(r, { players: 3 + (h % 2) }); for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap); }
+  const key = (a) => [a.y, a.f, a.n, a.k, a.b];
+  const got = {};
+  for (const [id, rec] of Object.entries(live.db.players)) if ((rec.tally.mwFolds || []).length) got[id] = rec.tally.mwFolds.map(key);
+  const all = Object.values(got).reduce((a, l) => a.concat(l), []);
+  assert.ok(all.length >= 10, 'enough answers: ' + all.length);
+  for (const x of all) assert.ok(x[4] > 0, 'b on every live entry: ' + JSON.stringify(x));
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t2.db.players)) rec.tally.mwFolds = [];
+  assert.strictEqual(t2.tagMwFolds(live.db.history), all.length);
+  for (const [id, l] of Object.entries(got)) assert.deepStrictEqual(t2.db.players[id].tally.mwFolds.map(key), l, id);
+  const t3 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t3.db.players)) for (const a of rec.tally.mwFolds || []) delete a.b;
+  assert.strictEqual(t3.tagMwChips(live.db.history), all.length);
+  for (const [id, l] of Object.entries(got)) assert.deepStrictEqual(t3.db.players[id].tally.mwFolds.map(key), l, id);
+  assert.strictEqual(t3.tagMwChips(live.db.history), 0, 'once');
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
