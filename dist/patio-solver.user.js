@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.63
+// @version      1.8.65
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -392,6 +392,20 @@ function ENGINE() {
       // in, on target (51% vs 52%, n 509). On 2 Nov the solver bet king-high into meww (60% of his stack in, 20% needed
       // to call) reading 51% folds; with the scale about 26%.
       commitFold: -1.8,
+      // Preflop call ranges by what was called (v1.8.65, CALL_WIDTH; off: input.callWidth true turns it on, an object turns
+      // it on and replaces fields): a small blind completing with no raise in reads as the top `sbPlay` of hands (their own
+      // share of small blinds played, `sb` the table's share as the prior, k pseudo-chances), and a call of a raise to `big`
+      // big blinds or more as the top `callBig`, in place of their VPIP (less the raising band, as every call range). See
+      // computeStats and buildRange. Off on the v18r simulator (-7.3 +- 5.2 bb/100 over four tables, -1.4 SE, where the logs'
+      // shows fit it +24 nats); sbPlay is still read for the hand log.
+      callWidth: { sb: 0.83, k: 10, big: 8 },
+      // Raises after the flop follow preflop aggression (v1.8.65, RAISE_LINK; input.raiseLink false is the v1.8.64 rule, a
+      // number sets pfr): the raise family's prior moves by pfr x the player's PFR offset. Every friend's answer to a bet
+      // after the flop in all logs to 10 Dec (5,619, 465 raises), predicted from earlier hands: +9.9 +- 3.0 nats over the
+      // read (to 20 Nov +3.2 +- 2.2, from 21 Nov +6.6 +- 2.0; 0.3 is the first half's best of 0.2-0.8). Passive players
+      // with few answers gain (leballs, kaka, Ploen, tawan raised 18 times where the read said 38); players with hundreds
+      // of answers barely move. A lower raise level for everyone instead: +2.2 to +4.7.
+      raiseLink: { pfr: 0.3 },
     },
     solid: {
       vpip: { mu: { all: 0.28, early: 0.224, late: 0.35, blinds: 0.28, other: 0.28 }, tau: 0.8, tauC: 0.35 },
@@ -692,7 +706,20 @@ function ENGINE() {
 
     const cells = tallyCells(t);
     const fam = {};
-    for (const k of ['vpip', 'pfr', 'bet', 'fold', 'raise']) fam[k] = fitFamily(cells[k], prior[k]);
+    for (const k of ['vpip', 'pfr', 'bet', 'fold']) fam[k] = fitFamily(cells[k], prior[k]);
+    // Raises after the flop follow preflop aggression (RAISE_LINK, the prior's raiseLink; ctx.raiseLink false is the
+    // v1.8.64 rule, a number sets the slope): the raise family's prior is moved by pfr x the player's own PFR offset (the
+    // PFR family's u, log-odds), so a player who seldom raises preflop starts from a lower raise rate after the flop and
+    // their own raises move it from there as they come in.
+    const rlOpt = ctx && ctx.raiseLink;
+    const rlb = rlOpt === false || !prior.raiseLink ? 0 : typeof rlOpt === 'number' ? rlOpt : prior.raiseLink.pfr;
+    let rPrior = prior.raise;
+    if (rlb && fam.pfr.u) {
+      const sh = rlb * fam.pfr.u, mu = {};
+      for (const k of Object.keys(rPrior.mu)) mu[k] = sigmoid(logit(clamp(rPrior.mu[k], 0.01, 0.99)) + sh);
+      rPrior = Object.assign({}, rPrior, { mu });
+    }
+    fam.raise = fitFamily(cells.raise, rPrior);
     const vpip = fam.vpip.all;
     const pfr = vpip * fam.pfr.all;
     const foldHU = fam.fold.all, foldMW = fam.fold.allMW != null ? fam.fold.allMW : foldHU;
@@ -732,6 +759,21 @@ function ENGINE() {
     const cbPrior = clamp(R.callBig[0] * Math.sqrt(vpip / Math.max(0.05, prior.vpip.mu.all)), 0.18, 0.6);
     stats.callBig = betaRate(t.pfBigCall, t.pfBigOpp, cbPrior, R.callBig[1]);
     stats.raw.callBig = t.pfBigOpp ? t.pfBigCall / t.pfBigOpp : null;
+    // Preflop call ranges by what was called (CALL_WIDTH, the prior's callWidth; off: ctx.callWidth true or an object, which
+    // also replaces fields, turns it on). sbPlay: the share of their small blinds they play (complete or raise) with no raise
+    // in, shrunk by k chances to the table's share (the pool's counts less theirs, behind POOL_K chances at cfg.sb), moved by
+    // how loose they are (their VPIP's log-odds offset). The read's VPIP for the blinds mixes the big blind, which checks.
+    // sbPlay is read either way (advice reads carry it; false skips it), and ranges use it only with stats.callWidth.
+    const cwOpt = ctx && ctx.callWidth;
+    if (prior.callWidth && cwOpt !== false) {
+      const cw = Object.assign({}, prior.callWidth, cwOpt && typeof cwOpt === 'object' ? cwOpt : {});
+      const rest = prior.poolRest || {};
+      const table = betaRate((rest.sbCall || 0) + (rest.sbRaise || 0), rest.sbOpp, cw.sb, POOL_K);
+      const p0 = sigmoid(logit(clamp(table, 0.02, 0.98)) + fam.vpip.u);
+      stats.sbPlay = clamp(betaRate((t.sbCall || 0) + (t.sbRaise || 0), t.sbOpp, p0, cw.k), 0.05, 0.99);
+      stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
+      if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
+    }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
     // so this is much lower than their overall fold rate.
     const faPrior = clamp(R.foldAfterAgg[0] * foldToBet / Math.max(0.05, prior.fold.mu.all), 0.06, 0.4);
@@ -971,13 +1013,14 @@ function ENGINE() {
   }
 
   // For tracker.predictor: [the read's probabilities, an average player's] for a decision.
-  // style() and pool() give the current table style and pooled counts.
-  function makePredictor(style, pool) {
+  // style() and pool() give the current table style and pooled counts; ctx (optional) goes to computeStats (the simulator
+  // passes a variant's raiseLink, so each side of an A/B scores its own read).
+  function makePredictor(style, pool, ctx) {
     let cache = null;
     return (tally, d) => {
       const s = style ? style() : 'typical', pl = pool ? pool() : null;
-      if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl) };
-      return [predictAction(computeStats(tally, s, pl), d), predictAction(cache.st, d)];
+      if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl, ctx) };
+      return [predictAction(computeStats(tally, s, pl, ctx), d), predictAction(cache.st, d)];
     };
   }
 
@@ -1305,7 +1348,8 @@ function ENGINE() {
         }
       }
     } else if (action === 'call') {
-      const v = topClassWeights(stats.vpip), p = topClassWeights(stats.pfr);
+      // stats.callWide (CALL_WIDTH, buildRange): the width for what this call was, in place of VPIP.
+      const v = topClassWeights(stats.callWide != null ? stats.callWide : stats.vpip), p = topClassWeights(stats.pfr);
       const trap = 0.15 + 0.35 * (1 - stats.pfr / Math.max(stats.vpip, 0.01));
       for (let i = 0; i < 169; i++) cw[i] = Math.max(0, v[i] - p[i] * (1 - trap));
     } else if (action === 'check') {
@@ -1472,8 +1516,9 @@ function ENGINE() {
     // Hero's multiway bets of about half the pot or more, first answers (stats.betOdds, MW_BET_FOLD; this street only).
     const bo = stats.betOdds;
     // MW_BET_SLOPE (bo.shift: the log-odds per ln(min(f, cap) / from)), else MW_BET_FOLD's ramped odds.
+    // MW_BET_SLOPE.chip (bo.chip, bo.potBB): the shift only for bets big in chips (mwChipRamp of the bet in big blinds).
     if (bo && n === bo.street && f > bo.from) p = bo.shift != null
-      ? clamp(oddsScale(p, Math.exp(bo.shift * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
+      ? clamp(oddsScale(p, Math.exp(bo.shift * mwChipRamp(bo.chip, f * bo.potBB) * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
       : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
     return stats.commitOdds != null && stats.commitOdds !== 1 ? clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98) : p;
@@ -1612,9 +1657,15 @@ function ENGINE() {
   // shift for everyone, a constant per-player offset (sd 0.3) loses 1.0. Monte Carlo, the multiway turn and river
   // solvers (heads-up reads in fieldStats' fold list). Only when hero opens the betting. Simulator (live budget, 2 Dec):
   // bots given the friends' habit (bots.js cutFirstK) +27.8 ± 16.3 bb/100, plain v16r -18.6 ± 23.4 (CLAUDE.md).
-  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40 };
-  function mwBetShift(cfg, f, k) {
-    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from));
+  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40, chip: null };
+  // MW_BET_SLOPE.chip [lo, hi] (big blinds): the shift x the bet's ramp in chips, 0 at lo or less, 1 at hi or more, linear in
+  // ln(bet in bb) between (null: 1, the v1.8.63 rule). A stored answer without its bet in bb (tally.mwFolds `b`) counts 1.
+  function mwChipRamp(chip, bb) {
+    if (!chip || !(bb > 0)) return 1;
+    return clamp(Math.log(bb / chip[0]) / Math.log(chip[1] / chip[0]), 0, 1);
+  }
+  function mwBetShift(cfg, f, k, bb) {
+    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from)) * mwChipRamp(cfg.chip, bb);
   }
   // A player's own multiplier on MW_BET_SLOPE's shift: the read's heads-up fold at each of their stored first answers above
   // cfg.from (predictAction, as mwBetOdds), + cfg.pa + shift x (1 + u); u maximizes their answers' likelihood plus the
@@ -1625,7 +1676,7 @@ function ENGINE() {
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
-      const w = mwBetShift(cfg, a.f, a.k || 2);
+      const w = mwBetShift(cfg, a.f, a.k || 2, a.b);
       if (!(w > 0)) continue;
       const pa = predictAction(base, { kind: 'face', n: a.n, frac: a.f, mw: false, checked: a.ck ? true : false, aggLine: !!a.ag, reraised: !!a.rr });
       const p = clamp(pa.fold / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.02, 0.98);
@@ -2140,8 +2191,23 @@ function ENGINE() {
     return 1 / (1 + Math.exp(-lo));
   }
 
+  // CALL_WIDTH (the read's callWidth, computeStats): how wide a preflop call range is, by what was called. A call of a raise
+  // to cw.big big blinds or more (sizes.preCallTo, the biggest raise-to the player called) is the top callBig of hands; a small
+  // blind that completed with no raise in and called nothing after (sizes.preSb) the top sbPlay; anything else (null) their
+  // VPIP. All shown calls in the logs to 10 Dec, each scored at the read from earlier hands (2026-12-10-trap): small-blind
+  // completes at VPIP read as a top-58% range where friends play about 83% of their small blinds.
+  function callWide(stats, actions, sizes) {
+    const cw = stats.callWidth;
+    if (!cw || !sizes || (actions && actions.pre) !== 'call') return null;
+    if (sizes.preCallTo >= cw.big && stats.callBig != null) return stats.callBig;
+    if (sizes.preSb && !(sizes.preCallTo > 0) && stats.sbPlay != null) return stats.sbPlay;
+    return null;
+  }
+
   function buildRange(stats, actions, strengths, deadCards, sizes, pfAggressor, position, noTilt) {
-    const pre = position && stats.byPos && stats.byPos[position] ? Object.assign({}, stats, stats.byPos[position]) : stats;
+    let pre = position && stats.byPos && stats.byPos[position] ? Object.assign({}, stats, stats.byPos[position]) : stats;
+    const wide = callWide(stats, actions, sizes);
+    if (wide != null) pre = Object.assign({}, pre, { callWide: wide });
     const shove = reraiseShove(actions.pre, sizes, stats.shoveRange) ? Math.max(pre.vpip * stats.shoveRange.vpip, stats.shoveRange.min) : null;
     const deep = stats.deepShove && reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE) ? deepShoveBlend(sizes, stats.deepShove) : null;
     let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep);
@@ -6412,6 +6478,10 @@ function ENGINE() {
         hitTrust: input.trustShows === false ? TRUST_HIT : typeof input.trustShows === 'number' ? input.trustShows : undefined,
         // How hard a player's learned range tilts are pulled to the population's (TILT_FIT; false is the v1.8.52 rule).
         tiltFit: tiltFitScale(input.tiltFit),
+        // Preflop call ranges by what was called (CALL_WIDTH; off: true turns it on, an object turns it on and replaces fields).
+        callWidth: input.callWidth,
+        // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
+        raiseLink: input.raiseLink,
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
       // Heads-up fold rates for the lookahead once everyone else has folded (playOut).
@@ -6552,7 +6622,7 @@ function ENGINE() {
       if (MWBS && statsHU && street >= 3 && !(toCall > 0)) {
         const own = mwBetSlopeOwn(stats, MWBS, o.tally && o.tally.mwFolds);
         const k = input.opponents.length;
-        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult };
+        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult, chip: MWBS.chip || null, potBB: pot / bigBlind };
         stats.mwBet = { mult: own.mult, n: own.n, shift: statsHU.betOdds.shift };
       }
       if (INIT && pending) {
@@ -8092,7 +8162,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -8176,6 +8246,9 @@ ENGINE();
       limpOpp: 0, limp: 0, f3betOpp: 0, f3bet: 0, pf4bet: 0,
       // Limpers facing a raise: how often they fold.
       limpFaceN: 0, limpFold: 0,
+      // The small blind's first decision with no raise in yet (v1.8.65, CALL_WIDTH's small-blind read): chances, completes,
+      // raises. Friends play about 83% of their small blinds where their VPIP says 58%.
+      sbOpp: 0, sbCall: 0, sbRaise: 0,
       // Donk bets (leading the flop into the preflop raiser) and check-raises (any street after the flop).
       donkOpp: 0, donk: 0, xrOpp: 0, xr: 0,
       // Pots won after a showdown and without one (from stack changes between hands).
@@ -8826,6 +8899,8 @@ ENGINE();
             // A blind that takes the whole stack: all-in from the start, with any two cards.
             if (ps && ps.stack != null && ps.stack - data.amount <= 0) { p.allin = true; p.blindAllin = true; }
             h.log.push({ st: 'pre', who: p.name, hero: p.id === this.heroId(), act: ev === 'game:big_blind_paid' ? 'bb' : 'sb', amt: data.amount });
+            // Who posted the small blind (CALL_WIDTH's small-blind read; the hand log's 'sb' line, as tagSbPlay reads it).
+            if (ev === 'game:small_blind_paid' && !Object.values(h.players).some((x) => x.postedSb)) p.postedSb = true;
           }
           h.currentBet = Math.max(h.currentBet, data.amount);
           if (ev === 'game:big_blind_paid') {
@@ -9054,7 +9129,9 @@ ENGINE();
             const t = r.tally;
             if (!t.mwFolds) t.mwFolds = [];
             const ck = p.seq[key].length >= 2 && p.seq[key][0] === 'check';
-            t.mwFolds.push({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k, at: this.now() });
+            // b: the bet in big blinds (MW_BET_SLOPE.chip), since v1.8.64.
+            t.mwFolds.push(Object.assign({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k },
+              h.bigBlind > 0 ? { b: Math.round((facing / h.bigBlind) * 10) / 10 } : {}, { at: this.now() }));
             if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
           }
           if (kind !== 'fold') mo.stayed = true;
@@ -9091,6 +9168,12 @@ ENGINE();
           p.facedBig = true;
           r.tally.pfBigOpp++;
           if (kind !== 'fold') r.tally.pfBigCall++;
+        }
+        // What a preflop call was (v1.8.65, CALL_WIDTH): the small blind completing with no raise in (preSb), or the
+        // biggest raise-to called, in big blinds (preCallTo).
+        if (kind === 'call' && bb > 0) {
+          if (h.preRaises === 0) { if (p.postedSb && p.seq.pre.length === 1) p.sizes.preSb = 1; }
+          else if (facing > 0) p.sizes.preCallTo = Math.max(p.sizes.preCallTo || 0, Math.round((p.stageBet / bb) * 100) / 100);
         }
         if (kind === 'raise' || kind === '3bet') {
           h.preRaises++; h.pfRaiser = p.id;
@@ -9535,11 +9618,52 @@ ENGINE();
                   ck: mine.some((y) => y.st === st && y.act === 'check') ? 1 : 0,
                   ag: mine.some((y) => y.st !== 'pre' && (y.act === 'bet' || y.act === 'raise')) ? 1 : 0,
                   rr: mine.some((y) => y.st === 'pre' && /^\dbet$/.test(y.act)) ? 1 : 0, k,
-                }, e.t > 0 ? { at: e.t } : {}));
+                }, e.bigBlind > 0 ? { b: Math.round((bet.amt / e.bigBlind) * 10) / 10 } : {}, e.t > 0 ? { at: e.t } : {}));
                 if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
                 n++;
               }
             }
+            if (x.act !== 'fold') break;
+          }
+        }
+      }
+      return n;
+    }
+
+    // The bet in big blinds (`b`, MW_BET_SLOPE.chip) on first answers to hero's multiway bets stored before v1.8.64
+    // (tally.mwFolds): each stored hand's answers, found as tagMwFolds finds them, set `b` on the player's own entry of
+    // that hand (same street, size, answer and opponents, recorded while the hand ran). Entries no stored hand covers keep
+    // none (the engine counts them at the full shift, as before). Meant to run once. Returns how many were filled in.
+    tagMwChips(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && e.bigBlind > 0 && e.t > 0).sort((a, b) => a.t - b.t);
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        for (const st of ['flop', 'turn', 'river']) {
+          const i = log.findIndex((x) => x.st === st && x.hero && x.act === 'bet');
+          if (i < 0) continue;
+          const bet = log[i];
+          const folded = new Set(log.slice(0, i).filter((x) => x.act === 'fold').map((x) => x.who));
+          const k = e.players.filter((p) => p && !p.hero && !folded.has(p.name)).length;
+          if (k < 2 || !(bet.pot > 0)) continue;
+          const f = Math.round((bet.amt / bet.pot) * 1000) / 1000;
+          if (!(f >= 0.3)) continue;
+          for (const x of log.slice(i + 1)) {
+            if (x.st !== st || x.hero) break;
+            if (x.act !== 'fold' && x.act !== 'call' && x.act !== 'raise') break;
+            const id = idFor(x.who, e.t, e.raw);
+            const t = id && this.db.players[id] && this.db.players[id].tally;
+            const y = x.act === 'fold' ? 1 : 0, sn = { flop: 3, turn: 4, river: 5 }[st];
+            const m = t && Array.isArray(t.mwFolds) ? t.mwFolds.find((a) => a && a.b == null && a.n === sn && a.y === y && a.k === k && Math.abs(a.f - f) < 0.0015 && a.at >= e.t - 5e3 && a.at <= e.t + 18e5) : null;
+            if (m) { m.b = Math.round((bet.amt / e.bigBlind) * 10) / 10; n++; }
             if (x.act !== 'fold') break;
           }
         }
@@ -9652,6 +9776,59 @@ ENGINE();
       return n;
     }
 
+    // The small blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored
+    // before, oldest first, as the live tracker counts them (the player who posted the small blind, at their first action
+    // with no raise before it). These are decayed counts, so each chance is shrunk by DECAY once for every later stored hand
+    // the same account was dealt into (hands older than the log, and the shrink a linked account gets from its other ids'
+    // hands, are left out). Meant to run once, before any hand of this version. Returns how many chances were added.
+    tagSbPlay(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      const dealt = {}, chances = [];
+      for (const e of list) {
+        const ids = {};
+        for (const p of e.players) {
+          if (!p || p.hero || !p.name) continue;
+          const id = idFor(p.name, e.t || 0, e.raw);
+          if (!id || ids[id]) continue;
+          ids[id] = p.name;
+          dealt[id] = (dealt[id] || 0) + 1;
+        }
+        const log = e.log.filter((x) => x && x.st === 'pre' && x.act);
+        const sb = log.find((x) => x.act === 'sb');
+        if (!sb || sb.hero) continue;
+        let raises = 0;
+        for (const x of log) {
+          if (x.act === 'sb' || x.act === 'bb') continue;
+          if (x.who === sb.who) {
+            if (raises > 0 || x.act === 'check') break;
+            const id = Object.keys(ids).find((k) => ids[k] === sb.who);
+            if (id) chances.push({ id, at: dealt[id], y: x.act === 'call' ? 1 : x.act === 'raise' || /^\dbet$/.test(x.act) ? 2 : 0 });
+            break;
+          }
+          if (x.act === 'raise' || /^\dbet$/.test(x.act)) raises++;
+        }
+      }
+      const d = this.decay != null ? this.decay : DECAY;
+      for (const c of chances) {
+        const r = this.db.players[c.id];
+        if (!r) continue;
+        const t = r.tally || (r.tally = blankTally());
+        const w = Math.pow(d, dealt[c.id] - c.at);
+        t.sbOpp = (t.sbOpp || 0) + w;
+        if (c.y === 1) t.sbCall = (t.sbCall || 0) + w;
+        else if (c.y === 2) t.sbRaise = (t.sbRaise || 0) + w;
+      }
+      return chances.length;
+    }
+
     // Chances to open the betting after the flop from hands stored before v1.8.45 (tally.betRecent, BET_RECENT's
     // per-player read), oldest first, each with the current read's P(bet) (the read at the time isn't stored; it moves
     // little over the newest 60 chances). Needs the predictor. Meant to run once, before any hand of this version.
@@ -9708,8 +9885,11 @@ ENGINE();
         p.ms.push({ st: key, act: kind, ms: last.ms });
       }
       if (h.street === 0) {
-        if (p.seq.pre.length === 1 && h.preRaises === 0 && kind !== 'check') { t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; } }
-        else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
+        if (p.seq.pre.length === 1 && h.preRaises === 0 && kind !== 'check') {
+          t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; }
+          // The small blind's play with no raise in (CALL_WIDTH): complete, raise or fold.
+          if (p.postedSb) { t.sbOpp = (t.sbOpp || 0) + 1; if (kind === 'call') t.sbCall = (t.sbCall || 0) + 1; else if (kind === 'raise' || kind === '3bet') t.sbRaise = (t.sbRaise || 0) + 1; }
+        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
         if (h.preRaises >= 2 && facing > 0 && !p.faced3bet && p.seq.pre.slice(0, -1).some((k) => k === 'raise' || k === '3bet')) {
           p.faced3bet = true; t.f3betOpp++; if (kind === 'fold') t.f3bet++; else if (kind === 'raise' || kind === '3bet') t.pf4bet++;
         }
@@ -9850,6 +10030,8 @@ ENGINE();
           accuracy: o.stats.accuracy ? { n: o.stats.accuracy.n, hits: o.stats.accuracy.hits, vsGuess: r2(o.stats.accuracy.vsGuess) } : undefined,
           strengthBias: o.stats.strengthBias ? r2(o.stats.strengthBias) : undefined,
           callBig: o.stats.callBig != null ? r2(o.stats.callBig) : undefined,
+          // v1.8.65 (CALL_WIDTH): the share of their small blinds they play, the width a small-blind complete reads at.
+          sbPlay: o.stats.sbPlay != null ? r2(o.stats.sbPlay) : undefined,
           act: o.stats.predAccuracy ? { n: Math.round(o.stats.predAccuracy.n), gain: r2(o.stats.predAccuracy.gain) } : undefined,
           noise: o.stats.rangeNoise != null ? r2(o.stats.rangeNoise) : undefined,
           tilt: o.stats.tiltAgg != null ? [r2(o.stats.tiltAgg), r2(o.stats.tiltPas)] : undefined,
@@ -10910,7 +11092,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.63";
+var PATIO_VERSION = "1.8.65";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -10936,7 +11118,7 @@ function slim(r) {
         stats: {
           hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, af: o.stats.af, foldToBet: o.stats.foldToBet, confidence: o.stats.confidence,
           // The per-player reads the hand log keeps (tracker noteAdvice), as the extension's slim passes them (v1.8.45).
-          exploitWeight: o.stats.exploitWeight, accuracy: o.stats.accuracy, strengthBias: o.stats.strengthBias, callBig: o.stats.callBig,
+          exploitWeight: o.stats.exploitWeight, accuracy: o.stats.accuracy, strengthBias: o.stats.strengthBias, callBig: o.stats.callBig, sbPlay: o.stats.sbPlay,
           tiltAgg: o.stats.tiltAgg, tiltPas: o.stats.tiltPas, tiltHero: o.stats.tiltHero, mwBet: o.stats.mwBet,
           tiltCheckBet: o.stats.tiltCheckBet ? { tilt: o.stats.tiltCheckBet.tilt, n: o.stats.tiltCheckBet.n } : undefined,
           predAccuracy: o.stats.predAccuracy || undefined, rangeNoise: o.stats.rangeNoise, certainty: o.stats.certainty,
@@ -12136,7 +12318,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -12150,6 +12332,8 @@ function slim(r) {
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
       if (!d.ctTagged) { tracker.tagChkTo(hands); d.ctTagged = 1; }
       if (!d.rvTagged) { tracker.tagRvBets(hands); d.rvTagged = 1; }
+      if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
+      if (!d.sbTagged) { tracker.tagSbPlay(hands); d.sbTagged = 1; }
       saveDb(true);
     });
   }

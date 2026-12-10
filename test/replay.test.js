@@ -302,7 +302,8 @@ test('showdown hand: bet sizes reach the solver input', () => {
   const x = replay(sd).turns[3];
   assert.strictEqual(x.input.pot, 420);
   assert.strictEqual(x.input.toCall, 60);
-  assert.deepStrictEqual(x.input.opponents[0].sizes, { turn: 1, river: 0.17 });
+  // preCallTo (v1.8.65, CALL_WIDTH): the raise-to they called preflop, in big blinds.
+  assert.deepStrictEqual(x.input.opponents[0].sizes, { preCallTo: 3, turn: 1, river: 0.17 });
 });
 
 test('showdown hand: hero c-bet is counted as hero being the preflop raiser', () => {
@@ -1541,6 +1542,36 @@ test('mwBetSlope (v1.8.52): the shift grows with size from 40% of the pot, more 
   assert.ok(!raise.opponents[0].stats.mwBet, 'no shift facing a bet');
 });
 
+test('mwBetSlope chip (v1.8.64): the shift only for bets big in chips, per player from answers to such bets', () => {
+  const cfg = Object.assign({}, E.MW_BET_SLOPE, { chip: [5, 25] });
+  assert.strictEqual(E.mwChipRamp(null, 3), 1);
+  assert.strictEqual(E.mwChipRamp([5, 25], undefined), 1, 'unknown bet: the full shift, as before');
+  assert.strictEqual(E.mwChipRamp([5, 25], 5), 0);
+  assert.strictEqual(E.mwChipRamp([5, 25], 2), 0);
+  assert.strictEqual(E.mwChipRamp([5, 25], 40), 1);
+  assert.ok(Math.abs(E.mwChipRamp([5, 25], Math.sqrt(125)) - 0.5) < 1e-12, 'half way in ln(bet)');
+  assert.strictEqual(E.mwBetShift(cfg, 1.5, 3, 4), 0, 'a 4bb bet: no shift');
+  assert.strictEqual(E.mwBetShift(cfg, 1.5, 3, 30), E.mwBetShift(E.MW_BET_SLOPE, 1.5, 3), '30bb: the full shift');
+  // Per player: answers to bets under `lo` carry no shift, so they don't move the player's multiplier.
+  const st = E.computeStats({}, 'typical');
+  const ans = (y, m, b) => Array.from({ length: m }, () => ({ y, f: 1, n: 3, ck: 0, ag: 0, rr: 0, k: 3, b }));
+  assert.strictEqual(E.mwBetSlopeOwn(st, cfg, ans(0, 10, 4)).n, 0, 'small bets');
+  assert.ok(E.mwBetSlopeOwn(st, cfg, ans(0, 10, 30)).mult < 0.8, 'big bets called');
+  assert.ok(E.mwBetSlopeOwn(st, cfg, ans(0, 10)).mult < 0.8, 'no b: as before');
+  // Through the engine: the biggest bet (1.5 pots) into three players at 2bb blinds (27 chips, 13.5bb: part of the shift)
+  // and at 10bb blinds (25 chips, 2.5bb: none, as off).
+  const T2 = { bet: 10, check: 20, call: 14, raise: 2, fold: 6 };
+  const O = (nm) => ({ name: nm, tally: T2, actions: { pre: 'call', flop: '' }, committed: 6, stack: 300 });
+  const spot = (bb, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 5h'), board: C('Kc 7d 2s'), pot: 18, toCall: 0, stack: 300, bigBlind: bb,
+    inPosition: false, mix: false, seed: 7, iterations: 6000, lookahead: false, opponents: [O('A'), O('B'), O('D')] }, extra));
+  const fold = (r) => r.ranked.filter((s) => s.kind === 'bet').sort((x, y) => y.amount - x.amount)[0].foldPct;
+  const on2 = fold(spot(2)), ch2 = fold(spot(2, { mwBetSlope: { chip: [5, 25] } })), off2 = fold(spot(2, { mwBetSlope: false }));
+  assert.ok(on2 > ch2 + 0.02 && ch2 > off2 + 0.02, `13.5bb: on ${on2}, chip ${ch2}, off ${off2}`);
+  const ch10 = fold(spot(10, { mwBetSlope: { chip: [5, 25] } })), off10 = fold(spot(10, { mwBetSlope: false }));
+  assert.ok(Math.abs(ch10 - off10) < 1e-9, `2.5bb: chip ${ch10}, off ${off10}`);
+  assert.strictEqual(JSON.stringify(spot(2, { mwBetSlope: { chip: null } }).ranked), JSON.stringify(spot(2).ranked), 'chip null is the v1.8.63 rule');
+});
+
 test('mwBetFold per player (v1.8.29): no answers read as the table, folds raise the odds, calls lower them', () => {
   // A player's own first answers to hero's multiway bets (tally.mwFolds) move the table's x2 (MW_BET_FOLD); with
   // none, or with tau 0, everyone gets x2. Answers under 30% of the pot, preflop ones and answers to someone else
@@ -1684,8 +1715,15 @@ test('tracker: tagMwFolds and tagCheckBet fill in multiway answers and river che
   // Bo's show is in his read with no hck; the second hand's flop bet is under 30% of the pot.
   t.db.players.B.tally.shows = [{ cards: ['Kd', 'Qd'], board: ['Kc', '7d', '2s', '9h', '3c'], actions: { river: 'bet' } }];
   assert.strictEqual(t.tagMwFolds([hand(2, 1, 'call'), hand(1, 4, 'call')]), 2);
-  assert.deepStrictEqual(t.db.players.A.tally.mwFolds, [{ y: 1, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 }]);
-  assert.deepStrictEqual(t.db.players.B.tally.mwFolds, [{ y: 0, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 }]);
+  assert.deepStrictEqual(t.db.players.A.tally.mwFolds, [{ y: 1, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
+  assert.deepStrictEqual(t.db.players.B.tally.mwFolds, [{ y: 0, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
+  // tagMwChips (v1.8.64): an entry stored without its bet in big blinds gets it from its hand, once; others stay as they are.
+  delete t.db.players.A.tally.mwFolds[0].b;
+  t.db.players.B.tally.mwFolds.push({ y: 1, f: 0.5, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 });
+  assert.strictEqual(t.tagMwChips([hand(1, 4, 'call')]), 1);
+  assert.strictEqual(t.db.players.A.tally.mwFolds[0].b, 2);
+  assert.strictEqual(t.db.players.B.tally.mwFolds[1].b, undefined, 'no stored answer of that size');
+  assert.strictEqual(t.tagMwChips([hand(1, 4, 'call')]), 0, 'already there');
   assert.strictEqual(t.tagCheckBet([hand(1, 4, 'call')]), 1);
   assert.strictEqual(t.db.players.B.tally.shows[0].hck, true);
   assert.strictEqual(t.tagCheckBet([hand(1, 4, 'call')]), 0, 'already there');
@@ -2095,11 +2133,20 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
   // re-raises less (RAISED_RR), so K-high's raise comes out about even (+0.8 chips, call +3.8); it must stay well
   // below the best option, and below 0 with both reads off. Its gap to the best option moves with the seed (48,000
   // iterations, seeds 1-3: 2.3 / 0.8 / 1.2 chips on v1.8.52; 1.5 / 1.0 / 1.1 with v1.8.54's steadier tilt fit, which puts
-  // P1's learned tilts back at the population's), so the bar is 1 chip (seed 1 at 6,000 iterations: 1.8, was 3.1).
+  // P1's learned tilts back at the population's), so the bar is 1 chip. One run at 6,000 iterations was too noisy for it
+  // (v1.8.63, seeds 1-12: gaps 0 to 2.7, raise best at seeds 11 and 12; mean 1.47), so since v1.8.65 the EVs are averaged
+  // over seeds 1-3 at 18,000 iterations (v1.8.64 1.14, v1.8.65 1.22; 48,000 over nine seeds 1.38 / 1.33).
+  const avg = (x) => {
+    const rs = [1, 2, 3].map((seed) => E.analyzeSync(Object.assign({}, x, { mix: false, seed, iterations: 18000 })));
+    const m = {};
+    for (const r of rs) for (const s of r.ranked) { const key = s.kind + ' ' + (s.amount || 0); m[key] = (m[key] || 0) + s.ev / rs.length; }
+    return Object.entries(m).map(([key, e]) => ({ kind: key.split(' ')[0], amount: +key.split(' ')[1], ev: e })).sort((a, b) => b.ev - a.ev);
+  };
   for (const k of ['raiseMiddlePair', 'raiseKingHigh']) {
-    const r = run(spots[k]), old = run(Object.assign({}, spots[k], { coldRaise: false, raisedRR: false }));
-    assert.notStrictEqual(r.best.kind, 'raise', k + ': best was raise ' + r.best.amount);
-    assert.ok(ev(r, 'raise') < r.best.ev - 1, k + ': raise EV ' + ev(r, 'raise') + ' vs best ' + r.best.ev);
+    const r = avg(spots[k]), old = run(Object.assign({}, spots[k], { coldRaise: false, raisedRR: false }));
+    const rEv = Math.max(...r.filter((s) => s.kind === 'raise').map((s) => s.ev));
+    assert.notStrictEqual(r[0].kind, 'raise', k + ': best was raise ' + r[0].amount);
+    assert.ok(rEv < r[0].ev - 1, k + ': raise EV ' + rEv + ' vs best ' + r[0].ev);
     assert.ok(ev(old, 'raise') < 0, k + ': raise EV with the reads off ' + ev(old, 'raise'));
   }
   // A strong hand still wins a lot, and betting it is about as good as anything (the lookahead alone: with
@@ -4137,6 +4184,152 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   t.hand = { board: [], finished: false };
   t.noteAdvice('Fold', 0, on);
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer', 'riverBets'], used: on.markMode.used });
+});
+
+test('tracker (v1.8.64): first answers to hero\'s multiway bets record the bet in big blinds, the same from stored hands', () => {
+  // Random three- and four-handed hands through one tracker: every mwFolds entry carries b (hero's bet in big blinds),
+  // tagMwFolds on the stored hands gives the same entries, and tagMwChips puts b back on entries saved without it.
+  const r = F.rng32(20261210);
+  const live = new T({ players: {} });
+  for (let h = 0; h < 140; h++) { const hand = F.randomHand(r, { players: 3 + (h % 2) }); for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap); }
+  const key = (a) => [a.y, a.f, a.n, a.k, a.b];
+  const got = {};
+  for (const [id, rec] of Object.entries(live.db.players)) if ((rec.tally.mwFolds || []).length) got[id] = rec.tally.mwFolds.map(key);
+  const all = Object.values(got).reduce((a, l) => a.concat(l), []);
+  assert.ok(all.length >= 10, 'enough answers: ' + all.length);
+  for (const x of all) assert.ok(x[4] > 0, 'b on every live entry: ' + JSON.stringify(x));
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t2.db.players)) rec.tally.mwFolds = [];
+  assert.strictEqual(t2.tagMwFolds(live.db.history), all.length);
+  for (const [id, l] of Object.entries(got)) assert.deepStrictEqual(t2.db.players[id].tally.mwFolds.map(key), l, id);
+  const t3 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t3.db.players)) for (const a of rec.tally.mwFolds || []) delete a.b;
+  assert.strictEqual(t3.tagMwChips(live.db.history), all.length);
+  for (const [id, l] of Object.entries(got)) assert.deepStrictEqual(t3.db.players[id].tally.mwFolds.map(key), l, id);
+  assert.strictEqual(t3.tagMwChips(live.db.history), 0, 'once');
+});
+
+test('CALL_WIDTH (v1.8.65): the small blind\'s play is counted (the same from stored hands) and what a call was reaches the sizes', () => {
+  // Three-handed: Bob (button) folds, Vic completes the small blind, hero is in the big blind.
+  const snap = { tableType: 'private', heroAuthId: 'H', bigBlind: 2, players: [
+    { id: 1, authUserId: 'B', name: 'Bob', stack: 200, posType: 's1', playState: 'playing' },
+    { id: 2, authUserId: 'V', name: 'Vic', stack: 200, posType: 's2', playState: 'playing' },
+    { id: 3, authUserId: 'H', name: 'Hero', stack: 200, posType: 's3', playState: 'playing' }] };
+  const t = new T({ players: {} });
+  t.snap = snap;
+  const start = [['game:stage_began', { stageType: 'set_blinds' }], ['game:dealer_updated', { dealerSeatPos: 's1', smallBlindSeatPos: 's2', bigBlindSeatPos: 's3' }],
+    ['game:small_blind_paid', { amount: 1, playerId: 2 }], ['game:big_blind_paid', { amount: 2, playerId: 3 }], ['game:stage_began', { stageType: 'pre_flop' }]];
+  const act = (id, type, v) => ['player:game:action_taken', { playerID: id, actionType: type, makeBetValue: v }];
+  for (const [ev, data] of start.concat([act(1, 'fold', 0), act(2, 'call', 1)])) t.handle(ev, data, snap);
+  const v = t.db.players.V.tally;
+  assert.deepStrictEqual([v.sbOpp, v.sbCall, v.sbRaise], [1, 1, 0]);
+  assert.strictEqual(t.db.players.B.tally.sbOpp, 0, 'the button had no small blind');
+  assert.deepStrictEqual(t.hand.players[2].sizes, { preSb: 1 });
+  // A raise before the small blind acts: no small-blind chance; the call is a call of a raise to 10bb.
+  const t2 = new T({ players: {} });
+  t2.snap = snap;
+  for (const [ev, data] of start.concat([act(1, 'raise', 20), act(2, 'call', 19)])) t2.handle(ev, data, snap);
+  assert.strictEqual(t2.db.players.V.tally.sbOpp, 0);
+  assert.deepStrictEqual(t2.hand.players[2].sizes, { preCallTo: 10 });
+  // Random hands through one tracker: the counts against the hand log read on its own, and tagSbPlay from stored hands
+  // gives the same decayed counts.
+  const r = F.rng32(20261210);
+  const live = new T({ players: {} });
+  for (let h = 0; h < 140; h++) { const hand = F.randomHand(r, { players: 2 + (h % 3) }); for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap); }
+  const want = {};
+  for (const e of live.db.history) {
+    const log = e.log.filter((x) => x.st === 'pre');
+    const sb = log.find((x) => x.act === 'sb');
+    if (!sb || sb.hero) continue;
+    let raises = 0;
+    for (const x of log) {
+      if (x.act === 'sb' || x.act === 'bb') continue;
+      if (x.who === sb.who) { if (!raises) { const w = want[x.who] || (want[x.who] = [0, 0, 0]); w[0]++; if (x.act === 'call') w[1]++; else if (/raise|bet/.test(x.act)) w[2]++; } break; }
+      if (/raise|bet/.test(x.act)) raises++;
+    }
+  }
+  const n = Object.values(want).reduce((a, w) => a + w[0], 0);
+  assert.ok(n >= 40 && Object.values(want).some((w) => w[1] > 0) && Object.values(want).some((w) => w[2] > 0), JSON.stringify(want));
+  const t3 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t3.db.players)) { rec.tally.sbOpp = 0; rec.tally.sbCall = 0; rec.tally.sbRaise = 0; }
+  assert.strictEqual(t3.tagSbPlay(live.db.history), n);
+  for (const [id, rec] of Object.entries(live.db.players)) {
+    for (const k of ['sbOpp', 'sbCall', 'sbRaise']) near(t3.db.players[id].tally[k], rec.tally[k] || 0, 1e-9);
+    const w = want[rec.name] || [0, 0, 0];
+    assert.ok(rec.tally.sbOpp <= w[0] + 1e-9 && rec.tally.sbOpp >= w[0] * Math.pow(T.DECAY, 140) - 1e-9, rec.name);
+  }
+  // Older reads get the fields.
+  const up = new T({ players: { V: { name: 'Vic', tally: { pfFold: 1 } } } });
+  up.record('V', 'Vic');
+  assert.strictEqual(up.db.players.V.tally.sbOpp, 0);
+});
+
+test('CALL_WIDTH (v1.8.65, off): small-blind completes read at the player\'s own share of small blinds played, 8bb+ calls at callBig', () => {
+  const base = Object.assign(T.blankTally(), { pfFold: 60, pfCall: 45, pfRaise: 15, pfBigOpp: 20, pfBigCall: 4 });
+  const loose = Object.assign({}, base, { sbOpp: 40, sbCall: 32, sbRaise: 4 });
+  const tight = Object.assign({}, base, { sbOpp: 40, sbCall: 8, sbRaise: 2 });
+  const ON = { callWidth: true };
+  const sL = E.computeStats(loose, 'typical', undefined, ON), sT = E.computeStats(tight, 'typical', undefined, ON), s0 = E.computeStats(base, 'typical', undefined, ON);
+  assert.ok(sL.sbPlay > 0.8 && sT.sbPlay < 0.45 && s0.sbPlay > 0.7, `${sL.sbPlay} ${sT.sbPlay} ${s0.sbPlay}`);
+  // A new player sits near the table's share, moved by how loose the pool says they are.
+  const pool = Object.assign(T.blankTally(), { sbOpp: 300, sbCall: 120, sbRaise: 30 });
+  assert.ok(E.computeStats({}, 'typical', pool).sbPlay < E.computeStats({}, 'typical').sbPlay - 0.1);
+  const st = E.boardStrength([]);
+  const strengths = { 0: st, 3: E.boardStrength(C('Kd 8h 2s')) };
+  const mass = (stats, sizes, extra) => { const W = E.buildRange(stats, Object.assign({ pre: 'call' }, extra), strengths, [], sizes, false, 'blinds'); let m = 0; for (let k = 0; k < W.length; k++) m += W[k]; return m; };
+  // Completes: wider for the loose small blind, narrower for the tight one, than the VPIP read (no sizes, or the switch off).
+  assert.ok(mass(sL, { preSb: 1 }) > mass(sL, {}) * 1.2, 'loose');
+  assert.ok(mass(sT, { preSb: 1 }) < mass(sT, {}) * 0.8, 'tight');
+  const off = E.computeStats(loose, 'typical', undefined, { callWidth: false });
+  assert.strictEqual(off.sbPlay, undefined);
+  assert.deepStrictEqual(Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], { preSb: 1 }, false, 'blinds')), Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], {}, false, 'blinds')));
+  // Off by default: the read still carries sbPlay (for the hand log) and the ranges are the v1.8.64 ones; an object turns it
+  // on and replaces fields.
+  const dflt = E.computeStats(loose, 'typical');
+  assert.strictEqual(dflt.sbPlay, sL.sbPlay);
+  assert.strictEqual(dflt.callWidth, undefined);
+  assert.deepStrictEqual(Array.from(E.buildRange(dflt, { pre: 'call' }, strengths, [], { preSb: 1, preCallTo: 10 }, false, 'blinds')), Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], {}, false, 'blinds')));
+  assert.strictEqual(E.computeStats(loose, 'typical', undefined, { callWidth: { big: 12 } }).callWidth.big, 12);
+  // Completed, then called a raise: the VPIP read; a call of a raise to 8bb+ the callBig read.
+  assert.strictEqual(mass(sL, { preSb: 1, preCallTo: 4 }), mass(sL, {}));
+  assert.ok(mass(sL, { preCallTo: 10 }) < mass(sL, {}) * 0.8, 'big call narrower: callBig ' + sL.callBig + ' vpip ' + sL.byPos.blinds.vpip);
+  assert.strictEqual(mass(sL, { preCallTo: 7.5 }), mass(sL, {}));
+  // Only calls; hero's own range (the solid style) is unchanged.
+  assert.strictEqual(mass(sL, { preSb: 1 }, { pre: 'raise' }), mass(sL, {}, { pre: 'raise' }));
+  const hero = E.computeStats({}, 'solid', undefined, ON);
+  assert.strictEqual(hero.callWidth, undefined);
+  // Through the engine: by default and with input.callWidth false the old rule (the same as no sizes); true turns it on.
+  const spot = (sizes, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 4, toCall: 0, stack: 198, bigBlind: 2, inPosition: false, mix: false, seed: 3, iterations: 3000,
+    opponents: [{ name: 'V', tally: loose, actions: { pre: 'call', flop: '' }, sizes, position: 'blinds', committed: 2, bet: 0, stack: 198 }] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, Math.round(x.ev * 1000) / 1000]);
+  assert.deepStrictEqual(evs(spot({ preSb: 1 }, { callWidth: false })), evs(spot({})));
+  assert.deepStrictEqual(evs(spot({ preSb: 1 })), evs(spot({})));
+  assert.notDeepStrictEqual(evs(spot({ preSb: 1 }, ON)), evs(spot({})));
+});
+
+test('RAISE_LINK (v1.8.65): a player\'s raises after the flop start from their preflop aggression', () => {
+  const post = { check: 30, bet: 20, fold: 30, call: 30, raise: 4 };
+  const passive = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 45, pfRaise: 3 }, post);
+  const active = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 20, pfRaise: 28 }, post);
+  const on = (t, x) => E.computeStats(t, 'typical', undefined, x), off = (t) => on(t, { raiseLink: false });
+  assert.ok(on(passive).raiseFreq < off(passive).raiseFreq - 0.003, `passive ${on(passive).raiseFreq} vs ${off(passive).raiseFreq}`);
+  assert.ok(on(active).raiseFreq > off(active).raiseFreq + 0.003, `active ${on(active).raiseFreq} vs ${off(active).raiseFreq}`);
+  // A bigger slope moves it further; nothing but the raise read moves.
+  assert.ok(on(passive, { raiseLink: 0.8 }).raiseFreq < on(passive).raiseFreq);
+  for (const k of ['vpip', 'pfr', 'betFreq', 'foldToBet']) assert.strictEqual(on(passive)[k], off(passive)[k], k);
+  // No preflop data: no offset, so the same read; hero's own style (solid) has no link.
+  assert.strictEqual(on({}).raiseFreq, off({}).raiseFreq);
+  assert.strictEqual(E.computeStats({}, 'solid').raiseFreq, E.computeStats({}, 'solid', undefined, { raiseLink: false }).raiseFreq);
+  // With many raises of their own, the player's count decides: the link moves the read less.
+  const many = (t) => Object.assign({}, t, { fold: 300, call: 300, raise: 40 });
+  const gap = (t) => Math.abs(on(t).raiseFreq - off(t).raiseFreq);
+  assert.ok(gap(many(passive)) < gap(passive), `${gap(many(passive))} vs ${gap(passive)}`);
+  // The tracker's predictor takes the same switch (the simulator scores each side of an A/B with its own read).
+  const d = { kind: 'face', n: 3, frac: 0.5 };
+  const pOff = E.makePredictor(() => 'typical', () => null, { raiseLink: false })(passive, d)[0];
+  const pOn = E.makePredictor(() => 'typical', () => null)(passive, d)[0];
+  assert.deepStrictEqual(pOff, E.predictAction(off(passive), d));
+  assert.ok(pOn.raise < pOff.raise, `${pOn.raise} vs ${pOff.raise}`);
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }

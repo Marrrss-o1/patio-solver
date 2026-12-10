@@ -376,6 +376,20 @@
       // in, on target (51% vs 52%, n 509). On 2 Nov the solver bet king-high into meww (60% of his stack in, 20% needed
       // to call) reading 51% folds; with the scale about 26%.
       commitFold: -1.8,
+      // Preflop call ranges by what was called (v1.8.65, CALL_WIDTH; off: input.callWidth true turns it on, an object turns
+      // it on and replaces fields): a small blind completing with no raise in reads as the top `sbPlay` of hands (their own
+      // share of small blinds played, `sb` the table's share as the prior, k pseudo-chances), and a call of a raise to `big`
+      // big blinds or more as the top `callBig`, in place of their VPIP (less the raising band, as every call range). See
+      // computeStats and buildRange. Off on the v18r simulator (-7.3 +- 5.2 bb/100 over four tables, -1.4 SE, where the logs'
+      // shows fit it +24 nats); sbPlay is still read for the hand log.
+      callWidth: { sb: 0.83, k: 10, big: 8 },
+      // Raises after the flop follow preflop aggression (v1.8.65, RAISE_LINK; input.raiseLink false is the v1.8.64 rule, a
+      // number sets pfr): the raise family's prior moves by pfr x the player's PFR offset. Every friend's answer to a bet
+      // after the flop in all logs to 10 Dec (5,619, 465 raises), predicted from earlier hands: +9.9 +- 3.0 nats over the
+      // read (to 20 Nov +3.2 +- 2.2, from 21 Nov +6.6 +- 2.0; 0.3 is the first half's best of 0.2-0.8). Passive players
+      // with few answers gain (leballs, kaka, Ploen, tawan raised 18 times where the read said 38); players with hundreds
+      // of answers barely move. A lower raise level for everyone instead: +2.2 to +4.7.
+      raiseLink: { pfr: 0.3 },
     },
     solid: {
       vpip: { mu: { all: 0.28, early: 0.224, late: 0.35, blinds: 0.28, other: 0.28 }, tau: 0.8, tauC: 0.35 },
@@ -676,7 +690,20 @@
 
     const cells = tallyCells(t);
     const fam = {};
-    for (const k of ['vpip', 'pfr', 'bet', 'fold', 'raise']) fam[k] = fitFamily(cells[k], prior[k]);
+    for (const k of ['vpip', 'pfr', 'bet', 'fold']) fam[k] = fitFamily(cells[k], prior[k]);
+    // Raises after the flop follow preflop aggression (RAISE_LINK, the prior's raiseLink; ctx.raiseLink false is the
+    // v1.8.64 rule, a number sets the slope): the raise family's prior is moved by pfr x the player's own PFR offset (the
+    // PFR family's u, log-odds), so a player who seldom raises preflop starts from a lower raise rate after the flop and
+    // their own raises move it from there as they come in.
+    const rlOpt = ctx && ctx.raiseLink;
+    const rlb = rlOpt === false || !prior.raiseLink ? 0 : typeof rlOpt === 'number' ? rlOpt : prior.raiseLink.pfr;
+    let rPrior = prior.raise;
+    if (rlb && fam.pfr.u) {
+      const sh = rlb * fam.pfr.u, mu = {};
+      for (const k of Object.keys(rPrior.mu)) mu[k] = sigmoid(logit(clamp(rPrior.mu[k], 0.01, 0.99)) + sh);
+      rPrior = Object.assign({}, rPrior, { mu });
+    }
+    fam.raise = fitFamily(cells.raise, rPrior);
     const vpip = fam.vpip.all;
     const pfr = vpip * fam.pfr.all;
     const foldHU = fam.fold.all, foldMW = fam.fold.allMW != null ? fam.fold.allMW : foldHU;
@@ -716,6 +743,21 @@
     const cbPrior = clamp(R.callBig[0] * Math.sqrt(vpip / Math.max(0.05, prior.vpip.mu.all)), 0.18, 0.6);
     stats.callBig = betaRate(t.pfBigCall, t.pfBigOpp, cbPrior, R.callBig[1]);
     stats.raw.callBig = t.pfBigOpp ? t.pfBigCall / t.pfBigOpp : null;
+    // Preflop call ranges by what was called (CALL_WIDTH, the prior's callWidth; off: ctx.callWidth true or an object, which
+    // also replaces fields, turns it on). sbPlay: the share of their small blinds they play (complete or raise) with no raise
+    // in, shrunk by k chances to the table's share (the pool's counts less theirs, behind POOL_K chances at cfg.sb), moved by
+    // how loose they are (their VPIP's log-odds offset). The read's VPIP for the blinds mixes the big blind, which checks.
+    // sbPlay is read either way (advice reads carry it; false skips it), and ranges use it only with stats.callWidth.
+    const cwOpt = ctx && ctx.callWidth;
+    if (prior.callWidth && cwOpt !== false) {
+      const cw = Object.assign({}, prior.callWidth, cwOpt && typeof cwOpt === 'object' ? cwOpt : {});
+      const rest = prior.poolRest || {};
+      const table = betaRate((rest.sbCall || 0) + (rest.sbRaise || 0), rest.sbOpp, cw.sb, POOL_K);
+      const p0 = sigmoid(logit(clamp(table, 0.02, 0.98)) + fam.vpip.u);
+      stats.sbPlay = clamp(betaRate((t.sbCall || 0) + (t.sbRaise || 0), t.sbOpp, p0, cw.k), 0.05, 0.99);
+      stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
+      if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
+    }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
     // so this is much lower than their overall fold rate.
     const faPrior = clamp(R.foldAfterAgg[0] * foldToBet / Math.max(0.05, prior.fold.mu.all), 0.06, 0.4);
@@ -955,13 +997,14 @@
   }
 
   // For tracker.predictor: [the read's probabilities, an average player's] for a decision.
-  // style() and pool() give the current table style and pooled counts.
-  function makePredictor(style, pool) {
+  // style() and pool() give the current table style and pooled counts; ctx (optional) goes to computeStats (the simulator
+  // passes a variant's raiseLink, so each side of an A/B scores its own read).
+  function makePredictor(style, pool, ctx) {
     let cache = null;
     return (tally, d) => {
       const s = style ? style() : 'typical', pl = pool ? pool() : null;
-      if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl) };
-      return [predictAction(computeStats(tally, s, pl), d), predictAction(cache.st, d)];
+      if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl, ctx) };
+      return [predictAction(computeStats(tally, s, pl, ctx), d), predictAction(cache.st, d)];
     };
   }
 
@@ -1289,7 +1332,8 @@
         }
       }
     } else if (action === 'call') {
-      const v = topClassWeights(stats.vpip), p = topClassWeights(stats.pfr);
+      // stats.callWide (CALL_WIDTH, buildRange): the width for what this call was, in place of VPIP.
+      const v = topClassWeights(stats.callWide != null ? stats.callWide : stats.vpip), p = topClassWeights(stats.pfr);
       const trap = 0.15 + 0.35 * (1 - stats.pfr / Math.max(stats.vpip, 0.01));
       for (let i = 0; i < 169; i++) cw[i] = Math.max(0, v[i] - p[i] * (1 - trap));
     } else if (action === 'check') {
@@ -1456,8 +1500,9 @@
     // Hero's multiway bets of about half the pot or more, first answers (stats.betOdds, MW_BET_FOLD; this street only).
     const bo = stats.betOdds;
     // MW_BET_SLOPE (bo.shift: the log-odds per ln(min(f, cap) / from)), else MW_BET_FOLD's ramped odds.
+    // MW_BET_SLOPE.chip (bo.chip, bo.potBB): the shift only for bets big in chips (mwChipRamp of the bet in big blinds).
     if (bo && n === bo.street && f > bo.from) p = bo.shift != null
-      ? clamp(oddsScale(p, Math.exp(bo.shift * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
+      ? clamp(oddsScale(p, Math.exp(bo.shift * mwChipRamp(bo.chip, f * bo.potBB) * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
       : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
     return stats.commitOdds != null && stats.commitOdds !== 1 ? clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98) : p;
@@ -1596,9 +1641,15 @@
   // shift for everyone, a constant per-player offset (sd 0.3) loses 1.0. Monte Carlo, the multiway turn and river
   // solvers (heads-up reads in fieldStats' fold list). Only when hero opens the betting. Simulator (live budget, 2 Dec):
   // bots given the friends' habit (bots.js cutFirstK) +27.8 ± 16.3 bb/100, plain v16r -18.6 ± 23.4 (CLAUDE.md).
-  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40 };
-  function mwBetShift(cfg, f, k) {
-    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from));
+  const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40, chip: null };
+  // MW_BET_SLOPE.chip [lo, hi] (big blinds): the shift x the bet's ramp in chips, 0 at lo or less, 1 at hi or more, linear in
+  // ln(bet in bb) between (null: 1, the v1.8.63 rule). A stored answer without its bet in bb (tally.mwFolds `b`) counts 1.
+  function mwChipRamp(chip, bb) {
+    if (!chip || !(bb > 0)) return 1;
+    return clamp(Math.log(bb / chip[0]) / Math.log(chip[1] / chip[0]), 0, 1);
+  }
+  function mwBetShift(cfg, f, k, bb) {
+    return (cfg.slope + (k >= 3 ? cfg.slope3 : 0)) * Math.max(0, Math.log(Math.min(f, cfg.cap) / cfg.from)) * mwChipRamp(cfg.chip, bb);
   }
   // A player's own multiplier on MW_BET_SLOPE's shift: the read's heads-up fold at each of their stored first answers above
   // cfg.from (predictAction, as mwBetOdds), + cfg.pa + shift x (1 + u); u maximizes their answers' likelihood plus the
@@ -1609,7 +1660,7 @@
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
-      const w = mwBetShift(cfg, a.f, a.k || 2);
+      const w = mwBetShift(cfg, a.f, a.k || 2, a.b);
       if (!(w > 0)) continue;
       const pa = predictAction(base, { kind: 'face', n: a.n, frac: a.f, mw: false, checked: a.ck ? true : false, aggLine: !!a.ag, reraised: !!a.rr });
       const p = clamp(pa.fold / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.02, 0.98);
@@ -2124,8 +2175,23 @@
     return 1 / (1 + Math.exp(-lo));
   }
 
+  // CALL_WIDTH (the read's callWidth, computeStats): how wide a preflop call range is, by what was called. A call of a raise
+  // to cw.big big blinds or more (sizes.preCallTo, the biggest raise-to the player called) is the top callBig of hands; a small
+  // blind that completed with no raise in and called nothing after (sizes.preSb) the top sbPlay; anything else (null) their
+  // VPIP. All shown calls in the logs to 10 Dec, each scored at the read from earlier hands (2026-12-10-trap): small-blind
+  // completes at VPIP read as a top-58% range where friends play about 83% of their small blinds.
+  function callWide(stats, actions, sizes) {
+    const cw = stats.callWidth;
+    if (!cw || !sizes || (actions && actions.pre) !== 'call') return null;
+    if (sizes.preCallTo >= cw.big && stats.callBig != null) return stats.callBig;
+    if (sizes.preSb && !(sizes.preCallTo > 0) && stats.sbPlay != null) return stats.sbPlay;
+    return null;
+  }
+
   function buildRange(stats, actions, strengths, deadCards, sizes, pfAggressor, position, noTilt) {
-    const pre = position && stats.byPos && stats.byPos[position] ? Object.assign({}, stats, stats.byPos[position]) : stats;
+    let pre = position && stats.byPos && stats.byPos[position] ? Object.assign({}, stats, stats.byPos[position]) : stats;
+    const wide = callWide(stats, actions, sizes);
+    if (wide != null) pre = Object.assign({}, pre, { callWide: wide });
     const shove = reraiseShove(actions.pre, sizes, stats.shoveRange) ? Math.max(pre.vpip * stats.shoveRange.vpip, stats.shoveRange.min) : null;
     const deep = stats.deepShove && reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE) ? deepShoveBlend(sizes, stats.deepShove) : null;
     let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep);
@@ -6410,6 +6476,10 @@
         hitTrust: input.trustShows === false ? TRUST_HIT : typeof input.trustShows === 'number' ? input.trustShows : undefined,
         // How hard a player's learned range tilts are pulled to the population's (TILT_FIT; false is the v1.8.52 rule).
         tiltFit: tiltFitScale(input.tiltFit),
+        // Preflop call ranges by what was called (CALL_WIDTH; off: true turns it on, an object turns it on and replaces fields).
+        callWidth: input.callWidth,
+        // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
+        raiseLink: input.raiseLink,
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
       // Heads-up fold rates for the lookahead once everyone else has folded (playOut).
@@ -6550,7 +6620,7 @@
       if (MWBS && statsHU && street >= 3 && !(toCall > 0) && !(SPHU && nAble < 2)) {
         const own = mwBetSlopeOwn(stats, MWBS, o.tally && o.tally.mwFolds);
         const k = SPHU ? nAble : input.opponents.length;
-        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult };
+        statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult, chip: MWBS.chip || null, potBB: pot / bigBlind };
         stats.mwBet = { mult: own.mult, n: own.n, shift: statsHU.betOdds.shift };
       }
       if (INIT && pending) {
@@ -8127,7 +8197,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

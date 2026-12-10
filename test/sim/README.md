@@ -536,6 +536,14 @@ bots, seed and block size), so a third arm can be added later without replaying 
   level; it didn't move chipTilt's A/B on 11 Nov (60 and 300bb), but a change that gains in deep pots should be judged at
   the table's depths. Files: /mnt/project-files/patio-solver/sims/2026-12-10-v18r/ (RESULTS.md, tc/, live/,
   chunk.sh, v18r.json), scripts/2026-12-10-research/evgap/.
+* Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
+  2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
+  into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },
+  on top of `cutFirstK`). Fitted with `fit-v14.js --first-kc --real <logs> --dump n:file ...` on BOT_DUMP dumps of plain
+  v17r bots (every log to 10 Dec, each cell shrunk 10 answers toward the bots' own share), with cutFirstK refitted in the
+  same pass. First answers to 85%+ bets into 3+ players by chips: plain v17r 0.63 / 0.70 / 0.78, these bots 0.69 / 0.88 /
+  0.94, the friends 0.64 / 0.91 / 1.00 (14 / 11 / 6). Files: sims/2026-12-10-mwchip/ (CHUNKS.md, RESULTS.md),
+  scripts/2026-12-10-mwchip/dumps/.
 * Mark bot, v16r-mark (9 Dec, Mark mode; `BOTPROFILES=test/sim/profiles-v16r-mark.json`, `--bots home:mark` or
   `home:mark,friends`, with `--mark mark`): v16r without f4 (the regular fitted on all of Mark's hands) plus `mark`,
   fitted on Mark's own hands since 21 Nov only (his game changed then: analysis/2026-12-08-mark.md), every account of
