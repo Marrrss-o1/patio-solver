@@ -126,6 +126,18 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # 0.85 ± 0.60 / 2.26 / 1.28 (1.19 ± 0.36); TD of preflop raises 2.98 ± 0.60 / 4.72 / 3.22
                          # (3.32). Most of v17r's gap was depth (v18r at 150bb: 0.95, 2.01, 4.68). Rows off pooled
                          # 38 -> 38, by table size 144 -> 123; first live-budget table check 29. test/sim/README.md, v18r.
+                         # The main check on 10 Dec night until v19r, the second look since.
+                         # profiles-v19r.json with `--stack-mix real` (10 Dec night, late): v18r plus the answers to
+                         # hero's river and turn bets by hand strength (`riverAns`: hero's first river bet is answered
+                         # softly by the hand's share of all hands it beats, the line rising with the bet in big
+                         # blinds, each regular's level shrunk to the group's; `turnCut`: hero's first turn bet by
+                         # heads-up / multiway and size, per regular). v18r's sharp 0.55 line called hero's river bets
+                         # only with strong hands (heads-up callers under 0.45 of all hands 0.07, the friends 0.17;
+                         # multiway callers at 0.7+ 0.61 against 0.17) and called his multiway 85%+ turn bets far more
+                         # (folds 0.52 against 0.79). THE MAIN CHECK since then: pass both. Rows off pooled v18r ->
+                         # v19r 42 -> 29 (default), 22 -> 16 (live), by table size 124 -> 115. Still short: heads-up
+                         # folds to 25bb+ river bets (0.48 against 0.61, z -1.5), so value bets get paid a little
+                         # more than at the table. test/sim/README.md, v19r.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
                          # the rows a bot set must match (answers to bets and raises, preflop raises and re-raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
@@ -139,6 +151,11 @@ node test/merge-logs.js <out.json> <exports or folders...>  # one merged log: ea
 node test/reads-bench.js <logs>  # how well reads predict actions and shown hands (see Known gaps)
 node test/fit-priors.js <logs>   # refits the home-game read prior (READ_PRIORS.home) from hand-log exports
 node test/replay-log.js <log> [hands] [--vs <checkout>]  # re-runs the solver at every hero decision of an export
+node test/log-luck.js <logs> [--out luck.ndjson]  # luck-corrected results for the real logs: hero's result per hand and
+                         # what came back from each decision (`back`, `backAdj`), less the luck of the board cards from
+                         # his side (exact at all-ins) and, for results, the deal. Join with captures or decision tables
+                         # by the hand's `t` and `di` (hero's own decisions in order, blinds not counted). Known gaps:
+                         # Luck-corrected log results.
 npm run sim              # old heads-up simulator (kept for continuity); see test/sim.js for args
 node test/sim-multi.js <hands> <solver|baseline> <3-6 players> <station|typical|maniac|mixed> <seed>
                          # multiway simulator; DUP=1 (default) replays each deal from every seat, DIAG=1 logs decisions
@@ -158,7 +175,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Known gaps / ideas
 
-- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v18r with `--stack-mix real` since 10 Dec night, v17r on 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
+- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v19r with `--stack-mix real` since late 10 Dec night, v18r with it earlier that night, v17r on 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
   passing. A fix the simulator can't judge (the bots don't have the habit it reads) is decided on the logs and how the
   group plays: on if the log evidence is clear and the simulator shows no real loss (checkBetTilt, bigRaiseRange;
   mwBetFold until its later hands disagreed, v1.8.42; its replacement MW_BET_SLOPE won on bots given the habit, v1.8.52).
@@ -209,6 +226,45 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   A capped solve's all-in is less than hero's stack: since v1.8.37 the advice names it a call, a bet of that size or a
   raise (at least 2x the call; `solvedResult`'s `atTable`). Before, the panel said "All-in" for it (an 8 Nov extended
   fuzz: 4 of 6,300 random spots; none of the 190 logged multiway turn and river decisions, so no logged pick changes).
+  All-in players don't answer bets, and made hands call the Monte Carlo's river bets (v1.8.66; 10 Dec evening review,
+  follow-up 4: at #114 KK shoved 22bb as a bluff into a 36bb side pot while rada was all-in for the main pot, read top
+  pair folding like the rest of the checking range, and tawan called with A8). Both on; `input.sidePotHU: false` and
+  `input.mcMadeCall: false` are the v1.8.65 rule.
+  - `sidePotHU`: after the flop an all-in player no longer counts as someone who stayed in the Monte Carlo's answers to
+    hero's bet (decide()). With one player left who can act (a side pot) that player answers with the heads-up read
+    (sc.oppHU), the story shift recentred as heads-up (STORY_CENTRE) and no MW_BET_SLOPE; MW_BET_SLOPE counts only players
+    who can act. Before, the all-in made every answer one after a call (multiway read, fold odds x OVERCALL_FOLD 1.3).
+    Logs (all to 10 Dec, 4,872 first answers to bets after the flop, reads from earlier hands): in side pots (n 25) they
+    folded 0.440; heads-up read 0.473 (log-likelihood -14.7), multiway 0.471 (-15.6), multiway x1.3 0.526 (-16.0); hero's
+    bets there folded 0.375 against 0.559 (n 8).
+  - `mcMadeCall` (with `mcRiverCap`): where the Monte Carlo decides the river (a player all-in with side pots, stacks the
+    multiway river solver can't play, six or more opponents), hero's bets meet RIVER_MADE_CALL's floor as in the river
+    solver: a hand beating 55% of all hands on the board continues. Whether a solver runs is decided from the spot
+    (`riverSolverRuns`), so the workers' Monte Carlo shares count the same deals as the final pass. Hero's bets there stop
+    at the pot, the river solver's biggest size (an all-in only up to that): with made hands calling every size, value
+    bets drifted to 1.5x pot and shoves, sizes the floor was never fitted on (`mcRiverCap: false` keeps them). Logs: the
+    floor fits the friends' answers to hero's river bets about as well as the read alone (heads-up -177.2 against -177.4,
+    n 234; first multiway answers -31.8 against -33.0, n 40; since 5 Nov -22.9 against -21.8, n 28).
+  - Log replay (frozen captures, every decision after the flop with an opponent all-in and every Monte Carlo river
+    decision with nothing to call, 48, live budget, mix off): 8 picks change. #114's river shove and #1404's 189-chip
+    overbet into 126 with AK high (equity 0.10) become checks; #3199 and #3414's checks become value bets (equity 0.49
+    and 0.56, two players); #1193's trips bet 118 becomes all-in 231 (pot 235); #411's 35 into 106 a pot-size bet; on the
+    flop #416 (AQ, top pair) bets all-in instead of the pot and #114's flop (KK on 9s 6s Ah) raises to 43 instead of calling.
+  - Simulator (v18r regulars, `--stack-mix real`, live budget, 24 cloud chunks on commit 79c0694, B both on vs A
+    `{"mcMadeCall":false,"sidePotHU":false}`; rule set before the runs: in only if the tables with short bot seats pool
+    above +1 SE and the table-stack tables not below -1 SE): short seats (3-handed 20bb, 4-handed 15/40bb, 5-handed
+    12/30/60bb, every other seat from the table's stacks) +0.7 ± 5.3, +7.4 ± 3.2, +5.0 ± 4.9, pooled +5.5 ± 2.4 (+2.3 SE,
+    7,200 deals); table stacks 3/4/5-handed +5.4 ± 5.4, +1.5 ± 3.4, -2.5 ± 4.7, pooled +1.2 ± 2.5 (4,800); all six
+    +3.4 ± 1.7. By the first decision where the arms differ (bb/100 of all hands): river bets that become checks +1.4 ± 0.5
+    (floor alone) and +0.8 ± 0.9 (side pots), side-pot flop bets that get bigger +0.7 ± 0.4, drift -0.5 ± 1.1.
+  - It adds value bets, not bluffs: B bets 29 rivers A checked, and the fixes only lower the folds the Monte Carlo reads.
+    Solved again against the players who can act alone (the blocks rerun with a dump), hero's share against them was 0.60
+    to 0.84 in the 22 side pots (mean 0.75; by the cards ahead 13 times, tied once) and 0.41 to 0.70 against two players
+    in the 7 others. Those hands -84.7bb luck-corrected. Watch: thin value bets in side pots, where the player left may be
+    stronger than read.
+  - Overbets with the floor (`mcRiverCap: false`): +0.1 ± 0.3 (10 of 10,800 hands differ), not taken.
+  Files: /mnt/project-files/patio-solver/sims/2026-12-10-sidepot/ (CHUNKS.md, RESULTS.md, pool.js, firstdiff.js, added2.js),
+  scripts/2026-12-10-sidepot/.
 - Lookahead (`makePlan`, `playOut`, `playOutMulti` in engine.js) runs on the flop and turn. Heads-up, either side
   can raise once per street (hero raises with about 80%+ equity against the betting range). Multiway is a betting
   round in seat order (hero first OOP, last IP) with one raise per street; after hero checks with players still to
@@ -381,6 +437,50 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 - Preflop ranges are soft (`topClassWeights` uses a sigmoid edge, plus a small floor for every hand). Hard top-X%
   cut-offs gave zero weight to hands people really play (KQo raises at 8% PFR), which made reads predict shown
   hands worse than a random guess in the simulator and led to bad turn/river calls.
+- Preflop call ranges by what was called (v1.8.65, `CALL_WIDTH`: READ_PRIORS.home.callWidth {sb 0.83, k 10, big 8}; off
+  (the simulator below): `input.callWidth: true` turns it on, an object turns it on and replaces fields): a call range is
+  the top VPIP of hands less the raising band (the trap rule below), whatever the call was. On, a small blind that
+  completed with no raise in and called nothing after (`sizes.preSb`) reads as the top `stats.sbPlay`, their own share of
+  small blinds played (call or raise; tally `sbOpp`/`sbCall`/`sbRaise`, shrunk by k 10 pseudo-chances to the table's share
+  moved by their looseness, the VPIP family's offset), and a call of a raise to 8bb or more (`sizes.preCallTo`, the
+  biggest raise-to they called) as the top `callBig`. Advice reads carry `sbPlay` either way (`callWidth: false` skips
+  it). Stored hands fill the counts in once (`tagSbPlay`, `db.sbTagged`, both panels; the same as the live counts).
+  - Why (10 Dec, scripts/2026-12-10-trap/ README.md): the 10 Dec evening review's lead was the trap rule (`trap = 0.15 +
+    0.35 x (1 - PFR/VPIP)` of the raising band stays in a call range, the same for everyone). Every shown call in the
+    logs (1,358), scored with the whole line at the read and shows from earlier hands: passive players (PFR/VPIP under
+    0.35) do show more premium hands than read (49 against 25.6; at a showdown 36 against 21.1), but it is worth few nats
+    and per player it loses out of sample: an offset on the trap per player +1.0 ± 1.8 / +1.2 ± 3.4 nats (sd 0.1 / 0.2),
+    the group's +3.0 ± 3.8, by passive / active +4.9 ± 3.4, the formula's two numbers refitted in time order
+    -3.2 ± 3.1. So the trap stays. The same scoring found the widths: friends play about 83% of their small blinds where
+    their VPIP is 58% (a complete read as the top 58% put real holdings like 72o at almost no weight), and call raises to
+    8bb+ with about the top 45% where VPIP says 63%.
+  - Shows (each at the read from earlier hands, its own count taken out; trapcap5.js): showdowns (1,094) +24.1 ± 8.9
+    nats (to 20 Nov +6.9, from 21 Nov +17.2): completes +16.0 ± 7.0 (n 165), 8bb+ calls +8.2 ± 5.4 (n 86), every other
+    call 0. All shows (1,358) +49.1 ± 11.5. The completes' rule: own rate shrunk by k 5-40 +15.3 to +15.6, with the
+    table's rate moved by looseness +16.3 (the one built); the small blind's raises taken out as a band +12.5 ± 7.8.
+    8bb+ calls: from 15bb up +8.9, 8-15bb -0.7 ± 4.3. Not built: the threeBet as a band in 8bb+ calls (+2.7 ± 1.5 on top),
+    cold calls of smaller raises at 0.8 VPIP (+4.4 ± 3.6, in sample).
+  - Log replay (frozen captures, live budget, mix off; capcw.js, solvecw.js, anacw*.js): 1,305 of 7,584 hero decisions
+    face such a call, 150 picks change (79 in kind). Against a complete, preflop 28 big-blind checks become raises and 31
+    raises change size; after the flop 37 change in kind (17 checks become bets, 13 bets checks, 5 folds calls, 2 calls
+    raises). Against an 8bb+ caller 11 change in kind (5 all-ins become checks, folds or a raise, 4 calls folds). Hero's equity against a complete +0.013 to +0.020, against an
+    8bb+ caller -0.005 to -0.024. By its own EVs the changed picks gain 0.17 ± 0.04bb each, by the old ones they lose
+    0.26 ± 0.08. Whether what came back follows the change in the EV of what Marwin did (slope of result minus the old
+    EV on the change, results capped at 50bb, SEs clustered by hand; 1 is right in size, 0 adds nothing): all
+    2.6 ± 0.9, 8bb+ calls 1.9 ± 0.9, completes -1.8 ± 2.9; of the cells looked at, flops after a complete with 3+
+    players -10.4 ± 4.4 (watch). Friends who completed fold to hero's flop bets heads-up 0.25 where read 0.36 (n 63),
+    as do big blinds who checked (0.27 against 0.42, n 30): limped pots are stickier than the read on the flop, with or
+    without this (foldsb.js).
+  - Simulator (v18r with `--stack-mix real`, live budget, 12 cloud chunks on fresh seeds, B on vs A `{"callWidth":false}`;
+    rule set before the runs: on unless the four tables pool below -1 SE): heads-up +1.6 ± 7.5 (1,800 deals), 3-handed
+    -24.0 ± 12.5, 4-handed -20.6 ± 13.5, 5-handed -4.5 ± 11.4 (1,200 each); pooled -7.3 ± 5.2 (-1.4 SE, 5,400 deals; by
+    hands -11.5 ± 6.0), so it is off. The v18r bots have the habit (in the small blind with no raise in each plays its own
+    top share of hands, bots.js `sbPlay`), so the test is fair: the read is closer and the play built on it is not. Split
+    by the first decision where A and B differ, the loss is spread over the spots it touches (flop opening the betting
+    -4.1 ± 4.1, preflop facing a raise -3.9 ± 2.2, the big blind's option -1.3 ± 1.4). The stopped v17r run (8 chunks,
+    heads-up and 3-handed) had +8.7 ± 9.8. Next: the 8bb+ half alone (the replay's results backed it, the completes'
+    didn't), and limped flops with 3+ players. Files: /mnt/project-files/patio-solver/sims/2026-12-10-callwidth/ (v18r/
+    RESULTS.md, CHUNKS.md; the v17r chunks in chunks/).
 - Reads model (`computeStats` in engine.js): hierarchical Bayesian. VPIP, PFR (share of VPIP), bet, fold and raise
   (share of continues) are logistic random-effects fits (`fitFamily`): rate = sigmoid(mu_context + u + v_context),
   player effect u with a Student-t(3) prior (scale `tau`), per-context effects v (`tauC`). Contexts: position, street,
@@ -1357,6 +1457,32 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   1,000 deals (pooled about +28 ± 16), heads-up +14.2 ± 22.9 (1,500 deals; the gate was -17 ± 13 heads-up). Re-raise rate 1x instead of 2x:
   -20.8 ± 21.2 (4-handed, 1,000 deals). `input.reraiseModel: false` turns it off.
   Since v1.8.44 the 2x is RAISED_RR's per-player multiplier (below, "Answers to hero's raises").
+- Raises after the flop follow preflop aggression (v1.8.65, `RAISE_LINK`: READ_PRIORS.home.raiseLink {pfr 0.3};
+  `input.raiseLink: false` is the v1.8.64 rule, a number sets pfr): the raise family's prior (computeStats, fitted after
+  the others) moves in log-odds by 0.3 x the player's own PFR offset (the PFR family's u), so a player who seldom raises
+  preflop starts from a lower raise rate facing a bet after the flop, and their own raises move it from there. Players
+  with no preflop count and hero's own range (solid) are unchanged. makePredictor takes a ctx, so the simulator scores
+  each side of an A/B with its own read (agents.js passes the variant's raiseLink).
+  - Why (10 Dec research note, finding 1: passive players raise facing a bet about half as often as read; tawan 0.046
+    against 0.072, n 239): every friend's answer to a bet after the flop in the logs to 10 Dec (5,619, 465 raises; read
+    530.5), predicted from earlier hands (scripts/2026-12-10-trap/ raisebench*.js, anaraise2.txt). Nats over the read:
+    pfr 0.2 / 0.3 / 0.4 / 0.5 / 0.8 +7.6 ± 1.9 / +9.9 ± 3.0 / +10.9 ± 4.1 / +10.7 ± 5.2 / +2.6 ± 8.6; 0.3 is the first
+    half's best (to 20 Nov +3.2 ± 2.2, from 21 Nov +6.6 ± 2.0). A wider tau (0.7) +4.5 ± 3.1, the bet offset instead
+    -4.5 to +3.4, a lower raise level for everyone +2.2 to +4.7 (on top of 0.3, +1.0: not built). The gain is in
+    passive players with few answers (leballs, kaka, Ploen, tawan: 18 raises where the read said 38, +5.6 nats); players
+    with hundreds of answers barely move (Primechoo -0.3, Jagger +0.1). Linking families was tried on the first logs
+    (bet -> raise, VPIP -> fold: under 0.003 log-loss); this one is 0.0018 nats an answer, but a raise is rare.
+  - Log replay (frozen captures of all 4,197 hero decisions after the flop, live budget, mix off; capraise.js,
+    solveraise.js, anaraise3.js): the opponents' raise reads move by -0.003 on average (sd 0.009). 57 picks change, 25
+    in kind (13 checks become bets, 8 of them flop bets into 3+ players, 4 with under 0.3 equity into passive players;
+    7 bets become checks; 5 call/fold/raise swaps), 32 bet sizes; all near ties (by its own EVs +0.12 ± 0.05bb each, by
+    the old -0.10 ± 0.04). What came back can't tell them apart.
+  - Simulator (v18r with `--stack-mix real`, live budget, 12 cloud chunks on fresh seeds, B on vs A `{"raiseLink":false}`;
+    rule set before the runs: on unless the four tables pool below -1 SE): heads-up +4.1 ± 7.3 (1,800 deals), 3-handed
+    +5.1 ± 16.9, 4-handed with no warm-up (young reads, where the link matters most) +13.3 ± 16.8, 5-handed -3.2 ± 10.7
+    (1,200 each); pooled +3.3 ± 5.4 (+0.6 SE, 5,400 deals; by hands +4.3 ± 6.8): no loss and no win of its own, so it is on
+    for the reads (merge bar's exception). No first-difference spot outside 2 SE. The stopped v17r run had one heads-up
+    chunk, -29.0 ± 20.7. Files: /mnt/project-files/patio-solver/sims/2026-12-10-callwidth/v18r/ (RESULTS.md).
 - Answers to hero's raises after the flop (v1.8.44, `COLD_RAISE` {odds 2, rr 0.25, tau 0.5} and `RAISED_RR` {mult 0.7,
   fitMult 0.6, tau 0.5}; `input.coldRaise: false` / `input.raisedRR: false` are the v1.8.43 rules, a number sets the
   table's odds / mult). All logs to 21 Nov (1,584 hands; every logged decision re-solved on main from frozen captures,
@@ -1389,6 +1515,27 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     multiplier learns from their answers. Files: sims/2026-11-21-vsraise/.
   - Not changed: the bettor's own fold to hero's raise (raiseAggFold 0.55): the Monte Carlo said 0.26 where 0.355
     folded (n 76), but the first half of the logs is on target (odds x1.05) and the second half x2.45. Watch it.
+  - Tried and dropped (10 Dec night): that fold (`RAISED_FOLD`, code at dae3da7 on claude/project-thread-ufeo7o). To
+    Marwin's raises after the flop the bettor folded 0.479 where main read 0.261 (n 169, every street, both halves of the
+    logs; to friends' raises 0.325 against 0.242), so a bettor facing hero's raise was read as answering a bet of the
+    raise's price (their fold curve at price / pot, x2 in fold odds multiway, per player from their own answers), one
+    way (each raise valued at the lower of the two answers' EVs; the river and turn solvers only with hero ahead of the
+    range). Log replay: everyone folding to his raises read 0.197 -> 0.388, done 0.418 (log-likelihood -134.5 -> -113.2);
+    87 of 1,107 picks change, all raises taken away (flop raise -> call 44, smaller 25, turn and river raise -> call 18).
+    Simulator (v18r with the table's stacks, live budget; rule set before the runs: on only above +1 SE): -18.5 ± 5.4
+    bb/100 over the first 6,050 deals, when the chunks not yet started were cancelled; with every chunk that ran
+    -12.8 ± 3.9 over 12,100 (heads-up -19.0 ± 4.5, 3-handed +1.1 ± 10.9, 4-handed +8.0 ± 10.4). Its own spots
+    -6.9 ± 3.1, nearly all strong hands whose raises became calls (0.7+ equity -8.4 ± 1.7; turn and river raises, the
+    turn solver's -4.3 ± 1.3 of it; flop raises that became calls +0.2 ± 1.3bb each). The logs say the same overall: what
+    came back at his 157 logged raises was -1.7 ± 4.2bb against main's EV and +6.4 ± 4.2 against the fix's (8bb lower,
+    12bb on 0.7+ equity); luck-corrected and with his later departures from the advice added back (Luck-corrected log
+    results), -2.7 ± 4.1 and +5.3 ± 4.2. By street that is main's flop raises -9.9 ± 3.9 (the fix's -2.3 ± 3.8) and
+    turn +12.3 ± 9.6: right overall, high on the flop and low on the turn. The v18r bots fold to hero's flop raises as
+    the friends do (0.35-0.47 against 0.16-0.19 read), so the flat flop result was a fair test. So the friends do fold
+    more to his raises than read, but the read's raise EVs are right: the hands that really continue are weaker than the
+    top of the betting range. Check what came back against each arm's EV, not only the
+    fold calibration, before changing an answer. Files: /mnt/project-files/patio-solver/sims/2026-12-10-raisedfold/
+    (RESULTS.md), scripts/2026-12-10-research/rfold/.
 - Recent betting (v1.8.45, `BET_RECENT` {lam 0.95, sd 0.5, max 60}; off: `input.betRecent: true` turns it on, an object
   turns it on and replaces fields, `false` doesn't compute it): a player's bet rate when they can open the betting after
   the flop (check or bet, no bet in yet) moves with their newest such chances. The tracker keeps the newest 60 per player with the read's P(bet) before
@@ -2160,6 +2307,45 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     -5.1 ± 7.7; on the plain bots flop into 3+ -10.5 ± 10.2. Watch: friends calling hero's big bets into 3+ players
     (the per-player multiplier follows each one's own answers). Files: /mnt/project-files/patio-solver/sims/
     2026-12-02-mwslope/ (CHUNKS.md, RESULTS.md, pool.js, k3diff.js), scripts/2026-12-02-mwfold/ (README.md).
+  - Tried and kept off (10 Dec): the shift by the bet's size in chips (`MW_BET_SLOPE.chip`, null; `input.mwBetSlope:
+    { chip: [5, 25] }` turns it on): the shift x clamp(ln(bet in bb / 5) / ln(25 / 5), 0, 1), none at 5bb or less, all of
+    it from 25bb, one way; per player, each first answer scored with its own bet's ramp (`mwChipRamp`). What went in
+    (v1.8.64, no advice change): the tracker records the bet in big blinds on every first answer (tally.mwFolds `b`;
+    entries stored before fill it in once from the stored hands, `tagMwChips`, `db.mcTagged`, both panels), so a later
+    re-check can score each friend's answers by chips. With `chip` null the engine is bit-identical (bench: all same).
+    - Why (analysis/2026-12-10-evening.md, follow-up 1: since 2 Dec the panel's bets of 1.2 pots or more into 2+ players
+      were folded to 3 times in 12 where it read about 7): the friends' extra folds come with bets big in chips, not big
+      against the pot alone. First answers to 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb (11),
+      1.00 from 25bb (6); into two 0.53 / 0.73 / 0.67 (32 / 30 / 12). The 1.5-pot stabs that got called were small bets
+      into limped pots. Everyone-folds, each day scored with slopes fitted on the days before: shipped +6.36 nats over
+      the slope off, the ramp +7.77; since 3 Dec -1.62 against +1.79 (first answers -3.07 against +1.56). Every ramp
+      from 3-20 to 8-30bb scores about the same.
+    - Log replay (all 909 multiway decisions with nothing to call, frozen captures, live budget, mix off): 91 picks change
+      (39 in kind); bets of 1.2 pots or more go to stronger hands (equity 0.37 -> 0.52; under 0.3 equity 19 -> 9); 10 Dec's
+      three 1.5-pot stabs into three players in 4bb pots (#3399, #3403, #3410) become checks.
+    - Simulator (v17r, live budget, 150bb, 42 cloud chunks, B the ramp vs A main; rule set before the runs: on only if
+      the habit tables pool above +1 SE and the plain ones not below -1 SE). Habit bots (v17r plus the friends' first
+      answers by opponents, size and chips: bots.js `cutFirstKC`, fitted with fit-v14.js --first-kc; 85%+ bets into 3+
+      players fold 0.69 / 0.88 / 0.94 by chips, the friends 0.64 / 0.91 / 1.00): 3-handed -28.2 ± 15.1, 4-handed
+      -16.8 ± 16.4, 5-handed +28.6 ± 15.0, 6-handed +26.0 ± 20.6; pooled +0.2 ± 8.2 (0.0 SE, 5,300 deals). Plain v17r
+      3-handed -13.6 ± 15.8, 4-handed -27.8 ± 18.1, 5-handed -16.6 ± 16.8; pooled -18.7 ± 9.7 (-1.9 SE, 3,600 deals). So
+      it stays off.
+      - Split by the first decision where A and B differ: its own spots (hero opening the betting into 2+ players) add
+        +1.2 ± 5.8 bb/100 on the habit tables (into 3+ +4.5 ± 4.0: air stabs that become checks; into two -3.3 ± 4.2:
+        medium hands' 5-12bb bets) and -20.7 ± 7.2 on the plain ones (into two -16.3 ± 5.5); the rest is drift.
+    - Files: /mnt/project-files/patio-solver/sims/2026-12-10-mwchip/ (CHUNKS.md, RESULTS.md, pool.js, chipdiff.js,
+      profiles-v17r-chip.json, pilot-v16r/), scripts/2026-12-10-mwchip/ (README.md, rep/).
+  - Tried and dropped (10 Dec night): the same fit redone on every hand to 10 Dec, `{ slope: 0.33, slope3: 0.33 }`.
+    Logs: it ties the shipped slopes overall (everyone-folds +5.91 nats over off against +6.36, first answers +4.68
+    against +4.24) and is 1-2 nats better since 3 Dec (-0.75 against -1.62, -1.40 against -3.07); at hero's own sizes the
+    engine's Monte Carlo scores it -1.06 nats against main (since 3 Dec +0.41): into 3+ players it reads bets small in
+    chips better and big ones worse. Log replay: 41 of the 909 picks change, 19 bets become checks (1.2-pot+ bets with
+    equity under 0.3: 19 -> 5). Simulator (v18r, `--stack-mix real`, live budget, 28 cloud chunks; rule set before the
+    runs, a no-loss check since it is the same fit with more hands: in unless below -1 SE): 4-handed +7.2 ± 7.2, 5-handed
+    -27.9 ± 8.1, 6-handed -1.8 ± 12.4; pooled -7.3 ± 4.9 (-1.5 SE, 5,200 deals), so main's slopes stay. Its own spots
+    (hero opening into 2+) -4.6 ± 3.8 bb/100, nearly all into 3+ players, where the air it checks gets folded to by the
+    v18r bots (they fold to big multiway flop bets a little more than the friends). Files: sims/2026-12-10-mwslope3/
+    (CHUNKS.md, RESULTS.md, firstdiff.js).
 - Multiway fold structure (logs, first bets of 25-110% pot answered by 2+ friends, 128 hands): the first to answer
   folds 47%, the last 52% when the rest folded but 69% when someone stayed, and two players both fold 21% (three:
   26%). Multiplying each player's multiway fold rate gave about 38% for two. Since v1.7.2 players answer a bet in turn
@@ -2383,6 +2569,36 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   hero's size is on target heads-up, 0.353 vs 0.371, n 70, and so is equity when called); preflop raises +1.69 ± 0.49,
   multiway +3.18 ± 0.96 (led to PF_FLOP_EDGE_MW); by opponent nobody outside 2 SE but Marker postflop (-4.5 ± 1.4, n 15).
   Hero's heads-up river calls after checking the river won 1 of 12 at 0.29 predicted (main still calls 7): thin, watch.
+- Luck-corrected log results (10 Dec, test/log-luck.js; Marwin, 10 Dec: "work all night ... diagnostics"): the simulator
+  takes the card luck out of every result (AIVAT, test/sim/game.js ValueFn) and the logs had nothing like it, so a log
+  check of what came back against the EV carried every card that fell after the decision.
+  - Each board card dealt while hero is in with someone else: corr = (V with the card - V before it) x (1 + 0.8 x
+    min(behind / pot, 1.5)), V hero's check-down value (his share of the pots, side pots included, minus what he put in).
+    The scale is fixed before the card, so each correction has zero mean whatever V is; V only decides how much noise
+    goes. The other hands are drawn from each player's line read as a typical friend's (the home prior through
+    buildRange, `--model random`: any hands); when no more betting can happen and the cards were shown, from the real
+    hands, exactly (the all-in EV). The deal: beta x (his equity against random hands - 1 / players), beta fitted per
+    table size (adjDeal; leave it out for decisions, whose cards were dealt).
+  - All logs to 10 Dec (3,111 hands with a result): his result's spread 24.1 -> 18.1 bb a hand (variance -44%; a perfect
+    V, the shown cards, would give 15.8 and is biased); by line ranges 18.1, any hands 18.3. The corrections average
+    -0.12 ± 0.31 (zero, every street). What came back from his decisions: preflop SE 0.50 -> 0.33, flop 0.62 -> 0.49,
+    turn 0.79 -> 0.69 (the river has no cards after it). Card removal from what the others did is the only bias, a few
+    hundredths of a card's odds.
+  - Read with it (frozen captures re-solved on main, the turn/river thread's dec62): what came back minus the EV of his
+    action, bb a decision, preflop +0.11 ± 0.33, flop -1.82 ± 0.49, turn -2.35 ± 0.69, river -1.93 ± 0.89; his postflop
+    bets -2.78 ± 0.64 and checks -1.86 ± 0.57, calls -1.60 ± 1.41. The postflop EVs run about 2bb high a decision (each
+    street's number holds the later streets' too). Files: /mnt/project-files/patio-solver/scripts/2026-12-10-research/
+    luck/ (luck-all.ndjson: every hand, ready to join by t and di).
+  - The flop (10 Dec night, scripts/2026-12-10-research/flop/ README.md): with his later departures from the advice added
+    back the flop's -1.82 is -1.19 ± 0.50, and its own step (the EV at his next decision against the flop EV, less the
+    cards between) is -0.06 ± 0.21: the flop EVs agree with the turn's and inherit the later streets' gap. It is the
+    strong bets (heads-up, 0.7+ equity: -7.1 ± 2.3, n 135; under 0.7 on target), lost mostly at river value bets later
+    in the hand (-3.1 ± 1.4 of it) and the flop's own step (-1.5 ± 1.0). Both halves in time and Mark (90 of the 135,
+    -8.5 ± 2.6) the same. The lookahead's RIVER_MADE_CALL floor is not it: dropping it with hero ahead of half the range
+    (the turn/river thread's riverValue idea, there for the river solver; here plan-part.patch, not merged) lowers the
+    flop EVs by 0.2bb nearly flat (strong bets 0.3) and changes 67 of 1,867 flop picks. Friends fold to hero's flop bets
+    by how his hand hit (+1.8 ± 0.5 in log-odds per unit of hero's equity beyond the read; the v18r bots +1.1), but the
+    weak bets a fix for that would make look worse are on target as a whole.
 - Simulator caveat (4 Nov audit): the v7 bots continue by absolute hand strength, so where their range is weak they fold
   far more than any read of their average rate. Hero's heads-up bets of 0.85 pot or more: bots fold 81% (predicted 57%,
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The

@@ -6,7 +6,7 @@ for measuring changes (those two still work and are left as they were).
 
 ```
 node test/sim/run.js --hands 2000 --players 4 --bots friends                  # solver vs bots fitted to Marwin's friends
-BOTPROFILES=test/sim/profiles-v18r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
+BOTPROFILES=test/sim/profiles-v19r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
      --stack-mix real --a-ref main --b-ref my-branch                          # the main check: the regulars at the table's
                                                                               # stacks, live budget
 node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
@@ -536,6 +536,44 @@ bots, seed and block size), so a third arm can be added later without replaying 
   level; it didn't move chipTilt's A/B on 11 Nov (60 and 300bb), but a change that gains in deep pots should be judged at
   the table's depths. Files: /mnt/project-files/patio-solver/sims/2026-12-10-v18r/ (RESULTS.md, tc/, live/,
   chunk.sh, v18r.json), scripts/2026-12-10-research/evgap/.
+* v19r (10 Dec night; `BOTPROFILES=test/sim/profiles-v19r.json`, played with `--stack-mix real`): v18r plus how the
+  friends answer hero's river and turn bets by hand strength. The turn/river thread read the v18r bots as paying off
+  hero's river value bets more than the friends, which would keep the simulator from judging riverValue. The logs since
+  21 Nov say the level was close and the shape wrong: v18r answered hero's river bets with a sharp line (made-hand
+  percentile 0.55 moved by size and chips, `heroRiverAbs`), so its callers were strong hands only (under 0.45 of all
+  hands 7% of its heads-up callers, the friends 17%, n 48; multiway 0.7+ 61% against 17%, n 12), and multiway it called
+  hero's 85%+ turn bets far more than the friends (folds 0.52 against 0.79, n 19).
+  New knobs (bots.js, null in v18r, which plays bit-identically):
+  - `riverAns` {a, bb, mw, mwBB, w}: hero's first river bet is answered with sigmoid((hp - T) / w), T = a + bb l +
+    (multiway at the bet: mw + mwBB l), l = ln(bet in bb / 8), hp the hand's share of all hands it beats on the board.
+    Hero's river raises keep heroRiverAbs. Fitted by maximum likelihood on the friends' 136 answers since 21 Nov (calls
+    at the caller's shown strength, every river caller shows; folds against the strength the bots hold in the same spot,
+    from BOT_DUMP; raises left out), the form chosen by time-blocked cross-validation (held-out log-likelihood over 8
+    blocks: v18r's form refitted -164.2, this -86.0). Group a 0.473, bb 0.089, mw 0.071, mwBB 0.113, w 0.121; each
+    regular's own a shrunk to it (sd 0.03; wider loses out of sample: the regulars' own levels don't beat the group's
+    yet). On the 121 answers before 21 Nov, never fitted: v18r's rule -129.2, this -77.5.
+  - `turnCut` {hu: [3], mw: [3]}: a shift on the continue cut answering hero's first turn bet, by heads-up / multiway and
+    size (<45%, 45-85%, 85%+), each cell's target shrunk by 10 answers to the bots' own rate, then each regular's own.
+  table-check.js has rows for hero's river answers by his equity (`A hero river ... by hero eq`) and for the strength of
+  the players who call his river bets (`D callers of hero's river bet`) since v19r.
+  Table check against the hands since 21 Nov (`--stack-mix real`, fresh seeds, the v18r sizes; both on the new rows):
+  rows off v18r -> v19r heads-up 11 -> 10, 3-handed 35 -> 29, 4-handed 37 -> 35, 5+ handed 41 -> 41, pooled
+  (`--match-seats`) 42 -> 29 (20+ real answers 32 -> 22); live budget pooled 22 -> 16. Pooled, real / v18r / v19r:
+  heads-up callers of hero's river bets under 0.45 0.167 / 0.073 / 0.151, multiway callers at 0.7+ 0.167 / 0.606 / 0.319,
+  heads-up folds to his river bets with 0.85+ equity 0.538 / 0.575 / 0.474, multiway folds to his 85%+ turn bets 0.789 /
+  0.524 / 0.860. Still short: heads-up folds to 25bb+ river bets (0.611 against 0.480 / 0.455 live, z -1.5), and the TD
+  of his river bets (-6.6 ± 2.3 at the table, -2.6 against the bots). So these bots pay value bets a little more than the
+  friends, most at 25bb+: a change that reads more folds to value bets isn't flattered by them.
+  v19r with `--stack-mix real` is the main check from 10 Dec night (late); v18r is the second look. Files:
+  /mnt/project-files/patio-solver/sims/2026-12-10-v19r/ (RESULTS.md, tc/, live/, tc19/), scripts/2026-12-10-research/v19/.
+* Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
+  2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
+  into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },
+  on top of `cutFirstK`). Fitted with `fit-v14.js --first-kc --real <logs> --dump n:file ...` on BOT_DUMP dumps of plain
+  v17r bots (every log to 10 Dec, each cell shrunk 10 answers toward the bots' own share), with cutFirstK refitted in the
+  same pass. First answers to 85%+ bets into 3+ players by chips: plain v17r 0.63 / 0.70 / 0.78, these bots 0.69 / 0.88 /
+  0.94, the friends 0.64 / 0.91 / 1.00 (14 / 11 / 6). Files: sims/2026-12-10-mwchip/ (CHUNKS.md, RESULTS.md),
+  scripts/2026-12-10-mwchip/dumps/.
 * Mark bot, v16r-mark (9 Dec, Mark mode; `BOTPROFILES=test/sim/profiles-v16r-mark.json`, `--bots home:mark` or
   `home:mark,friends`, with `--mark mark`): v16r without f4 (the regular fitted on all of Mark's hands) plus `mark`,
   fitted on Mark's own hands since 21 Nov only (his game changed then: analysis/2026-12-08-mark.md), every account of

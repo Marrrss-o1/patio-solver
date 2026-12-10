@@ -344,6 +344,12 @@ const HOME_DEFAULT = {
   // into two players (n 54) and 0.95 into three or more (n 20); cutShift's one multiway row pools both (MW_BET_SLOPE,
   // engine.js). Fitted by test/sim/fit-v14.js --first-k.
   cutFirstK: null,
+  // 10 Dec (MW_BET_SLOPE.chip's habit bots): cutFirstKC { '2' | '3': [size bucket][bet in bb: under 8, 8-25, 25+] }, on
+  // top of cutFirstK, the same first answers by the bet's size in chips. The friends fold more to big bets mostly when
+  // they cost them a lot: first answers to Marwin's 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb
+  // (11), 6 of 6 above; into two 0.53 / 0.73 / 0.67 (32 / 30 / 12) (all logs to 10 Dec; MW_BET_SLOPE.chip, engine.js).
+  // Fitted by fit-v14.js --first-kc. Off in every profile in this repo.
+  cutFirstKC: null,
   // v16 (11 Nov): sizeSt [flop, turn, river] moves the bet-size target (log of the pot share) by street. The friends'
   // first bets after the flop by others than Marwin, all logs to 10 Nov, against v15r bots at the same pot (in big
   // blinds): flop +0.05, turn -0.04, river +0.33 (n 285; after calling the turn +0.45, n 51) in log size, so the bots'
@@ -434,6 +440,20 @@ const HOME_DEFAULT = {
   // (30) above, against 8bb+ raises over limpers 0.39 (54) and 0.16 (31); the v17r bots 0.66-0.75 up to 30bb (fitted when
   // their big opens were 150bb shoves, where the cliff folds nearly everything). Null keeps the old rule (bit-identical).
   pfBig1: null,
+  // v19r (10 Dec night): riverAns { a, bb, mw, mwBB, w }, the answer to hero's first river bet by the hand's strength,
+  // in place of heroRiverAbs's sharp line there: continue with sigmoid((hp - T) / w), T = a + bb x l + (multiway at the
+  // bet: mw + mwBB x l), l = ln(the bet in big blinds / 8), the bet capped to 1-200bb; hp the hand's share of all hands it
+  // beats on the board. The friends answer by strength, but softly: since 21 Nov a fifth of their calls of Marwin's river
+  // bets were hands under 0.45 (heads-up, n 49; 31 Oct - 20 Nov the same) where the v18r bots' 0.55 line let 3% through,
+  // and they fold some made hands to big bets (heads-up 0.61 at 25bb+). Fitted on their answers by maximum likelihood,
+  // folds against the bots' own hand distribution there (fitriver.js, research files): v18r's rule -146.1 nats over 136
+  // answers, this -76.2; on 121 answers from before 21 Nov that no fit saw, -129.2 against -77.5. a is each player's own
+  // (the group's 0.473 moved by their answers, shrunk). Hero's river raises keep heroRiverAbs. turnCut { hu | mw: [under
+  // 45%, 45-85%, 85%+ of the pot] }: added to the continue cut answering hero's first turn bet, by heads-up or multiway
+  // at the bet and size; the friends fold to Marwin's turn bets into 2+ players 0.51 (n 76) where the v18r bots folded
+  // 0.38 (cutShift and cutFirstK pool the flop, which is on target, with the turn). Null keeps the old rules
+  // (bit-identical).
+  riverAns: null, turnCut: null,
 };
 // BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
 // what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
@@ -706,6 +726,11 @@ function homeBot(params) {
         const row = P.cutFirstK[kAtBet >= 3 ? '3' : '2'];
         if (row) tc += row[bkt] || 0;
       }
+      if (P.cutFirstKC && firstAns && byHero && !huAtBet && (v.street === 3 || v.street === 4) && bkt >= 0) {
+        const row = P.cutFirstKC[kAtBet >= 3 ? '3' : '2'];
+        if (row && row[bkt]) tc += row[bkt][bbBucket(v.cur / bb)] || 0;
+      }
+      if (P.turnCut && first && byHero && v.street === 4 && bkt >= 0) tc += (P.turnCut[huAtBet ? 'hu' : 'mw'] || [])[bkt] || 0;
       const wcEff = P.wc * (hpNow ? P.hpWc : 1);
       let pCont = sig((hpC - tc) / wcEff);
       const dc = P.drawCall * (hpNow ? P.hpDraw : 1);
@@ -725,10 +750,17 @@ function homeBot(params) {
       // v13 (heroRiverFloor 1): a floor only. With the pure rule the bots fold 51% to hero's heads-up river bets where the
       // friends fold 36% (n 72, all logs to 5 Nov; the made-call read says 36%): weak hands at the top of a weak range
       // fold although the friends call with them as read.
-      let abs = null;
-      if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1) && !(P.heroRaiseCut && raisedByHero)) {
+      let abs = null, absT = null, absW = null;
+      if (P.riverAns && v.street === 5 && first && byHero) {
+        const RA = P.riverAns, l = Math.log(clamp(v.cur / bb, 1, 200) / 8);
+        absT = RA.a + RA.bb * l + (huAtBet ? 0 : RA.mw + RA.mwBB * l); absW = RA.w;
+        abs = sig((hp - absT) / absW);
+        pCont = abs;
+      } else if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1) && !(P.heroRaiseCut && raisedByHero)) {
         const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
-        abs = sig((hp - P.heroRiverAbs - shift) / (P.heroRiverW || 0.02));
+        absT = P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
+        absW = P.heroRiverW || 0.02;
+        abs = sig((hp - P.heroRiverAbs - shift) / absW);
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
       }
       const reR = P.reRaise !== 1 && (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise') ? P.reRaise : 1;
@@ -743,7 +775,7 @@ function homeBot(params) {
       }
       const pRaise = pRv + (1 - pCont) * pRb;
       if (BOT_DUMP && v.real && (first || (P.tag && ownAgg && v.raises >= 2))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
-        abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
+        abs: abs != null ? 1 : 0, absT, absW: absW != null ? absW : P.heroRiverW || 0.02, absFloor: P.heroRiverFloor && !(P.riverAns && first && byHero) ? 1 : 0, ra: P.riverAns && v.street === 5 && first && byHero ? 1 : undefined,
         pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1 });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];

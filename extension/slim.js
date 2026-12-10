@@ -14,6 +14,7 @@ function slim(r) {
     allinTie: r.allinTie || null,
     markMode: r.markMode || null,
     riverValue: r.riverValue || null,
+    sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map((o) => ({
       name: o.name, pending: o.pending, aggressor: o.aggressor, profile: o.profile,
@@ -22,7 +23,7 @@ function slim(r) {
         hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, af: o.stats.af,
         foldToBet: o.stats.foldToBet, confidence: o.stats.confidence,
         exploitWeight: o.stats.exploitWeight, accuracy: o.stats.accuracy, strengthBias: o.stats.strengthBias,
-        callBig: o.stats.callBig, tiltAgg: o.stats.tiltAgg, tiltPas: o.stats.tiltPas, tiltHero: o.stats.tiltHero,
+        callBig: o.stats.callBig, sbPlay: o.stats.sbPlay, tiltAgg: o.stats.tiltAgg, tiltPas: o.stats.tiltPas, tiltHero: o.stats.tiltHero,
         mwBet: o.stats.mwBet, tiltCheckBet: o.stats.tiltCheckBet ? { tilt: o.stats.tiltCheckBet.tilt, n: o.stats.tiltCheckBet.n } : undefined,
         // The per-player reads the hand log keeps (tracker noteAdvice); before v1.8.45 they never reached it.
         predAccuracy: o.stats.predAccuracy || undefined, rangeNoise: o.stats.rangeNoise, certainty: o.stats.certainty,

@@ -16,6 +16,9 @@
 //      act, checked to by hero, checked to by someone else
 //   A and D also have rows by big blinds: answers to hero's river bets by the bet's size in big blinds, and the shown
 //      strength of a river bettor by the bet's size in big blinds
+//   v19r: answers to hero's first river bet by his equity there (the advice's, against the read: under 0.5, 0.5-0.85,
+//      0.85+), and the shown strength of the players who called it (D callers: the mean, and the share under 0.45,
+//      0.45-0.7 and 0.7+; every river caller shows)
 // --who NAME (Mark mode): only that player's answers, bets and shows (the real logs; --who-sim NAME for the simulated
 //   hands, default the same name), and only hands they were dealt into. "Everyone folded" rows then count heads-up spots
 //   against that player only.
@@ -38,6 +41,8 @@ const toB = (bb) => (bb <= 2.5 ? '<=2.5bb' : bb <= 3.5 ? '2.5-3.5bb' : bb <= 5 ?
 const putB = (bb) => (bb < 7 ? '<7bb' : bb < 20 ? '7-20bb' : bb < 50 ? '20-50bb' : '50bb+');
 const betBB = (bb) => (bb < 8 ? '<8bb' : bb < 25 ? '8-25bb' : '25bb+');
 const rbetBB = (bb) => (bb < 15 ? '<15bb' : '15bb+');
+const eqB = (e) => (e == null ? null : e < 0.5 ? 'eq <0.5' : e < 0.85 ? 'eq 0.5-0.85' : 'eq 0.85+');
+const strB = (x) => (x < 0.45 ? '<0.45' : x < 0.7 ? '0.45-0.7' : '0.7+');
 // Simulated entries carry no result (the sim resets every stack each hand, and the tracker reads results from the next
 // hand's stacks), so for them hero's net is worked out from the hand: chips put in, folds, the shown cards, side pots
 // as game.js pays them. Null when a live player's cards are unknown.
@@ -113,6 +118,9 @@ function measure(hands, opts = {}) {
     let preRaises = 0;
     const role = {}; // preflop role before the first re-raise: opener, limper, caller (cold: none)
     const betIn = {}, checkedBy = {}, riverBet = {};
+    const rivCallers = []; // players who called hero's first river bet, with heads-up / multiway at the bet
+    const rivAdv = (h.advice || []).find((a) => a.street === 5 && /^(bet|allin)/.test(a.did || '') && !(a.toCall > 0)) ||
+      (h.advice || []).find((a) => a.street === 5 && (a.kind === 'bet' || a.kind === 'allin') && !(a.toCall > 0));
     for (let i = 0; i < log.length; i++) {
       const x = log[i];
       if (x.act === 'sb' || x.act === 'bb') continue;
@@ -190,7 +198,12 @@ function measure(hands, opts = {}) {
           // players who don't (cold); the two fold very differently
           if (mine(y.who)) {
             cnt(first ? key : key + (inStreet[y.who] ? ' (had bet or called)' : ' (cold)'), a);
-            if (first && x.hero && x.st === 'river') cnt(`A hero river ${hu} by bb ${betBB((x.amt || 0) / bb)}`, a);
+            if (first && x.hero && x.st === 'river') {
+              cnt(`A hero river ${hu} by bb ${betBB((x.amt || 0) / bb)}`, a);
+              const eb = eqB(rivAdv && rivAdv.equity);
+              if (eb) cnt(`A hero river ${hu} by hero ${eb}`, a);
+              if (a === 'call') rivCallers.push({ who: y.who, hu });
+            }
           }
           if (a === 'raise') break;
         }
@@ -215,6 +228,13 @@ function measure(hands, opts = {}) {
         val(`D shown strength ${heroIn ? 'hero in' : 'hero out'} ${b}`, s);
         val(`D shown strength all ${b}`, s);
         if (riverBet[p.name] != null) val(`D shown strength river bettor by bet ${rbetBB(riverBet[p.name])}`, s);
+      }
+      for (const c of rivCallers) {
+        const p = h.players.find((q) => q.name === c.who);
+        if (!p || !p.shown || p.shown.length !== 2) continue;
+        const s = beatShare(p.shown, h.board);
+        val(`D callers of hero's river bet ${c.hu} strength`, s);
+        cnt(`D callers of hero's river bet ${c.hu} by strength`, strB(s));
       }
     }
     // E: TD per hero decision (advice entries aligned to hero's actions by `did`)
@@ -275,7 +295,7 @@ function report(real, sim, opts = {}) {
     if ((a ? a.n : 0) < min && (b ? b.n : 0) < min) continue;
     const isMean = (a || b).mean;
     const outs = isMean ? [null] : k.endsWith('everyone folded') ? ['yes'] : k.endsWith('half pot') ? ['over'] :
-      k.startsWith('G ') ? ['<45%', '45-85%', '85%+'] : k.startsWith('H ') ? ['bet'] : ['fold', 'call', 'raise'];
+      k.startsWith('G ') ? ['<45%', '45-85%', '85%+'] : k.startsWith('H ') ? ['bet'] : k.endsWith('by strength') ? ['<0.45', '0.45-0.7', '0.7+'] : ['fold', 'call', 'raise'];
     for (const o of outs) {
       const ra = a ? (isMean ? mean(a) : rate(a, o)) : null;
       const rb = b ? (isMean ? mean(b) : rate(b, o)) : null;
