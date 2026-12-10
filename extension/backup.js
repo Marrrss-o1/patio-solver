@@ -106,6 +106,8 @@
       load, save, handsOf,
       // "Reset reads": the next save may replace the copy with the empty reads.
       reset() { allowShrink = true; },
+      // This panel stops owning the reads (another tab took over, v1.8.63): a write still waiting for its turn is dropped.
+      stop() { if (timer) { clearTimeout(timer); timer = null; } pending = null; stored = null; },
     };
   }
 
