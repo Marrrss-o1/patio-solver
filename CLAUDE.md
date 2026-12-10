@@ -1512,13 +1512,17 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     87 of 1,107 picks change, all raises taken away (flop raise -> call 44, smaller 25, turn and river raise -> call 18).
     Simulator (v18r with the table's stacks, live budget; rule set before the runs: on only above +1 SE): -18.5 ± 5.4
     bb/100 over the first 6,050 deals, when the chunks not yet started were cancelled; with every chunk that ran
-    -14.9 ± 4.3 over 10,100 (heads-up -22.9 ± 5.1, 3-handed -0.2 ± 12.2, 4-handed +8.0 ± 10.4). Its own spots
-    -8.5 ± 3.4, nearly all strong hands whose raises became calls (0.7+ equity -9.9 ± 1.9; turn and river raises, the
-    turn solver's -5.2 ± 1.4 of it). The logs say the same: what came back at his
-    157 logged raises was -1.7 ± 4.2bb against main's EV and +6.4 ± 4.2 against the fix's (8bb lower, 12bb on 0.7+
-    equity). So the friends do fold more to his raises than read, but the read's raise EVs are right: the hands that
-    really continue are weaker than the top of the betting range. Check what came back against each arm's EV, not only
-    the fold calibration, before changing an answer. Files: /mnt/project-files/patio-solver/sims/2026-12-10-raisedfold/
+    -12.8 ± 3.9 over 12,100 (heads-up -19.0 ± 4.5, 3-handed +1.1 ± 10.9, 4-handed +8.0 ± 10.4). Its own spots
+    -6.9 ± 3.1, nearly all strong hands whose raises became calls (0.7+ equity -8.4 ± 1.7; turn and river raises, the
+    turn solver's -4.3 ± 1.3 of it; flop raises that became calls +0.2 ± 1.3bb each). The logs say the same overall: what
+    came back at his 157 logged raises was -1.7 ± 4.2bb against main's EV and +6.4 ± 4.2 against the fix's (8bb lower,
+    12bb on 0.7+ equity); luck-corrected and with his later departures from the advice added back (Luck-corrected log
+    results), -2.7 ± 4.1 and +5.3 ± 4.2. By street that is main's flop raises -9.9 ± 3.9 (the fix's -2.3 ± 3.8) and
+    turn +12.3 ± 9.6: right overall, high on the flop and low on the turn. The v18r bots fold to hero's flop raises as
+    the friends do (0.35-0.47 against 0.16-0.19 read), so the flat flop result was a fair test. So the friends do fold
+    more to his raises than read, but the read's raise EVs are right: the hands that really continue are weaker than the
+    top of the betting range. Check what came back against each arm's EV, not only the
+    fold calibration, before changing an answer. Files: /mnt/project-files/patio-solver/sims/2026-12-10-raisedfold/
     (RESULTS.md), scripts/2026-12-10-research/rfold/.
 - Recent betting (v1.8.45, `BET_RECENT` {lam 0.95, sd 0.5, max 60}; off: `input.betRecent: true` turns it on, an object
   turns it on and replaces fields, `false` doesn't compute it): a player's bet rate when they can open the betting after
@@ -2571,8 +2575,18 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   - Read with it (frozen captures re-solved on main, the turn/river thread's dec62): what came back minus the EV of his
     action, bb a decision, preflop +0.11 ± 0.33, flop -1.82 ± 0.49, turn -2.35 ± 0.69, river -1.93 ± 0.89; his postflop
     bets -2.78 ± 0.64 and checks -1.86 ± 0.57, calls -1.60 ± 1.41. The postflop EVs run about 2bb high a decision (each
-    street's number holds the later streets' too). Files: /mnt/project-files/patio-solver/scripts/2026-12-10-research/luck/
-    (luck-all.ndjson: every hand, ready to join by t and di).
+    street's number holds the later streets' too). Files: /mnt/project-files/patio-solver/scripts/2026-12-10-research/
+    luck/ (luck-all.ndjson: every hand, ready to join by t and di).
+  - The flop (10 Dec night, scripts/2026-12-10-research/flop/ README.md): with his later departures from the advice added
+    back the flop's -1.82 is -1.19 ± 0.50, and its own step (the EV at his next decision against the flop EV, less the
+    cards between) is -0.06 ± 0.21: the flop EVs agree with the turn's and inherit the later streets' gap. It is the
+    strong bets (heads-up, 0.7+ equity: -7.1 ± 2.3, n 135; under 0.7 on target), lost mostly at river value bets later
+    in the hand (-3.1 ± 1.4 of it) and the flop's own step (-1.5 ± 1.0). Both halves in time and Mark (90 of the 135,
+    -8.5 ± 2.6) the same. The lookahead's RIVER_MADE_CALL floor is not it: dropping it with hero ahead of half the range
+    (the turn/river thread's riverValue idea, there for the river solver; here plan-part.patch, not merged) lowers the
+    flop EVs by 0.2bb nearly flat (strong bets 0.3) and changes 67 of 1,867 flop picks. Friends fold to hero's flop bets
+    by how his hand hit (+1.8 ± 0.5 in log-odds per unit of hero's equity beyond the read; the v18r bots +1.1), but the
+    weak bets a fix for that would make look worse are on target as a whole.
 - Simulator caveat (4 Nov audit): the v7 bots continue by absolute hand strength, so where their range is weak they fold
   far more than any read of their average rate. Hero's heads-up bets of 0.85 pot or more: bots fold 81% (predicted 57%,
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
