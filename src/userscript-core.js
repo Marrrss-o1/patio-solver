@@ -138,8 +138,9 @@ function slim(r) {
   // Saves come several times a hand; the reads (a few MB once the computer's are copied in) are written at most every
   // 1.5 s, and at once when the page is hidden or closed.
   var saveTimer = null, saving = null;
+  // Only the panel that owns the reads saves (one panel at a time, gate below).
   function saveDb(now) {
-    if (!tracker) return Promise.resolve(null);
+    if (!tracker || (gate && !gate.owner)) return Promise.resolve(null);
     if (legacy) { saveLocal(DB_KEY, tracker.db); return Promise.resolve({ ok: !saveError }); }
     if (!now) { if (!saveTimer) saveTimer = setTimeout(function () { saveTimer = null; saveDb(true); }, 1500); return Promise.resolve({ ok: true, queued: true }); }
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
@@ -160,6 +161,20 @@ function slim(r) {
       twoPanels = n > 0;
       render();
     }).catch(function () { return null; });
+  }
+  // One panel at a time (v1.8.63, handlog.js onePanel; the computer's panel does the same): two tabs on one table each
+  // solved every decision, logged every hand and saved their reads over each other's. The panel holding the lock owns
+  // the reads and the hand log; another stands by (standbyWhy) until a hand starts while its tab is the one in use, or
+  // its "Use this tab" was tapped, or the owner isn't at this table; then it loads the reads afresh (boot) and plays
+  // that hand. Events that come while it decides or loads wait in `pending`. Test pages: data-patio-solver-focus="1|0"
+  // on <html> says whether this tab is in use, data-patio-solver-panels="all" runs every panel as before.
+  var gate = null, standbyWhy = null, claiming = false, booting = false, pending = [], bootGen = 0;
+  function htmlAttr(k) { return document.documentElement.getAttribute(k); }
+  function tableKey() { try { return new URLSearchParams(location.search).get('game') || location.pathname; } catch (e) { return location.pathname; } }
+  function usingThisTab() {
+    var f = htmlAttr('data-patio-solver-focus');
+    if (f === '1' || f === '0') return f === '1';
+    return document.visibilityState === 'visible' && document.hasFocus();
   }
   W.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flush(); });
@@ -468,6 +483,7 @@ function slim(r) {
     if (!a) return;
     var what = a.getAttribute('data-a');
     if (what === 'toggle') { ui.expanded = !ui.expanded; saveUi(); render(); }
+    else if (what === 'useTab') { if (gate) gate.use(); render(); }
     else if (what === 'opts') { ui.showOptions = !ui.showOptions; saveUi(); render(); }
     else if (what === 'log') {
       ui.showLog = !ui.showLog; ui.showReads = false; logNote = ''; setReady(null);
@@ -688,8 +704,25 @@ function slim(r) {
     return html + '<div class="muted">Joined reads add both accounts\' hands together; splitting gives each its own hands back. Two accounts that played the same hand can\'t be joined.</div></div>';
   }
 
+  function standbyHtml() {
+    return '<div class="ask"><b>Patio Solver is on in another tab.</b> This one stands by, so each hand is solved once, with the whole phone, and logged once. ' +
+      (gate && gate.want ? 'It takes over when the next hand starts.' : 'It takes over when a hand starts while you\'re using this tab, or tap:<div class="row"><button class="btn" data-a="useTab">Use this tab</button></div>') + '</div>';
+  }
   function render() {
-    if (!tracker) { mainEl.innerHTML = '<span class="act idle">Loading reads…</span>'; body.style.display = 'none'; place(); return; }
+    if (!tracker && standbyWhy && !blocked) {
+      // Another tab's panel owns the reads (one panel at a time).
+      dot.className = 'dot'; chev.textContent = ui.expanded ? '▴' : '▾'; panel.classList.remove('stale');
+      mainEl.innerHTML = '<span class="act idle">' + (hookProblem ? 'No game events: needs an update' : 'On in another tab') + '</span>';
+      body.style.display = ui.expanded ? '' : 'none';
+      if (ui.expanded) body.innerHTML = (hookProblem && HOOK_MSG[hookProblem] ? '<div class="status neg">' + esc(HOOK_MSG[hookProblem]) + '</div>' : '') + standbyHtml() +
+        (VERSION ? '<div class="muted">Patio Solver ' + esc(VERSION) + '</div>' : '');
+      place();
+      return;
+    }
+    if (!tracker) {
+      if (blocked) { mainEl.innerHTML = '<span class="act idle">' + (status === WAIT_MSG ? 'Waiting for the table' : 'Off at public tables') + '</span>'; body.style.display = 'none'; place(); return; }
+      mainEl.innerHTML = '<span class="act idle">Loading reads…</span>'; body.style.display = 'none'; place(); return;
+    }
     var fresh = advice && !advice.stale;
     var logDue = unexported() >= (legacy ? 50 : LOG_REMIND);
     var asking = tracker.linkAsks && Object.keys(tracker.linkAsks).length;
@@ -1105,7 +1138,13 @@ function slim(r) {
       return;
     }
     blocked = false;
+    if (ev === 'game:stage_began' && data && data.stageType === 'set_blinds') handStarts();
+    if (claiming || booting) { pending.push([ev, data, snap]); return; }
+    if (!tracker || !gate || !gate.owner) return;
     try { tracker.handle(ev, data, snap); } catch (err) { /* keep the table running */ }
+    // A hand's end (its log entry and result) is saved at once, not 1.5 s later: another tab that takes over at the
+    // next hand's start loads what is stored then.
+    if (ev === 'game:game_ended' || ev === 'admin:game:game_stopped') flush();
   }
   var hooked = null, lastEventAt = 0, sigMoves = 0, firstMoveAt = 0, lastSig = null, startedAt = Date.now();
   // Other table events go to the tracker only for the hand log's raw recorder.
@@ -1113,7 +1152,7 @@ function slim(r) {
     lastEventAt = Date.now(); sigMoves = 0;
     if (WANTED[ev] || (ev === 'chat_message' ? !!(data && data.msgType === 'game_log') : /^(game:|player:game:|admin:game:)/.test(ev))) onEvent(ev, data);
   }
-  // Starts once the reads are loaded (tracking starts at the next hand anyway).
+  // Starts once, when the page opens; events reach a tracker only in the panel that owns the reads.
   function startHook() {
     startedAt = Date.now();
     setInterval(function () {
@@ -1125,9 +1164,10 @@ function slim(r) {
       if (hooked && typeof hooked.offAny === 'function') hooked.offAny(onAnyEvent);
       hooked = sock;
       sock.onAny(onAnyEvent);
-      tracker.snap = snapshot();
-      if (tracker.snap.tableType !== 'private') { blocked = true; status = tracker.snap.tableType ? PUBLIC_MSG : WAIT_MSG; }
-      else if (!tracker.hand) { blocked = false; status = 'Connected. Advice starts next hand.'; }
+      var sn = snapshot();
+      if (tracker) tracker.snap = sn;
+      if (sn.tableType !== 'private') { blocked = true; status = sn.tableType ? PUBLIC_MSG : WAIT_MSG; }
+      else if (!(tracker && tracker.hand)) { blocked = false; status = 'Connected. Advice starts next hand.'; }
       hookProblem = null;
       render();
     }, 300);
@@ -1156,10 +1196,13 @@ function slim(r) {
     t.fitVersion = PokerEngine.FIT_VERSION;
   }
   function wire() {
-    tracker.on(function (type, p) {
+    var t = tracker;
+    t.on(function (type, p) {
+      if (tracker !== t) return;
       if (type === 'save') saveDb();
       else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       else if (type === 'handEnd') {
+        gate.handEnd(tableKey());
         setTimeout(checkCopies, COPY_CHECK_MS);
         cancelRunning(); if (advice) advice.stale = true; thinking = false; reqId++; lastTurn = null; status = 'Hand over. Waiting for the next one…';
         if (ui.showLog) refreshLog(); else render();
@@ -1181,7 +1224,7 @@ function slim(r) {
     var d = tracker.db;
     if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
-      if (tracker.db !== d) return;
+      if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
       if (!d.jamTagged) { tracker.tagJamShows(hands); d.jamTagged = 1; }
       if (!d.cbTagged) { tracker.tagCheckBet(hands); d.cbTagged = 1; }
@@ -1201,45 +1244,102 @@ function slim(r) {
     tracker = new PatioTracker(db);
     if (legacy) tracker.rawKeep = 60; // page storage is shared with the game
     setupTracker(tracker);
+    tracker.snap = snapshot();
     if (error) noteSaved({ ok: false, error: error });
     // Reads saved before v1.8.8 don't know who played together: learned from the stored hands.
     tracker.learnSeats(tracker.db.history || []);
     wire();
     retag();
-    startHook();
     render();
+  }
+  // The reads and the hand log as stored now (each time this panel takes over: another tab may have saved since).
+  function loadReads() {
+    if (legacy) return Promise.resolve({ db: load(DB_KEY) || { players: {} }, error: null });
+    handLog = PatioHandLog.create(area, DB_KEY);
+    return Promise.all([handLog.load(PatioTracker.MAX_HISTORY, PatioTracker.RAW_KEEP), storeGet(MARK_KEY)]).then(function (got) {
+      var loaded = got[0];
+      logMark = markOf(got[1]);
+      // First start of v1.8.51 or later: the reads and hands in localStorage move to IndexedDB, and the key is freed
+      // once they are saved there.
+      var old = loaded.error ? null : load(DB_KEY), moved = false;
+      if (old && old.players && Object.keys(old.players).length && !Object.keys(loaded.db.players || {}).length) {
+        loaded.db = old; moved = true;
+        if (logMark == null && ui.loggedAt) logMark = ui.loggedAt;
+      }
+      return { db: loaded.db, error: loaded.error, moved: moved };
+    }).catch(function (e) {
+      // Storage failed in some unexpected way: run on the page's storage rather than not at all.
+      legacy = true; handLog = null; area = null;
+      return { db: load(DB_KEY) || { players: {} }, error: 'the site storage failed (' + ((e && e.message) || e) + '), so reads are kept in page storage' };
+    });
+  }
+  // This panel owns the reads (at once with one tab open, or taking over from another tab): load them and start.
+  function boot() {
+    var gen = ++bootGen;
+    booting = true; standbyWhy = null;
+    cancelRunning();
+    tracker = null; advice = null; thinking = false; reqId++; lastTurn = null; logView = null; twoPanels = false; pendingReads = null;
+    render();
+    loadReads().then(function (got) {
+      if (gen !== bootGen) return;
+      startTracker(got.db, got.error);
+      if (got.moved) {
+        saveDb(true).then(function (r) {
+          if (!r || !r.ok) return;
+          try { localStorage.removeItem(DB_KEY); } catch (e) { /* stays */ }
+          if (logMark != null) storeSet(MARK_KEY, { to: logMark, at: Date.now() });
+        });
+      }
+      // The events that came while this panel decided to take over and loaded: the hand it takes over from its start.
+      booting = false; claiming = false;
+      var q = pending, t = tracker;
+      pending = [];
+      q.forEach(function (x) { if (tracker === t) { try { t.handle(x[0], x[1], x[2]); } catch (err) { /* keep the table running */ } } });
+      render();
+    });
+  }
+  // Another tab's panel owns the reads (it was open first, or took over): this one stops and drops what it held.
+  function standBy(why) {
+    standbyWhy = why;
+    bootGen++;
+    booting = false; claiming = false; pending = [];
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+    cancelRunning();
+    tracker = null; advice = null; thinking = false; reqId++; lastTurn = null; logView = null; twoPanels = false; pendingReads = null;
+    render();
+  }
+  // A hand starts (set_blinds at a private table): the owner says so to the other tabs; a panel standing by takes over
+  // if the gate says so, keeping this hand's events (pending) meanwhile.
+  function handStarts() {
+    if (!gate) return;
+    if (gate.owner) { gate.handStart(tableKey()); return; }
+    if (claiming || booting) return;
+    claiming = true;
+    pending = [];
+    gate.handStart(tableKey()).then(function (own) {
+      if (own || gate.owner) return; // boot (onOwner) takes the events kept
+      claiming = false;
+      pending = [];
+      render();
+    });
   }
   function init() {
     var a = null;
     try { a = W.indexedDB ? idbArea(IDB_NAME, 'kv') : null; } catch (e) { a = null; }
-    (a ? a.ok() : Promise.resolve(false)).then(function (ok) {
-      if (!ok) { legacy = true; logMark = markOf(load(MARK_KEY)); if (logMark == null) logMark = ui.loggedAt || null; startTracker(load(DB_KEY) || { players: {} }, null); return; }
-      area = a;
-      handLog = PatioHandLog.create(area, DB_KEY);
-      return Promise.all([handLog.load(PatioTracker.MAX_HISTORY, PatioTracker.RAW_KEEP), storeGet(MARK_KEY)]).then(function (got) {
-        var loaded = got[0];
-        logMark = markOf(got[1]);
-        // First start of this version: the reads and hands in localStorage move to IndexedDB, and the key is freed
-        // once they are saved there.
-        var old = loaded.error ? null : load(DB_KEY), moved = false;
-        if (old && old.players && Object.keys(old.players).length && !Object.keys(loaded.db.players || {}).length) {
-          loaded.db = old; moved = true;
-          if (logMark == null && ui.loggedAt) logMark = ui.loggedAt;
-        }
-        startTracker(loaded.db, loaded.error);
-        if (moved) {
-          saveDb(true).then(function (r) {
-            if (!r || !r.ok) return;
-            try { localStorage.removeItem(DB_KEY); } catch (e) { /* stays */ }
-            if (logMark != null) storeSet(MARK_KEY, { to: logMark, at: Date.now() });
-          });
-        }
+    (a ? a.ok() : Promise.resolve(false)).catch(function () { return false; }).then(function (ok) {
+      if (ok) area = a;
+      else { legacy = true; logMark = markOf(load(MARK_KEY)); if (logMark == null) logMark = ui.loggedAt || null; }
+      startHook();
+      var channel = null;
+      try { channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('patio-solver-panel:phone') : null; } catch (e) { channel = null; }
+      var locks = null;
+      try { locks = htmlAttr('data-patio-solver-panels') === 'all' ? null : (W.navigator && W.navigator.locks) || null; } catch (e) { locks = null; }
+      gate = PatioHandLog.onePanel({
+        locks: locks, name: 'patio-solver-panel:phone', channel: channel, focused: usingThisTab,
+        onOwner: function () { boot(); },
+        onStandby: function (why) { standBy(why); }
       });
-    }).catch(function (e) {
-      // Storage failed in some unexpected way: run on the page's storage rather than not at all.
-      if (tracker) return;
-      legacy = true; handLog = null; area = null;
-      startTracker(load(DB_KEY) || { players: {} }, 'the site storage failed (' + ((e && e.message) || e) + '), so reads are kept in page storage');
+      gate.start();
     });
   }
 

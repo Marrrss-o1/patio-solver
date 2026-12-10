@@ -1465,7 +1465,7 @@ test('mwBetSlope (v1.8.52): the shift grows with size from 40% of the pot, more 
   assert.ok(!raise.opponents[0].stats.mwBet, 'no shift facing a bet');
 });
 
-test('mwBetSlope chip (v1.8.63): the shift only for bets big in chips, per player from answers to such bets', () => {
+test('mwBetSlope chip (v1.8.64): the shift only for bets big in chips, per player from answers to such bets', () => {
   const cfg = Object.assign({}, E.MW_BET_SLOPE, { chip: [5, 25] });
   assert.strictEqual(E.mwChipRamp(null, 3), 1);
   assert.strictEqual(E.mwChipRamp([5, 25], undefined), 1, 'unknown bet: the full shift, as before');
@@ -1492,7 +1492,7 @@ test('mwBetSlope chip (v1.8.63): the shift only for bets big in chips, per playe
   assert.ok(on2 > ch2 + 0.02 && ch2 > off2 + 0.02, `13.5bb: on ${on2}, chip ${ch2}, off ${off2}`);
   const ch10 = fold(spot(10, { mwBetSlope: { chip: [5, 25] } })), off10 = fold(spot(10, { mwBetSlope: false }));
   assert.ok(Math.abs(ch10 - off10) < 1e-9, `2.5bb: chip ${ch10}, off ${off10}`);
-  assert.strictEqual(JSON.stringify(spot(2, { mwBetSlope: { chip: null } }).ranked), JSON.stringify(spot(2).ranked), 'chip null is the v1.8.62 rule');
+  assert.strictEqual(JSON.stringify(spot(2, { mwBetSlope: { chip: null } }).ranked), JSON.stringify(spot(2).ranked), 'chip null is the v1.8.63 rule');
 });
 
 test('mwBetFold per player (v1.8.29): no answers read as the table, folds raise the odds, calls lower them', () => {
@@ -1640,7 +1640,7 @@ test('tracker: tagMwFolds and tagCheckBet fill in multiway answers and river che
   assert.strictEqual(t.tagMwFolds([hand(2, 1, 'call'), hand(1, 4, 'call')]), 2);
   assert.deepStrictEqual(t.db.players.A.tally.mwFolds, [{ y: 1, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
   assert.deepStrictEqual(t.db.players.B.tally.mwFolds, [{ y: 0, f: 0.667, n: 3, ck: 0, ag: 0, rr: 0, k: 2, b: 2, at: 1 }]);
-  // tagMwChips (v1.8.63): an entry stored without its bet in big blinds gets it from its hand, once; others stay as they are.
+  // tagMwChips (v1.8.64): an entry stored without its bet in big blinds gets it from its hand, once; others stay as they are.
   delete t.db.players.A.tally.mwFolds[0].b;
   t.db.players.B.tally.mwFolds.push({ y: 1, f: 0.5, n: 3, ck: 0, ag: 0, rr: 0, k: 2, at: 1 });
   assert.strictEqual(t.tagMwChips([hand(1, 4, 'call')]), 1);
@@ -4078,7 +4078,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer', 'riverBets'], used: on.markMode.used });
 });
 
-test('tracker (v1.8.63): first answers to hero\'s multiway bets record the bet in big blinds, the same from stored hands', () => {
+test('tracker (v1.8.64): first answers to hero\'s multiway bets record the bet in big blinds, the same from stored hands', () => {
   // Random three- and four-handed hands through one tracker: every mwFolds entry carries b (hero's bet in big blinds),
   // tagMwFolds on the stored hands gives the same entries, and tagMwChips puts b back on entries saved without it.
   const r = F.rng32(20261210);

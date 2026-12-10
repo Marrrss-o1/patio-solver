@@ -220,6 +220,135 @@
     return out;
   }
 
+  // ---------- one panel at a time (v1.8.63) ----------
+  // The copies above came from two panels running at once: each solved every decision (each getting about half the
+  // computer), logged every hand, and saved its own reads over the other's, so a link, Mark mode or Leave out tapped in
+  // one tab could be undone by the other's next save. Now one panel at a time owns the reads and the hand log: the one
+  // holding a Web Lock (navigator.locks, shared by the tabs of one site in one browser profile; it goes when its page
+  // goes). The others stand by, with no solving, logging or saving, and load the reads afresh when they take over.
+  //
+  // Ownership moves only where a hand starts (set_blinds), so every hand is logged once and whole:
+  //   - to a panel whose "Use this tab" was tapped;
+  //   - to the panel in the window being used (visible and focused), unless the owner is in a hand at another table;
+  //   - to any panel at this table if the owner didn't start this hand here within graceMs (it is in the lobby, at
+  //     another table between hands, or its page stopped getting the game's events). The owner says where it starts and
+  //     ends hands on a BroadcastChannel; without one, only the first two apply.
+  // and to a waiting panel when the owner's page closes (it tracks from the next hand). It moves at most once a start: the
+  // tabs see a start in either order, and a panel the lock was just taken from doesn't take it back. With no Web Locks every panel is
+  // an owner, as before; the copies check above still says so then.
+  //
+  // opts: { locks (navigator.locks), name (the lock's name), channel (a BroadcastChannel, optional), focused() -> bool,
+  //   onOwner(why), onStandby(why), graceMs, now() -> ms, wait(ms) -> Promise (tests) }.
+  // why: 'alone' (no Web Locks), 'free', 'freed' (the owner's page closed), 'tapped', 'focus', 'away'; standby 'busy'
+  // (another panel owned it when this one started), 'moved' (another panel took it).
+  const PANEL_GRACE_MS = 1000;
+  const PANEL_HAND_MS = 10 * 60000; // a hand start with no end this long ago no longer counts as a hand in progress
+  function onePanel(opts) {
+    const o = opts || {};
+    const locks = o.locks && typeof o.locks.request === 'function' ? o.locks : null;
+    const name = o.name || 'patio-solver-panel';
+    const grace = o.graceMs != null ? o.graceMs : PANEL_GRACE_MS;
+    const now = o.now || (() => Date.now());
+    const wait = o.wait || ((ms) => new Promise((res) => setTimeout(res, ms)));
+    const focused = o.focused || (() => false);
+    const ch = o.channel || null;
+    const me = { owner: false, want: false, why: null };
+    let last = null; // the owner's newest word: { kind 'hand' | 'end', table, at }
+    const started = new Map(); // table -> when the owner last started a hand there
+    if (ch) {
+      ch.onmessage = (e) => {
+        const d = e && e.data;
+        if (!d || (d.kind !== 'hand' && d.kind !== 'end') || d.table == null) return;
+        last = { kind: d.kind, table: String(d.table), at: +d.at || now() };
+        if (d.kind === 'hand') started.set(last.table, last.at);
+      };
+    }
+    const tell = (fn, why) => { try { if (fn) fn(why); } catch (e) { /* the panel's own trouble */ } };
+    const say = (kind, table) => { if (ch) try { ch.postMessage({ kind, table: String(table), at: now() }); } catch (e) { /* closed */ } };
+    let token = 0; // the newest request; an older one that is granted lets go at once
+    let queued = null; // AbortController of the request waiting for the owner's page to close
+    // The lock callback: held until the page goes or another panel takes it.
+    const holder = (t, why) => (lock) => {
+      if (!lock || t !== token) return null;
+      queued = null;
+      me.owner = true; me.want = false; me.why = why;
+      tell(o.onOwner, why);
+      return new Promise(() => {});
+    };
+    // A held lock that another panel took (the request's promise rejects); an aborted wait of our own is older.
+    let lostAt = null; // when another panel last took the lock from this one (always at a hand's start)
+    const lost = (t) => () => {
+      if (t !== token || !me.owner) return;
+      me.owner = false; me.why = 'moved'; lostAt = now();
+      tell(o.onStandby, 'moved');
+      queue();
+    };
+    function queue() {
+      const t = ++token;
+      const ac = typeof AbortController === 'function' ? new AbortController() : null;
+      queued = ac;
+      locks.request(name, ac ? { signal: ac.signal } : {}, holder(t, 'freed')).then(() => {}, lost(t));
+    }
+    // Resolves true once this panel holds the lock.
+    function take(why) {
+      return new Promise((res) => {
+        if (queued) { try { queued.abort(); } catch (e) { /* granted already */ } queued = null; }
+        const t = ++token;
+        const h = holder(t, why);
+        locks.request(name, { steal: true }, (lock) => { const r = h(lock); res(me.owner); return r; }).then(() => {}, lost(t));
+      });
+    }
+    const elsewhere = (key, t0) => !!(last && last.kind === 'hand' && last.table !== key && t0 - last.at < PANEL_HAND_MS);
+    const startedHere = (key, t0) => { const a = started.get(key); return a != null && Math.abs(a - t0) <= grace; };
+    // Both tabs see a hand start at about the same time, in either order. A panel another one has just taken the lock
+    // from (for this start) doesn't take it back, whatever its own rule says: ownership moves at most once a start.
+    const justLost = (t0) => lostAt != null && Math.abs(t0 - lostAt) <= grace;
+    async function reason(key, t0) {
+      if (me.want) return 'tapped';
+      if (justLost(t0) || elsewhere(key, t0)) return null;
+      if (focused()) return 'focus';
+      if (!ch || startedHere(key, t0)) return null;
+      await wait(grace);
+      if (me.owner) return null;
+      if (me.want) return 'tapped';
+      return justLost(t0) || startedHere(key, t0) || elsewhere(key, t0) ? null : 'away';
+    }
+    return {
+      // Resolves true if this panel owns the reads (with no Web Locks, at once).
+      start() {
+        if (!locks) { me.owner = true; me.why = 'alone'; tell(o.onOwner, 'alone'); return Promise.resolve(true); }
+        return new Promise((res) => {
+          const t = ++token;
+          const h = holder(t, 'free');
+          locks.request(name, { ifAvailable: true }, (lock) => {
+            if (lock) { const r = h(lock); res(true); return r; }
+            me.why = 'busy';
+            tell(o.onStandby, 'busy');
+            queue();
+            res(false);
+            return null;
+          }).then(() => {}, lost(t));
+        });
+      },
+      // A hand starts at `table` (set_blinds at a private table). Resolves true if this panel owns it: the owner says so
+      // on the channel; a panel standing by takes over if one of the rules above says so. Events from here on are this
+      // hand's: a panel taking over keeps them until it has loaded.
+      handStart(table) {
+        const key = String(table), t0 = now();
+        if (me.owner || !locks) { say('hand', key); return Promise.resolve(true); }
+        // A panel that takes over plays this hand here, and says so like an owner (for a third tab deciding).
+        return reason(key, t0).then((why) => (why && !me.owner ? take(why).then((own) => { if (own) say('hand', key); return own; }) : me.owner));
+      },
+      handEnd(table) { if (me.owner) say('end', table); },
+      // "Use this tab": take over at the next hand.
+      use() { if (!me.owner) me.want = true; },
+      get owner() { return me.owner; },
+      get want() { return me.want; },
+      get why() { return me.why; },
+      get shared() { return !!locks; },
+    };
+  }
+
   // ---------- exports of new hands ----------
   // Every export used to hold every stored hand (up to 1,000, about 20 MB by 5 Nov). Now "New
   // hands" holds only the hands after the export mark: the time of the newest hand that every
@@ -279,7 +408,7 @@
     return `patio-hand-log-${day(a)}-${hm(a)}-to-${day(a) === day(b) ? '' : day(b) + '-'}${hm(b)}.json`;
   }
 
-  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, COPY_MS, copyKey, dropCopies, nextMark, sessions, toFile, fileName };
+  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, COPY_MS, copyKey, dropCopies, onePanel, PANEL_GRACE_MS, nextMark, sessions, toFile, fileName };
   g.PatioHandLog = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

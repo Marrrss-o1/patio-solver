@@ -621,6 +621,261 @@ test('merge-logs: files and folders, each hand once, the fuller copy kept', () =
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+// ---------- one panel at a time (v1.8.63) ----------
+// Web Locks as Chrome and Safari run them, for several pages of one site: request(name, { ifAvailable | steal | signal },
+// cb). A held lock that another page steals rejects its request's promise with an AbortError; a page that goes lets go
+// of what it holds and drops what it waits for.
+function lockHub() {
+  const held = new Map(); // name -> { page, w, done }
+  const waiting = []; // { name, page, cb, resolve, reject }
+  const abortErr = (m) => Object.assign(new Error(m), { name: 'AbortError' });
+  const grant = (w) => {
+    const e = { page: w.page, w, done: false };
+    held.set(w.name, e);
+    Promise.resolve().then(() => w.cb({ name: w.name })).then((v) => {
+      if (e.done) return;
+      e.done = true;
+      if (held.get(w.name) === e) held.delete(w.name);
+      w.resolve(v);
+      next(w.name);
+    }, (err) => { if (!e.done) { e.done = true; held.delete(w.name); w.reject(err); next(w.name); } });
+  };
+  const next = (name) => {
+    if (held.has(name)) return;
+    const i = waiting.findIndex((x) => x.name === name);
+    if (i >= 0) grant(waiting.splice(i, 1)[0]);
+  };
+  const busy = (name) => held.has(name) || waiting.some((x) => x.name === name);
+  return {
+    page(id) {
+      return {
+        request(name, opts, cb) {
+          return new Promise((resolve, reject) => {
+            const w = { name, page: id, cb, resolve, reject };
+            if (opts.steal) {
+              const cur = held.get(name);
+              if (cur) { cur.done = true; held.delete(name); cur.w.reject(abortErr('stolen')); }
+              grant(w);
+            } else if (opts.ifAvailable) {
+              if (busy(name)) Promise.resolve().then(() => cb(null)).then(resolve, reject);
+              else grant(w);
+            } else {
+              if (opts.signal) {
+                opts.signal.addEventListener('abort', () => {
+                  const i = waiting.indexOf(w);
+                  if (i >= 0) { waiting.splice(i, 1); reject(abortErr('aborted')); }
+                });
+              }
+              if (busy(name)) waiting.push(w); else grant(w);
+            }
+          });
+        },
+      };
+    },
+    close(id) {
+      for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].page === id) waiting.splice(i, 1);
+      for (const [name, e] of [...held]) if (e.page === id) { e.done = true; held.delete(name); next(name); }
+    },
+    holder(name) { const e = held.get(name); return e ? e.page : null; },
+    waiting: () => waiting.length,
+  };
+}
+// BroadcastChannel: a message goes to every other member, a little later.
+function chanHub() {
+  const members = new Set();
+  return {
+    make() {
+      const c = { onmessage: null, postMessage(d) { for (const m of members) if (m !== c && m.onmessage) setTimeout(() => m.onmessage({ data: JSON.parse(JSON.stringify(d)) }), 1); } };
+      members.add(c);
+      return c;
+    },
+  };
+}
+const tick = (ms = 5) => new Promise((res) => setTimeout(res, ms));
+const LOCK = 'patio-solver-panel:test';
+// A panel (tab) on the hub: what its gate told it, in order.
+function tab(locks, chans, id, o = {}) {
+  const said = [];
+  const p = { id, said, focus: !!o.focus };
+  p.gate = HL.onePanel(Object.assign({
+    locks: locks.page(id), name: LOCK, channel: chans ? chans.make() : null, graceMs: 40,
+    focused: () => p.focus,
+    onOwner: (why) => said.push('owner:' + why), onStandby: (why) => said.push('standby:' + why),
+  }, o.opts || {}));
+  return p;
+}
+
+test('one panel at a time: the first tab owns the reads, a second stands by until it is used or the first goes', async () => {
+  const locks = lockHub(), chans = chanHub();
+  const a = tab(locks, chans, 'A'), b = tab(locks, chans, 'B');
+  assert.strictEqual(await a.gate.start(), true);
+  assert.strictEqual(await b.gate.start(), false);
+  assert.deepStrictEqual(a.said, ['owner:free']);
+  assert.deepStrictEqual(b.said, ['standby:busy']);
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  // Both at table T, hand 1: A starts it and says so; B, not in use, keeps standing by.
+  assert.strictEqual(await a.gate.handStart('T'), true);
+  assert.strictEqual(await b.gate.handStart('T'), false);
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  assert.deepStrictEqual(b.said, ['standby:busy']);
+  // Hand 2 starts while B is the window in use: B takes over, A stands by and waits.
+  b.focus = true;
+  const aStarts = a.gate.handStart('T');
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  assert.strictEqual(await aStarts, true, 'A owned the hand start it saw first');
+  await tick();
+  assert.strictEqual(locks.holder(LOCK), 'B');
+  assert.deepStrictEqual(b.said, ['standby:busy', 'owner:focus']);
+  assert.deepStrictEqual(a.said, ['owner:free', 'standby:moved']);
+  assert.strictEqual(a.gate.owner, false);
+  // B's tab closes mid-hand: A takes the reads back (and tracks from the next hand).
+  locks.close('B');
+  await tick();
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  assert.deepStrictEqual(a.said, ['owner:free', 'standby:moved', 'owner:freed']);
+});
+
+test('one panel at a time: "Use this tab" takes over at the next hand, wherever the owner is', async () => {
+  const locks = lockHub(), chans = chanHub();
+  const a = tab(locks, chans, 'A'), b = tab(locks, chans, 'B');
+  await a.gate.start(); await b.gate.start();
+  b.gate.use();
+  assert.strictEqual(b.gate.want, true);
+  assert.strictEqual(locks.holder(LOCK), 'A', 'nothing moves before a hand starts');
+  await a.gate.handStart('X'); // A is in a hand at another table
+  await tick();
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  assert.deepStrictEqual(b.said, ['standby:busy', 'owner:tapped']);
+  assert.strictEqual(b.gate.want, false);
+  await tick();
+  assert.deepStrictEqual(a.said, ['owner:free', 'standby:moved']);
+  // The owner's "Use this tab" does nothing.
+  b.gate.use();
+  assert.strictEqual(b.gate.want, false);
+});
+
+test('one panel at a time: a hand the owner did not start here moves the reads to the tab at the table', async () => {
+  const locks = lockHub(), chans = chanHub();
+  // A is in the lobby (it never starts a hand); B, at table T and not in use, takes over after the grace.
+  const a = tab(locks, chans, 'A'), b = tab(locks, chans, 'B');
+  await a.gate.start(); await b.gate.start();
+  const t0 = Date.now();
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  assert.ok(Date.now() - t0 >= 35, 'waited for the owner to say it started this hand');
+  assert.deepStrictEqual(b.said, ['standby:busy', 'owner:away']);
+  await tick();
+  assert.deepStrictEqual(a.said, ['owner:free', 'standby:moved']);
+  // Now A is the one not in use: B starts every hand at T, so A stays put.
+  for (let i = 0; i < 3; i++) {
+    const bs = b.gate.handStart('T');
+    await tick(2);
+    assert.strictEqual(await a.gate.handStart('T'), false);
+    assert.strictEqual(await bs, true);
+  }
+  assert.strictEqual(locks.holder(LOCK), 'B');
+  // A dead owner page (no events: it never starts this hand) loses the reads the same way.
+  await tick(100);
+  assert.strictEqual(await a.gate.handStart('T'), true);
+  assert.deepStrictEqual(a.said.slice(-1), ['owner:away']);
+});
+
+test('one panel at a time: a tab that has just lost the reads at a hand start does not take them back', async () => {
+  const locks = lockHub(), chans = chanHub();
+  // A owns and is not in use; B is. B sees the hand start first and takes over; A sees the same start after losing the
+  // lock and stays put (before, finding no start from an owner, it waited and took the reads back as 'away').
+  const a = tab(locks, chans, 'A'), b = tab(locks, chans, 'B', { focus: true });
+  await a.gate.start(); await b.gate.start();
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  await tick();
+  assert.strictEqual(await a.gate.handStart('T'), false);
+  await tick(60);
+  assert.strictEqual(locks.holder(LOCK), 'B');
+  assert.deepStrictEqual(a.said, ['owner:free', 'standby:moved']);
+  // "Use this tab" on A while B, still the tab in use, owns: A takes the next hand, also when B sees that start only
+  // after A took it (before, B took it straight back for being in use).
+  a.gate.use();
+  await tick(100);
+  assert.strictEqual(await a.gate.handStart('T'), true);
+  await tick();
+  assert.strictEqual(await b.gate.handStart('T'), false);
+  await tick(60);
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  assert.deepStrictEqual(b.said, ['standby:busy', 'owner:focus', 'standby:moved']);
+  // The start after that goes to the tab in use again.
+  await tick(100);
+  const as = a.gate.handStart('T');
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  assert.strictEqual(await as, true);
+  await tick();
+  assert.strictEqual(locks.holder(LOCK), 'B');
+});
+
+test('one panel at a time: never taken from an owner in a hand at another table, except by a tap', async () => {
+  const locks = lockHub(), chans = chanHub();
+  const a = tab(locks, chans, 'A'), b = tab(locks, chans, 'B', { focus: true });
+  await a.gate.start(); await b.gate.start();
+  await a.gate.handStart('X');
+  await tick();
+  // B is in use at table T, but A is in a hand at X: B waits (no mid-hand switch, nothing lost from A's log).
+  assert.strictEqual(await b.gate.handStart('T'), false);
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  // A's hand at X ends: the next hand at T while B is in use moves the reads.
+  a.gate.handEnd('X');
+  await tick();
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  assert.deepStrictEqual(b.said, ['standby:busy', 'owner:focus']);
+  // A hand start with no end long ago (a page that stopped mid-hand) doesn't hold anyone back.
+  let clock = Date.now();
+  const c = tab(locks, chans, 'C', { opts: { now: () => clock } });
+  const d = tab(locks, chans, 'D', { focus: true, opts: { now: () => clock } });
+  locks.close('A'); locks.close('B');
+  await tick();
+  await c.gate.start(); await d.gate.start();
+  assert.strictEqual(locks.holder(LOCK), 'C');
+  await c.gate.handStart('X');
+  await tick();
+  assert.strictEqual(await d.gate.handStart('T'), false);
+  clock += 11 * 60000;
+  assert.strictEqual(await d.gate.handStart('T'), true);
+});
+
+test('one panel at a time: without a channel only use and taps move it; without Web Locks every panel owns', async () => {
+  const locks = lockHub();
+  const a = tab(locks, null, 'A'), b = tab(locks, null, 'B');
+  await a.gate.start(); await b.gate.start();
+  assert.strictEqual(await b.gate.handStart('T'), false, 'no word from the owner: no guessing it is away');
+  b.focus = true;
+  assert.strictEqual(await b.gate.handStart('T'), true);
+  // No Web Locks (an old browser): every panel owns its reads, as before v1.8.63.
+  const said = [];
+  const g = HL.onePanel({ locks: null, onOwner: (w) => said.push(w) });
+  assert.strictEqual(await g.start(), true);
+  assert.strictEqual(g.owner, true);
+  assert.strictEqual(g.shared, false);
+  assert.strictEqual(await g.handStart('T'), true);
+  assert.deepStrictEqual(said, ['alone']);
+});
+
+test('one panel at a time: three tabs that all want it end with one owner', async () => {
+  const locks = lockHub(), chans = chanHub();
+  const ps = ['A', 'B', 'C'].map((id) => tab(locks, chans, id, { focus: true }));
+  for (const p of ps) await p.gate.start();
+  assert.strictEqual(locks.holder(LOCK), 'A');
+  // B and C both see the hand start in use (Playwright tells every page it has focus).
+  const r = await Promise.all(ps.map((p) => p.gate.handStart('T')));
+  await tick(20);
+  const owners = ps.filter((p) => p.gate.owner).map((p) => p.id);
+  assert.strictEqual(owners.length, 1);
+  assert.strictEqual(locks.holder(LOCK), owners[0]);
+  assert.ok(r.filter(Boolean).length >= 1);
+  // Everyone else waits, and gets it when the owner goes.
+  locks.close(owners[0]);
+  await tick(20);
+  const next = ps.filter((p) => p.gate.owner && p.id !== owners[0]).map((p) => p.id);
+  assert.strictEqual(next.length, 1);
+  assert.strictEqual(locks.holder(LOCK), next[0]);
+});
+
 (async () => {
   let failures = 0;
   for (const [name, fn] of tests) {

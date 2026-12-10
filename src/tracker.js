@@ -945,7 +945,7 @@
             const t = r.tally;
             if (!t.mwFolds) t.mwFolds = [];
             const ck = p.seq[key].length >= 2 && p.seq[key][0] === 'check';
-            // b: the bet in big blinds (MW_BET_SLOPE.chip), since v1.8.63.
+            // b: the bet in big blinds (MW_BET_SLOPE.chip), since v1.8.64.
             t.mwFolds.push(Object.assign({ y: kind === 'fold' ? 1 : 0, f: Math.round(f * 1000) / 1000, n: street, ck: ck ? 1 : 0, ag: p.agg.length > 0 ? 1 : 0, rr: /^\dbet$/.test(PatioTracker.preAction(p)) ? 1 : 0, k: mo.k },
               h.bigBlind > 0 ? { b: Math.round((facing / h.bigBlind) * 10) / 10 } : {}, { at: this.now() }));
             if (t.mwFolds.length > MAX_MW_FOLDS) t.mwFolds.splice(0, t.mwFolds.length - MAX_MW_FOLDS);
@@ -1440,7 +1440,7 @@
       return n;
     }
 
-    // The bet in big blinds (`b`, MW_BET_SLOPE.chip) on first answers to hero's multiway bets stored before v1.8.63
+    // The bet in big blinds (`b`, MW_BET_SLOPE.chip) on first answers to hero's multiway bets stored before v1.8.64
     // (tally.mwFolds): each stored hand's answers, found as tagMwFolds finds them, set `b` on the player's own entry of
     // that hand (same street, size, answer and opponents, recorded while the hand ran). Entries no stored hand covers keep
     // none (the engine counts them at the full shift, as before). Meant to run once. Returns how many were filled in.

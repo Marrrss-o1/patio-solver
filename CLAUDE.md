@@ -35,6 +35,8 @@ extension/               Chrome MV3 extension (Load unpacked on this folder).
                          Exports (v1.8.21): "Hand log" opens a list: New hands (since the export mark, `nextMark`),
                          one session (45-minute breaks, `sessions`) or everything; one hand per line (`toFile`).
                          Each session can be left out of the reads there (v1.8.47, Known gaps: Left-out hands).
+                         `onePanel` (v1.8.63): one panel at a time owns the reads and the log (Known gaps: One panel
+                         at a time); both panels use it.
   backup.js              A copy of the reads (and the newest 150 hands, no raw events) in pokerpatio.com's IndexedDB,
                          which survives removing the extension; a fresh install loads it (v1.8.5).
   background.js          Service worker. Forwards solves to the offscreen page (falls back to analyzeSync itself).
@@ -615,10 +617,33 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   them). File exports keep both, so the export mark still covers every stored time. All logs: these 8 and no others.
   Both panels check 4 s after a hand ends whether storage holds another copy of it (`copiesOf`, reading only the keys
   within 5 s; null without getKeys) and say so in red at the top until a hand comes without one (the phone's bar and the
-  computer's folded header say "2 tabs open"). `TWO=1 npm run test:extension` / `test:mobile` open a second tab on the
-  table and check both notes come and go; Import of 10 Dec's doubled export adds 140 hands (8 already here). The live
-  reads were never counted twice (each panel's tracker saw each hand once and the last save wins); a rebuild from the
-  doubled log would have.
+  computer's folded header say "2 tabs open"). `TWO=all npm run test:extension` / `test:mobile` (every panel on, as
+  before v1.8.63) open a second tab on the table and check both notes come and go; Import of 10 Dec's doubled export adds
+  140 hands (8 already here). The live reads were never counted twice (each panel's tracker saw each hand once and the
+  last save wins); a rebuild from the doubled log would have. Since v1.8.63 only one panel plays (next note), so this is
+  the backstop for browsers without Web Locks.
+- One panel at a time (v1.8.63, handlog.js `onePanel`; Marwin, 10 Dec: "work on this, until it is finished"): v1.8.62 kept
+  the copies out of everything that reads the log, but both panels still solved every decision (on the computer they
+  shared the offscreen pool, so each solve got about half of it), logged every hand, and saved their reads over each
+  other's (the last save wins, so a link, Mark mode, Leave out or Reset made in one tab could be undone by the other's next
+  save). Now one panel owns the reads and the hand log, holding a Web Lock (`patio-solver-panel:extension` /
+  `patio-solver-panel:phone`); a panel in another tab stands by: it says "Patio Solver is on in another tab" (the phone's
+  bar "On in another tab") with a "Use this tab" button, keeps no tracker, and solves and saves nothing.
+  - Ownership moves only when a hand starts (`set_blinds`), never mid-hand: to the tab where "Use this tab" was tapped;
+    else to the tab in use (visible and focused), unless the owner is in a hand at another table (its newest word on the
+    BroadcastChannel, under 10 minutes old); else to a tab at this table if the owner didn't say it started this hand
+    there within 1 s (a lobby tab, or a page that stopped). It moves at once to a waiting tab when the owner's page closes
+    or reloads. At most once a start: both tabs see a start in either order, so a tab the lock was just taken from doesn't
+    take it back for that start (`justLost`). The new owner loads the reads and the hand log as stored then (`boot`) and
+    plays the hand from its start (events that came while it decided and loaded are kept, `pending`).
+  - The phone saves a hand the moment it ends (game_ended), not 1.5 s later, so a takeover at the next start loads it.
+  - No Web Locks (old browsers), or `data-patio-solver-panels="all"` on the page: every panel runs as before.
+  - Limit: a hand whose result waits for the next hand's stacks (no usable payout, `settleLog`) keeps none when the other
+    tab takes over at that start, since the new owner never saw that hand. The payout settles nearly every hand.
+  - Tests: handlog.test.js (fake Web Locks and channel: first tab, tab in use, tap, owner away, owner at another table,
+    close, three tabs, the start seen in either order); `TWO=1 npm run test:extension` / `test:mobile`: two real tabs, 5
+    hands across every handover, each hand logged once with its advice, the reads counting every hand. Test pages say
+    which tab is in use with `data-patio-solver-focus` "1" / "0" on <html> (Playwright tells every page it has focus).
 - Preflop shoves and big raises (8+ bb): opponents continue at least at `stats.callBig` (tally `pfBigOpp`/`pfBigCall`,
   prior 0.75 x VPIP, clamped 0.18-0.45). The old size math had them folding 85%+ to a shove, so it shoved 9-5 at 25bb.
   Players already in the pot (limpers, raisers) get a higher floor. Hand log players carry `fit` and `accuracy`

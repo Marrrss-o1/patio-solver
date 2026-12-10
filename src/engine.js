@@ -1599,7 +1599,7 @@
   // bots given the friends' habit (bots.js cutFirstK) +27.8 ± 16.3 bb/100, plain v16r -18.6 ± 23.4 (CLAUDE.md).
   const MW_BET_SLOPE = { slope: 0.35, slope3: 0.61, from: 0.4, cap: 1.5, pa: 0.3, tau: 0.6, max: 40, chip: null };
   // MW_BET_SLOPE.chip [lo, hi] (big blinds): the shift x the bet's ramp in chips, 0 at lo or less, 1 at hi or more, linear in
-  // ln(bet in bb) between (null: 1, the v1.8.62 rule). A stored answer without its bet in bb (tally.mwFolds `b`) counts 1.
+  // ln(bet in bb) between (null: 1, the v1.8.63 rule). A stored answer without its bet in bb (tally.mwFolds `b`) counts 1.
   function mwChipRamp(chip, bb) {
     if (!chip || !(bb > 0)) return 1;
     return clamp(Math.log(bb / chip[0]) / Math.log(chip[1] / chip[0]), 0, 1);

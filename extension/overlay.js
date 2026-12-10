@@ -48,14 +48,35 @@
 
   const DB_KEY = 'patioSolverDb';
   const UI_KEY = 'patioSolverUi';
-  // Reads under DB_KEY, each hand of the log under its own key (handlog.js).
-  const handLog = PatioHandLog.create(local, DB_KEY);
+  // Reads under DB_KEY, each hand of the log under its own key (handlog.js). Made afresh each time this panel takes
+  // over the reads (boot), since another panel may have saved in between.
+  let handLog = PatioHandLog.create(local, DB_KEY);
   // A copy of the reads in the site's own storage, which survives removing the extension (backup.js).
-  const backup = PatioBackup.create(TEST && TEST.backupArea ? TEST.backupArea : PatioBackup.idbArea('patio-solver', 'kv'), TEST && TEST.backupOpts);
+  const backupArea = TEST && TEST.backupArea ? TEST.backupArea : PatioBackup.idbArea('patio-solver', 'kv');
+  let backup = PatioBackup.create(backupArea, TEST && TEST.backupOpts);
+  // Only the panel that owns the reads saves (one panel at a time, gate below).
   const saveDb = () => {
-    if (!tracker) return null;
+    if (!tracker || (gate && !gate.owner)) return null;
     backup.save(tracker.db).catch(() => null);
     return handLog.save(tracker.db).then(noteSaved);
+  };
+
+  // One panel at a time (v1.8.63, handlog.js onePanel): two tabs on the table each solved every decision on this
+  // computer, logged every hand and saved their reads over each other's. The panel holding the lock owns the reads and
+  // the hand log; another stands by (standbyWhy) until a hand starts with it in the window you're using, or its "Use
+  // this tab" was tapped, or the owner isn't at this table; then it loads the reads afresh (boot) and plays that hand.
+  // Events that come while it decides or loads wait in `pending`. Test pages: data-patio-solver-focus="1|0" on <html>
+  // says whether this tab has focus (Playwright tells every page it has), data-patio-solver-panels="all" runs every
+  // panel as before.
+  let gate = null;
+  let standbyWhy = null; // null while this panel owns the reads (or hasn't heard yet)
+  let claiming = false, booting = false, pending = [], lastSnap = null, bootGen = 0;
+  const htmlAttr = (k) => document.documentElement.getAttribute(k);
+  const tableKey = () => { try { return new URLSearchParams(location.search).get('game') || location.pathname; } catch (e) { return location.pathname; } };
+  const usingThisWindow = () => {
+    const f = htmlAttr('data-patio-solver-focus');
+    if (f != null) return f === '1';
+    return document.visibilityState === 'visible' && document.hasFocus();
   };
   // Two panels on one table (10 Dec from 22:08, most likely two tabs) each solve every decision on this computer and log
   // every hand twice. A few seconds after a hand ends, a copy of it in storage from the other panel says so
@@ -75,7 +96,7 @@
   let tracker = null;
   let ui = { tableStyle: 'typical', x: null, y: 80, collapsed: false, showOptions: true, showLinks: false, showLog: false };
   let status = 'Connecting to the table…';
-  let importNote = '', importing = false, restored = false;
+  let importNote = '', importing = false;
   let pendingReads = null; // a reads file picked in Import, waiting for a click on "Replace these reads"
   let linkNote = ''; // the last link answer (or why a link was refused)
   let markNote = '', markNoteHands = 0; // Mark mode's first-start pick, shown for a couple of hands (v1.8.56)
@@ -302,6 +323,9 @@
       backup.reset();
       saveDb();
       a.dataset.confirm = ''; a.textContent = 'Reset reads';
+      render();
+    } else if (what === 'useTab') {
+      if (gate) gate.use();
       render();
     } else if (what === 'toggleOpts') {
       ui.showOptions = !ui.showOptions; store.set(UI_KEY, ui); render();
@@ -757,13 +781,21 @@
     return out;
   }
 
+  // A panel standing by while another tab's panel owns the reads (one panel at a time, v1.8.63).
+  function standbyHtml() {
+    const soon = gate && gate.want;
+    return '<div class="ask"><b>Patio Solver is on in another tab.</b> This one stands by, so each hand is solved once, with the whole computer, and logged once. ' +
+      (soon ? 'It takes over when the next hand starts.'
+        : 'It takes over when a hand starts while you\'re using this window, or tap:<div class="row"><button class="btn" data-a="useTab">Use this tab</button></div>') + '</div>';
+  }
+
   const HOOK_MSG = {
     nosocket: 'Can’t find the game’s connection, so there is no advice. Poker Patio may have changed: Patio Solver needs an update.',
     silent: 'The table is moving but no game events arrive, so there is no advice. Poker Patio may have changed: Patio Solver needs an update.',
   };
   function render() {
     styleSel.value = ui.tableStyle;
-    dot.className = 'dot' + (blocked ? '' : hookProblem ? ' bad' : advice && !advice.stale || thinking ? ' turn' : tracker && tracker.snap ? ' live' : '');
+    dot.className = 'dot' + (blocked || standbyWhy ? '' : hookProblem ? ' bad' : advice && !advice.stale || thinking ? ' turn' : tracker && tracker.snap ? ' live' : '');
     root.querySelector('[data-a="collapse"]').textContent = ui.collapsed ? '+' : '–';
     body.style.display = ui.collapsed ? 'none' : '';
     foot.style.display = ui.collapsed || blocked ? 'none' : '';
@@ -771,11 +803,16 @@
       if (advice && !advice.stale) {
         const r = advice.result;
         root.querySelector('.hd b').textContent = actionText(r.best, advice.ctx.heroStageBet, r.toCall);
-      } else root.querySelector('.hd b').textContent = twoPanels ? 'Patio Solver: 2 tabs open' : 'Patio Solver';
+      } else root.querySelector('.hd b').textContent = standbyWhy && !blocked ? 'Patio Solver: in another tab' : twoPanels ? 'Patio Solver: 2 tabs open' : 'Patio Solver';
       return;
     }
     root.querySelector('.hd b').textContent = 'Patio Solver';
     if (blocked) { body.innerHTML = `<div class="status">${esc(status)}</div>`; return; }
+    if (standbyWhy) {
+      foot.style.display = 'none';
+      body.innerHTML = (hookProblem && HOOK_MSG[hookProblem] ? `<div class="status neg">${esc(HOOK_MSG[hookProblem])}</div>` : '') + standbyHtml();
+      return;
+    }
 
     const h = tracker && tracker.hand;
     let html = '';
@@ -878,13 +915,25 @@
   }
 
   // ---------- wiring ----------
-  async function start() {
-    const saved = await store.get(UI_KEY);
-    if (saved) ui = Object.assign(ui, saved);
+  // Loads the reads and the hand log and starts a tracker on them: when this panel starts owning the reads (at once with
+  // one tab open, or when it takes over from another tab).
+  async function boot() {
+    const gen = ++bootGen;
+    booting = true;
+    standbyWhy = null;
+    // What this panel showed or held is from before another panel's saves.
+    // (The status line stays: the hook's messages keep it current while standing by too.)
+    tracker = null; advice = null; thinking = false; reqId++; logView = null; twoPanels = false; pendingReads = null;
+    handLog = PatioHandLog.create(local, DB_KEY);
+    backup = PatioBackup.create(backupArea, TEST && TEST.backupOpts);
+    render();
     const loaded = await handLog.load(PatioTracker.MAX_HISTORY, PatioTracker.RAW_KEEP);
+    if (gen !== bootGen) return;
     if (loaded.error) noteSaved({ ok: false, error: loaded.error });
     // A fresh install (no reads stored): the reads come back from the site's copy, if there is one.
     const copy = await backup.load().catch(() => null);
+    if (gen !== bootGen) return;
+    let restored = false;
     if (!loaded.error && copy && !Object.keys(loaded.db.players || {}).length && Object.keys(copy.reads.players).length) {
       const history = loaded.db.history && loaded.db.history.length ? loaded.db.history : copy.history;
       loaded.db = Object.assign({}, copy.reads, { history });
@@ -892,29 +941,32 @@
       importNote = `Reads brought back from this site's backup (${np} player${np === 1 ? '' : 's'}, ${history.length} hand${history.length === 1 ? '' : 's'} of log${copy.savedAt ? ', saved ' + new Date(copy.savedAt).toLocaleString() : ''}).`;
       restored = true;
     }
-    tracker = new PatioTracker(loaded.db);
+    const t = tracker = new PatioTracker(loaded.db);
+    if (lastSnap) t.snap = lastSnap;
     // Reads saved before v1.8.8 don't know who played together: learned from the stored hands.
-    tracker.learnSeats(loaded.db.history || []);
-    tracker.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, tracker.poolTally());
-    tracker.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => tracker.poolTally());
-    tracker.fitVersion = PokerEngine.FIT_VERSION;
+    t.learnSeats(loaded.db.history || []);
+    t.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally());
+    t.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => t.poolTally());
+    t.fitVersion = PokerEngine.FIT_VERSION;
     if (restored) saveDb();
     if (ui.showLog) refreshLog();
     // Shows saved before v1.8.9 don't say whether hero was in the pot, which the learned hero-pot tilt needs: they
     // are filled in once from every stored hand, so the tilt starts from the table's history instead of from 0.
-    if (!tracker.db.hpTagged) {
-      handLog.exportAll(tracker.db).catch(() => tracker.db.history || []).then((hands) => {
-        tracker.tagHeroPot(hands);
-        tracker.db.hpTagged = 1;
+    if (!t.db.hpTagged) {
+      handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
+        if (tracker !== t) return;
+        t.tagHeroPot(hands);
+        t.db.hpTagged = 1;
         saveDb();
       });
     }
     // Shown all-in re-raises from hands stored before v1.8.27 don't count in the per-player deep-shove read
     // (tally.jamShows): filled in once from every stored hand.
-    if (!tracker.db.jamTagged) {
-      handLog.exportAll(tracker.db).catch(() => tracker.db.history || []).then((hands) => {
-        tracker.tagJamShows(hands);
-        tracker.db.jamTagged = 1;
+    if (!t.db.jamTagged) {
+      handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
+        if (tracker !== t) return;
+        t.tagJamShows(hands);
+        t.db.jamTagged = 1;
         saveDb();
       });
     }
@@ -927,33 +979,36 @@
     // Each hand's preflop (tally.pfRecent, v1.8.48) from hands stored before: once.
     // Chances to bet after hero's check heads-up (tally.chkTo, v1.8.58, Mark mode's part 2) from hands stored before: once.
     // Shown river first bets (tally.rvBets, v1.8.59, Mark mode's part 3) from hands stored before: once.
-    // The bet in big blinds on stored first answers to hero's multiway bets (tally.mwFolds `b`, v1.8.63): once.
-    if (!tracker.db.cbTagged || !tracker.db.mwTagged || !tracker.db.sdTagged || !tracker.db.vrTagged || !tracker.db.brTagged || !tracker.db.stTagged || !tracker.db.prTagged || !tracker.db.ctTagged || !tracker.db.rvTagged || !tracker.db.mcTagged) {
-      handLog.exportAll(tracker.db).catch(() => tracker.db.history || []).then((hands) => {
-        if (!tracker.db.cbTagged) { tracker.tagCheckBet(hands); tracker.db.cbTagged = 1; }
-        if (!tracker.db.mwTagged) { tracker.tagMwFolds(hands); tracker.db.mwTagged = 1; }
-        if (!tracker.db.sdTagged) { tracker.tagShowdown(hands); tracker.db.sdTagged = 1; }
-        if (!tracker.db.vrTagged) { tracker.tagVsRaise(hands); tracker.db.vrTagged = 1; }
-        if (!tracker.db.brTagged) { tracker.tagBetRecent(hands); tracker.db.brTagged = 1; }
-        if (!tracker.db.stTagged) { tracker.tagShowTimes(hands); tracker.db.stTagged = 1; }
-        if (!tracker.db.prTagged) { tracker.tagPfRecent(hands); tracker.db.prTagged = 1; }
-        if (!tracker.db.ctTagged) { tracker.tagChkTo(hands); tracker.db.ctTagged = 1; }
-        if (!tracker.db.rvTagged) { tracker.tagRvBets(hands); tracker.db.rvTagged = 1; }
-        if (!tracker.db.mcTagged) { tracker.tagMwChips(hands); tracker.db.mcTagged = 1; }
+    // The bet in big blinds on stored first answers to hero's multiway bets (tally.mwFolds `b`, v1.8.64): once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged) {
+      handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
+        if (tracker !== t) return;
+        if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
+        if (!t.db.mwTagged) { t.tagMwFolds(hands); t.db.mwTagged = 1; }
+        if (!t.db.sdTagged) { t.tagShowdown(hands); t.db.sdTagged = 1; }
+        if (!t.db.vrTagged) { t.tagVsRaise(hands); t.db.vrTagged = 1; }
+        if (!t.db.brTagged) { t.tagBetRecent(hands); t.db.brTagged = 1; }
+        if (!t.db.stTagged) { t.tagShowTimes(hands); t.db.stTagged = 1; }
+        if (!t.db.prTagged) { t.tagPfRecent(hands); t.db.prTagged = 1; }
+        if (!t.db.ctTagged) { t.tagChkTo(hands); t.db.ctTagged = 1; }
+        if (!t.db.rvTagged) { t.tagRvBets(hands); t.db.rvTagged = 1; }
+        if (!t.db.mcTagged) { t.tagMwChips(hands); t.db.mcTagged = 1; }
         saveDb();
       });
     }
-    tracker.on((type) => {
+    t.on((type) => {
+      if (tracker !== t) return;
       if (type === 'save') saveDb();
       if (type === 'hand') { advice = null; thinking = false; reqId++; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       if (type === 'turn') { /* handled below with payload */ }
       if (type === 'handEnd') { if (advice) advice.stale = true; thinking = false; reqId++; status = 'Hand over. Waiting for the next one…'; render(); }
       if (type === 'handEnd' && ui.showLog && local.keys) refreshLog();
-      if (type === 'handEnd') setTimeout(checkCopies, COPY_CHECK_MS);
+      if (type === 'handEnd') { gate.handEnd(tableKey()); setTimeout(checkCopies, COPY_CHECK_MS); }
       if (type === 'action') checkSize();
       if (type === 'action' || type === 'street' || type === 'cards' || type === 'linkAsk' || type === 'whoAsk') render();
     });
-    tracker.on((type, p) => {
+    t.on((type, p) => {
+      if (tracker !== t) return;
       if (type === 'turn' && p.isHero) requestAdvice(p.timeLeftMs);
       else if (type === 'turn' && advice && !advice.stale) { advice.stale = true; render(); }
       if (type === 'heroDone') { reqId++; thinking = false; if (advice) advice.stale = true; render(); }
@@ -961,43 +1016,95 @@
       if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
     });
     // Mark mode (v1.8.56): the first start tags the read group holding Mark's names (most hands); later starts keep the tag.
-    tracker.seedMark();
+    t.seedMark();
+    // The events that came while this panel decided to take over and loaded: the hand it takes over from its start.
+    booting = false;
+    claiming = false;
+    const q = pending;
+    pending = [];
+    for (const [ev, data, snap] of q) if (tracker === t) t.handle(ev, data, snap);
+    render();
+  }
 
-    window.addEventListener('message', (e) => {
-      if (e.source !== window || !e.data || e.data.source !== 'patio-solver-hook') return;
-      const { ev, data, snap } = e.data;
-      // Private lobbies only. A table whose type isn't known yet (page still loading) is off too.
-      if (!snap || snap.tableType !== 'private') {
-        blocked = true;
-        status = snap && snap.tableType
-          ? 'Patio Solver only runs in private lobbies you play with friends. It stays off at public tables.'
-          : 'Waiting to see what kind of table this is…';
-        render();
-        return;
-      }
-      blocked = false;
-      if (ev === 'hook:health') {
-        hookProblem = (data && data.problem) || null;
-        render();
-        return;
-      }
-      if (ev === 'hook:attached' || ev === 'hook:snapshot') {
-        tracker.snap = snap;
-        if (ev === 'hook:attached') hookProblem = null;
-        // An answer from a hook that has no socket yet (older hooks send no data and count as attached).
-        if (ev === 'hook:snapshot' && data && data.problem !== undefined) hookProblem = data.problem || null;
-        if (!tracker.hand) status = ev === 'hook:snapshot' && data && data.attached === false ? 'Looking for the game’s connection…' : 'Connected. Advice starts with the next hand.';
-        render();
-        return;
-      }
-      tracker.handle(ev, data, snap);
+  // Another tab's panel owns the reads (it was open first, or took over): this one stops and drops what it held.
+  function standBy(why) {
+    standbyWhy = why;
+    bootGen++;
+    booting = false; claiming = false; pending = [];
+    tracker = null; advice = null; thinking = false; reqId++; logView = null; twoPanels = false; pendingReads = null;
+    backup.stop();
+    render();
+  }
+
+  // A hand starts (set_blinds at a private table): the owner says so to the other tabs; a panel standing by takes over
+  // if the gate says so, keeping this hand's events (pending) meanwhile.
+  function handStarts() {
+    if (gate.owner) { gate.handStart(tableKey()); return; }
+    if (claiming || booting) return;
+    claiming = true;
+    pending = [];
+    gate.handStart(tableKey()).then((own) => {
+      if (own || gate.owner) return; // boot (onOwner) takes the events kept
+      claiming = false;
+      pending = [];
+      render();
     });
+  }
 
+  function onMessage(e) {
+    if (e.source !== window || !e.data || e.data.source !== 'patio-solver-hook') return;
+    const { ev, data, snap } = e.data;
+    // Private lobbies only. A table whose type isn't known yet (page still loading) is off too.
+    if (!snap || snap.tableType !== 'private') {
+      blocked = true;
+      status = snap && snap.tableType
+        ? 'Patio Solver only runs in private lobbies you play with friends. It stays off at public tables.'
+        : 'Waiting to see what kind of table this is…';
+      render();
+      return;
+    }
+    blocked = false;
+    if (ev === 'hook:health') {
+      hookProblem = (data && data.problem) || null;
+      render();
+      return;
+    }
+    if (ev === 'hook:attached' || ev === 'hook:snapshot') {
+      lastSnap = snap;
+      if (tracker) tracker.snap = snap;
+      if (ev === 'hook:attached') hookProblem = null;
+      // An answer from a hook that has no socket yet (older hooks send no data and count as attached).
+      if (ev === 'hook:snapshot' && data && data.problem !== undefined) hookProblem = data.problem || null;
+      if (!(tracker && tracker.hand)) status = ev === 'hook:snapshot' && data && data.attached === false ? 'Looking for the game’s connection…' : 'Connected. Advice starts with the next hand.';
+      render();
+      return;
+    }
+    if (ev === 'game:stage_began' && data && data.stageType === 'set_blinds') handStarts();
+    if (claiming || booting) { pending.push([ev, data, snap]); return; }
+    lastSnap = snap;
+    if (tracker && gate.owner) tracker.handle(ev, data, snap);
+  }
+
+  async function start() {
+    const saved = await store.get(UI_KEY);
+    if (saved) ui = Object.assign(ui, saved);
+    window.addEventListener('message', onMessage);
     (document.body || document.documentElement).appendChild(host);
     place();
     window.addEventListener('resize', place);
+    let channel = null;
+    try { channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('patio-solver-panel:extension') : null; } catch (e) { channel = null; }
+    gate = PatioHandLog.onePanel({
+      locks: htmlAttr('data-patio-solver-panels') === 'all' ? null : navigator.locks,
+      name: 'patio-solver-panel:extension',
+      channel,
+      focused: usingThisWindow,
+      onOwner: () => { boot(); },
+      onStandby: (why) => standBy(why),
+    });
     render();
     window.postMessage({ source: 'patio-solver-overlay', type: 'snapshot' }, location.origin);
+    gate.start();
   }
 
   start();
