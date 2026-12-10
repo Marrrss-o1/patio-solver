@@ -126,6 +126,18 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # 0.85 ± 0.60 / 2.26 / 1.28 (1.19 ± 0.36); TD of preflop raises 2.98 ± 0.60 / 4.72 / 3.22
                          # (3.32). Most of v17r's gap was depth (v18r at 150bb: 0.95, 2.01, 4.68). Rows off pooled
                          # 38 -> 38, by table size 144 -> 123; first live-budget table check 29. test/sim/README.md, v18r.
+                         # The main check on 10 Dec night until v19r, the second look since.
+                         # profiles-v19r.json with `--stack-mix real` (10 Dec night, late): v18r plus the answers to
+                         # hero's river and turn bets by hand strength (`riverAns`: hero's first river bet is answered
+                         # softly by the hand's share of all hands it beats, the line rising with the bet in big
+                         # blinds, each regular's level shrunk to the group's; `turnCut`: hero's first turn bet by
+                         # heads-up / multiway and size, per regular). v18r's sharp 0.55 line called hero's river bets
+                         # only with strong hands (heads-up callers under 0.45 of all hands 0.07, the friends 0.17;
+                         # multiway callers at 0.7+ 0.61 against 0.17) and called his multiway 85%+ turn bets far more
+                         # (folds 0.52 against 0.79). THE MAIN CHECK since then: pass both. Rows off pooled v18r ->
+                         # v19r 42 -> 29 (default), 22 -> 16 (live), by table size 124 -> 115. Still short: heads-up
+                         # folds to 25bb+ river bets (0.48 against 0.61, z -1.5), so value bets get paid a little
+                         # more than at the table. test/sim/README.md, v19r.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
                          # the rows a bot set must match (answers to bets and raises, preflop raises and re-raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
@@ -163,7 +175,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Known gaps / ideas
 
-- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v18r with `--stack-mix real` since 10 Dec night, v17r on 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
+- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v19r with `--stack-mix real` since late 10 Dec night, v18r with it earlier that night, v17r on 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
   passing. A fix the simulator can't judge (the bots don't have the habit it reads) is decided on the logs and how the
   group plays: on if the log evidence is clear and the simulator shows no real loss (checkBetTilt, bigRaiseRange;
   mwBetFold until its later hands disagreed, v1.8.42; its replacement MW_BET_SLOPE won on bots given the habit, v1.8.52).
