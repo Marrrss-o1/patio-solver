@@ -368,6 +368,15 @@ const HOME_DEFAULT = {
   tag: null, openShift: null, riverAbsBB: null, sizeTellSt: null, heroRaiseCut: null,
   // v17r (10 Dec): raiseSz, the raise share over a street's first bet by size (see facing a bet); null: off.
   raiseSz: null,
+  // v17r: pfOthers { open | limp: [5 raise-to buckets], rr: [5] }: answers to a first preflop raise by anyone but hero,
+  // as pfContShift (added to the continuing share) and heroRR (the re-raise share x rr) do for hero's. Since 21 Nov the
+  // friends re-raise each other's 3.5-5bb opens 0.085 (n 213) and 3.5-5bb raises over limpers 0.049 (162), about as they
+  // re-raise Marwin's (0.053, 0.032), where the bots re-raised them 0.152 and 0.138 (heroRR took the bots' re-raises of
+  // hero's raises down to the friends', but not of each other's). othersRaiseCut [flop, turn, river]: added to the
+  // continue cut of a bot that bet or raised the street and is raised by someone other than hero (heroRaiseCut is
+  // hero's). Friends who bet and got raised by another friend folded 0.27 (n 142) where the bots folded about 0.5.
+  // Null keeps the old rules (bit-identical).
+  pfOthers: null, othersRaiseCut: null,
   // Mark bot 2 (9 Dec, Mark mode part 3; off by default). bigWeak { put, cut, mult: [flop, turn, river] }: a first bet on
   // that street that brings the bot's chips in the hand to put big blinds or more is made mult times as often with a hand
   // that beats under cut of all hands (the rest of those bets become checks). Mark's river first bets with 15bb+ in were
@@ -500,7 +509,12 @@ function homeBot(params) {
           const row = bySize && bySize[v.limpers > 0 ? 'limp' : 'open'];
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
-        const hrr = !vsHero ? 1 : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;
+        if (P.pfOthers && !vsHero && v.raises === 1) {
+          const row = P.pfOthers[v.limpers > 0 ? 'limp' : 'open'];
+          if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
+        }
+        const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
+        const hrr = !vsHero ? orr : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;
         const tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr, 0.003, cont);
         // v10 jams (jam > 0): facing one raise, all-in with a share J of the spots, from the hands between their re-raise
         // range and jamTop x VPIP; the usual re-raises shrink by J, so they re-raise about as often in all (logs: 8 of 649
@@ -610,6 +624,7 @@ function homeBot(params) {
       if (P.raisedCut && ownAgg) tc += P.raisedCut;
       const raisedByHero = ownAgg && v.raises >= 2 && v.lastAgg === v.heroSeat;
       if (P.heroRaiseCut && raisedByHero) tc += P.heroRaiseCut[si] || 0;
+      if (P.othersRaiseCut && ownAgg && v.raises >= 2 && !raisedByHero) tc += P.othersRaiseCut[si] || 0;
       if (P.potCall) tc += P.potCall * Math.log(Math.max(2, pot / bb) / 10);
       // v11: the first heads-up answer to hero's flop or turn bet folds more (heroHuCut on the cut). Friends fold to
       // Marwin's heads-up flop and turn bets 46% (n 110), about as the read says, and to each other's 41% (n 187); v10
@@ -666,7 +681,7 @@ function homeBot(params) {
         if (m != null && m !== 1) { pRv = Math.min(pCont, pRv * m); pRb = Math.min(1, pRb * m); }
       }
       const pRaise = pRv + (1 - pCont) * pRb;
-      if (BOT_DUMP && v.real && (first || (P.tag && raisedByHero))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
+      if (BOT_DUMP && v.real && (first || (P.tag && ownAgg && v.raises >= 2))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
         pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1 });
       const to = Math.round(v.cur * P.raiseX);

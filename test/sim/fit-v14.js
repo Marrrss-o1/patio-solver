@@ -213,6 +213,8 @@ function fitFirstK(dumps, T, K, minN) {
 //   pf.{open|limp}.{b}, rr.{b}   answers to hero's first preflop raise (pfContShift, added; heroRR, multiplied)
 //   open.{first|hero|others}.{hu|mw}.{street}   betting when checked to (openShift, log-odds)
 //   rz.{street}          answers to hero's raise after betting or raising the street (heroRaiseCut)
+// --pf-others (v17r): also pfo.{open|limp}.{b}, rro.{b}: answers to anyone else's first preflop raise (pfOthers);
+// --others-raise (v17r): also ro.{street}: answers to anyone else's raise after betting or raising (othersRaiseCut).
 // --out writes --base (profiles) with that profile's parameters moved; a second pass on dumps of the moved bot fits
 // what is left.
 const STN3 = { 3: 'flop', 4: 'turn', 5: 'river' };
@@ -220,6 +222,9 @@ const PREV_ST = { flop: 'pre', turn: 'flop', river: 'turn' };
 // --open-role (v17r): first-to-act betting cells by who had the initiative on the street before (open.fa / fl / fn: this
 // player, someone else, nobody) instead of one 'first' cell; needs dumps with `ro` (bots.js since v17r).
 const OPEN_ROLE = args.includes('--open-role');
+const PF_OTHERS = args.includes('--pf-others'), OTHERS_RAISE = args.includes('--others-raise');
+// --skip abs,ro (v17r): cells whose key starts with one of these are left alone in this pass
+const SKIP = (opt('skip', '') || '').split(',').filter(Boolean);
 const BBB = (b) => (b < 8 ? 0 : b < 25 ? 1 : 2); // bots.js bbBucket
 function realMark(hands, W, from) {
   // W: one name, or several joined by commas (v17r --group: every regular's answers pooled)
@@ -253,6 +258,15 @@ function realMark(hands, W, from) {
             if (isW(y.who)) { add(`pf.${kind}.${pb}`, y.act === 'fold'); add(`rr.${pb}`, isRaise(y.act)); }
             if (isRaise(y.act)) break;
           }
+        } else if (PF_OTHERS) {
+          const pb = PB((x.to != null ? x.to : x.amt) / bb), kind = limpers ? 'limp' : 'open';
+          for (let j = i + 1; j < log.length && log[j].st === 'pre'; j++) {
+            const y = log[j];
+            if (y.who === x.who) break;
+            if (!['fold', 'call'].includes(y.act) && !isRaise(y.act)) continue;
+            if (isW(y.who) && !y.hero) { add(`pfo.${kind}.${pb}`, y.act === 'fold'); add(`rro.${pb}`, isRaise(y.act)); }
+            if (isRaise(y.act)) break;
+          }
         }
       } else if (x.st === 'pre' && !raisedPre && x.act === 'call') limpers++;
       if (post && isW(x.who) && !x.hero && !betIn[x.st] && (x.act === 'bet' || x.act === 'check')) {
@@ -264,6 +278,9 @@ function realMark(hands, W, from) {
       // answers to hero's raise after W bet or raised this street
       if (post && isW(x.who) && aggW[x.st] && aggW[x.st].has(x.who) && lastAgg && lastAgg.hero && lastAgg.st === x.st && lastAgg.raise && (x.act === 'fold' || x.act === 'call' || isRaise(x.act)))
         add(`rz.${x.st}`, x.act === 'fold');
+      // answers to anyone else's raise after W bet or raised this street
+      if (OTHERS_RAISE && post && isW(x.who) && aggW[x.st] && aggW[x.st].has(x.who) && lastAgg && !lastAgg.hero && lastAgg.who !== x.who && lastAgg.st === x.st && lastAgg.raise && (x.act === 'fold' || x.act === 'call' || isRaise(x.act)))
+        add(`ro.${x.st}`, x.act === 'fold');
       if (post && x.act === 'check' && !betIn[x.st]) (checked[x.st] || (checked[x.st] = [])).push(x.hero ? 'hero' : x.who);
       if (post && x.act === 'bet' && x.potPct != null && !betIn[x.st]) {
         const hu = live === 2 ? 'hu' : 'mw', b = BK(x.potPct / 100);
@@ -280,7 +297,7 @@ function realMark(hands, W, from) {
       if (post && (x.act === 'bet' || isRaise(x.act))) {
         betIn[x.st] = true;
         if (isW(x.who)) (aggW[x.st] || (aggW[x.st] = new Set())).add(x.who);
-        lastAgg = { hero: !!x.hero, st: x.st, raise: x.act !== 'bet' };
+        lastAgg = { hero: !!x.hero, who: x.who, st: x.st, raise: x.act !== 'bet' };
       }
       if (x.act === 'bet' || isRaise(x.act)) aggOf[x.st] = x.who;
       if (x.act === 'fold') folded.add(x.who);
@@ -289,9 +306,9 @@ function realMark(hands, W, from) {
   return { T, rc };
 }
 function markCell(d) {
-  if (d.pf) return d.hero ? `pf.${d.limpers > 0 ? 'limp' : 'open'}.${pbOf(d)}` : null;
+  if (d.pf) return d.hero ? `pf.${d.limpers > 0 ? 'limp' : 'open'}.${pbOf(d)}` : PF_OTHERS ? `pfo.${d.limpers > 0 ? 'limp' : 'open'}.${pbOf(d)}` : null;
   if (d.open) return `open.${d.spot === 'first' && OPEN_ROLE ? 'f' + d.ro : d.spot}.${d.hu ? 'hu' : 'mw'}.${STN3[d.st]}`;
-  if (d.rz) return d.hero ? `rz.${STN3[d.st]}` : null;
+  if (d.rz) return d.hero ? `rz.${STN3[d.st]}` : OTHERS_RAISE ? `ro.${STN3[d.st]}` : null;
   if (d.hero) return d.abs ? `abs.bb${d.bbB}` : d.st === 5 ? null : `hero.${d.hu ? 'hu' : 'mw'}.${d.b}`;
   return `others.${d.hu ? 'hu' : 'mw'}.${d.b}`;
 }
@@ -313,17 +330,18 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     }
   }
   const mean = (arr, f) => { let s = 0, ws = 0; for (const d of arr) { s += d.wt * f(d); ws += d.wt; } return ws > 0 ? s / ws : 0; };
-  const fit = { cut: {}, absBB: {}, pf: {}, rr: {}, open: {}, rz: {} }, rows = [];
-  const keys = new Set([...Object.keys(cells), ...Object.keys(T).filter((k) => !k.startsWith('rr.'))]);
+  const fit = { cut: {}, absBB: {}, pf: {}, rr: {}, open: {}, rz: {}, pfo: {}, rro: {}, ro: {} }, rows = [];
+  const keys = new Set([...Object.keys(cells), ...Object.keys(T).filter((k) => !k.startsWith('rr.') && !k.startsWith('rro.'))]);
   for (const key of [...keys].sort()) {
     const t = T[key] || { n: 0, k: 0 }, arr = cells[key] || [];
     const head = `${key.padEnd(22)} real ${t.n ? (t.k / t.n).toFixed(3) : '  -  '} (${t.n})`;
+    if (SKIP.some((p) => key.startsWith(p + '.'))) { rows.push(`${head}, skipped (--skip)`); continue; }
     if ((t.n < minN && gShare(key) == null) || arr.length < 30) { rows.push(`${head}, ${arr.length} bot decisions: too few, left alone`); continue; }
     let f0, lo = -1.2, hi = 1.2, dir = 1;
-    if (key.startsWith('pf.')) { f0 = (x) => mean(arr, (d) => pfFold(d, x)); dir = -1; lo = -0.5; hi = 0.5; }
+    if (key.startsWith('pf.') || key.startsWith('pfo.')) { f0 = (x) => mean(arr, (d) => pfFold(d, x)); dir = -1; lo = -0.5; hi = 0.5; }
     else if (key.startsWith('open.')) { f0 = (x) => mean(arr, (d) => { const q = clamp(d.p, 1e-4, 1 - 1e-4); return sig(Math.log(q / (1 - q)) + x); }); lo = -4; hi = 4; }
     else if (key.startsWith('abs.')) f0 = (x) => mean(arr, (d) => foldAbs(d, x));
-    else if (key.startsWith('rz.')) {
+    else if (key.startsWith('rz.') || key.startsWith('ro.')) {
       // v17r: with heroRaiseCut set, bots.js skips the heroRiverAbs rule for answers to hero's raises, so the cut alone decides
       f0 = (x) => mean(arr, (d) => foldWith(d.abs ? Object.assign({}, d, { abs: 0 }) : d, x)); lo = -3; hi = 3;
     } else f0 = (x) => mean(arr, (d) => foldWith(d, x));
@@ -334,17 +352,19 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     const xr = Math.round(x * 1000) / 1000;
     const part = key.split('.');
     if (key.startsWith('pf.')) fit.pf[key] = xr;
+    else if (key.startsWith('pfo.')) fit.pfo[key] = xr;
+    else if (key.startsWith('ro.')) fit.ro[key] = xr;
     else if (key.startsWith('open.')) fit.open[key] = xr;
     else if (key.startsWith('abs.')) fit.absBB[key] = xr;
     else if (key.startsWith('rz.')) fit.rz[key] = xr;
     else fit.cut[key] = xr;
-    rows.push(`${head}  target ${target.toFixed(3)}  bot ${before.toFixed(3)} (${arr.length}) -> ${f0(xr).toFixed(3)}  shift ${xr >= 0 ? '+' : ''}${xr}${part[0] === 'pf' ? ' (continuing share)' : ''}`);
+    rows.push(`${head}  target ${target.toFixed(3)}  bot ${before.toFixed(3)} (${arr.length}) -> ${f0(xr).toFixed(3)}  shift ${xr >= 0 ? '+' : ''}${xr}${part[0] === 'pf' || part[0] === 'pfo' ? ' (continuing share)' : ''}`);
   }
-  for (let b = 0; b < 5; b++) {
-    const key = `rr.${b}`, t = T[key];
-    const arr = [].concat(cells[`pf.open.${b}`] || [], cells[`pf.limp.${b}`] || []);
+  for (const [rk, pk] of [['rr', 'pf'], ['rro', 'pfo']]) for (let b = 0; b < 5; b++) {
+    const key = `${rk}.${b}`, t = T[key];
+    const arr = [].concat(cells[`${pk}.open.${b}`] || [], cells[`${pk}.limp.${b}`] || []);
     if (!arr.length) continue;
-    const cs = (d) => fit.pf[`pf.${d.limpers > 0 ? 'limp' : 'open'}.${b}`] || 0;
+    const cs = (d) => fit[pk][`${pk}.${d.limpers > 0 ? 'limp' : 'open'}.${b}`] || 0;
     const tt = t || { n: 0, k: 0 }, gs = gShare(key);
     if (tt.n < minN && gs == null) { rows.push(`${key.padEnd(22)} real ${t ? t.k + '/' + t.n : '-'}: too few, left alone`); continue; }
     const before = mean(arr, (d) => rrWith(d, 1, cs(d)));
@@ -353,8 +373,8 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     if (before * Math.max(tt.n, gn.n) < 5 && Math.max(tt.k, gn.k) < 5) { rows.push(`${key.padEnd(22)} real ${tt.k}/${tt.n}, bot ${before.toFixed(3)}: too few expected, left alone`); continue; }
     const target = (tt.k + K * (gs != null ? gs : before)) / (tt.n + K);
     const m = solve((x) => mean(arr, (d) => rrWith(d, x, cs(d))), target, 0.02, 3);
-    fit.rr[key] = Math.round(m * 1000) / 1000;
-    rows.push(`${key.padEnd(22)} real ${tt.n ? (tt.k / tt.n).toFixed(3) : '  -  '} (${tt.n})  target ${target.toFixed(3)}  bot ${before.toFixed(3)} -> ${mean(arr, (d) => rrWith(d, m, cs(d))).toFixed(3)}  heroRR x${fit.rr[key]}`);
+    fit[rk][key] = Math.round(m * 1000) / 1000;
+    rows.push(`${key.padEnd(22)} real ${tt.n ? (tt.k / tt.n).toFixed(3) : '  -  '} (${tt.n})  target ${target.toFixed(3)}  bot ${before.toFixed(3)} -> ${mean(arr, (d) => rrWith(d, m, cs(d))).toFixed(3)}  ${rk === 'rr' ? 'heroRR' : 'pfOthers.rr'} x${fit[rk][key]}`);
   }
   return { fit, rows };
 }
@@ -386,6 +406,10 @@ function applyMark(P, fit) {
     row[SI[st]] = r3(row[SI[st]] + x);
   }
   for (const [key, x] of Object.entries(fit.rz)) { P.heroRaiseCut = P.heroRaiseCut || [0, 0, 0]; const i = SI[key.split('.')[1]]; P.heroRaiseCut[i] = r3(P.heroRaiseCut[i] + x); }
+  const po = () => (P.pfOthers = P.pfOthers || { open: [0, 0, 0, 0, 0], limp: [0, 0, 0, 0, 0], rr: [1, 1, 1, 1, 1] });
+  for (const [key, x] of Object.entries(fit.pfo || {})) { const [, kind, b] = key.split('.'); po()[kind][+b] = r3((po()[kind][+b] || 0) + x); }
+  for (const [key, m] of Object.entries(fit.rro || {})) { const b = +key.split('.')[1]; po().rr[b] = r3((po().rr[b] != null ? po().rr[b] : 1) * m); }
+  for (const [key, x] of Object.entries(fit.ro || {})) { P.othersRaiseCut = P.othersRaiseCut || [0, 0, 0]; const i = SI[key.split('.')[1]]; P.othersRaiseCut[i] = r3(P.othersRaiseCut[i] + x); }
   return P;
 }
 
@@ -407,7 +431,7 @@ if (require.main === module && args.includes('--mark')) {
     for (const k of idsOut) applyMark(base[k].params || base[k], JSON.parse(JSON.stringify(fit)));
     const P = base[idsOut[0]].params || base[idsOut[0]];
     fs.writeFileSync(out, JSON.stringify(base, null, 1));
-    console.log(JSON.stringify({ cutShift: P.cutShift, riverAbsBB: P.riverAbsBB, pfContShift: P.pfContShift, heroRR: P.heroRR, openShift: P.openShift, heroRaiseCut: P.heroRaiseCut }));
+    console.log(JSON.stringify({ cutShift: P.cutShift, riverAbsBB: P.riverAbsBB, pfContShift: P.pfContShift, heroRR: P.heroRR, openShift: P.openShift, heroRaiseCut: P.heroRaiseCut, pfOthers: P.pfOthers, othersRaiseCut: P.othersRaiseCut }));
     console.log('wrote ' + out);
   }
 } else if (require.main === module && args.includes('--first-k')) {
