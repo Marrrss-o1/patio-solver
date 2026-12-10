@@ -8151,7 +8151,8 @@
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
-        riverValue: rvUse,
+        // RIVER_VALUE where it applied (absent otherwise, so results with it off are byte for byte as before).
+        ...(rvUse ? { riverValue: rvUse } : {}),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,

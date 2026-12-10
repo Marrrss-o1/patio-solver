@@ -3782,7 +3782,7 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
   // Off by default (RIVER_VALUE.on) until the simulator has judged it; false and the default are the same.
   assert.strictEqual(E.RIVER_VALUE.on, false);
   assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', { riverValue: false }))), evs(E.analyzeSync(spot('Ah Ad'))));
-  assert.strictEqual(E.analyzeSync(spot('Ah Ad')).riverValue, null);
+  assert.strictEqual(E.analyzeSync(spot('Ah Ad')).riverValue, undefined);
   // A value bet: the solve is the one without the floor (riverMadeCall false), so the bet is worth less.
   const v = E.analyzeSync(spot('Ah Ad', { riverValue: true })), vMain = E.analyzeSync(spot('Ah Ad'));
   assert.deepStrictEqual(evs(v), evs(E.analyzeSync(spot('Ah Ad', { riverMadeCall: false }))));
@@ -3798,7 +3798,7 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
     const a = E.analyzeSync(spot(h, { riverValue: true })), m = E.analyzeSync(spot(h)), o = E.analyzeSync(spot(h, { riverMadeCall: false }));
     assert.ok(o.ranked[0].ev > m.ranked[0].ev + 20, `${h}: the floorless solve bluffs for more`);
     assert.deepStrictEqual(evs(a), evs(m), h);
-    assert.strictEqual(a.riverValue, null);
+    assert.strictEqual(a.riverValue, undefined);
   }
   // A guard of 1 turns it into main everywhere; an object turns it on.
   assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', { riverValue: { guard: 1.01 } }))), evs(E.analyzeSync(spot('Ks Qs'))));
@@ -3814,7 +3814,7 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
   // Mark mode part 1 keeps Mark's spots (its own guard on bets): the same solve here.
   const mk = E.analyzeSync(spot('Ks Qs', { riverValue: true, opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile: 'mark' }] }));
   assert.deepStrictEqual(evs(mk), evs(kq));
-  assert.strictEqual(mk.riverValue, null);
+  assert.strictEqual(mk.riverValue, undefined);
   assert.strictEqual(mk.markMode.used.riverAnswer, 'on');
   // The hand log keeps it.
   const t = new T({ players: {} });
