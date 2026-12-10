@@ -1840,7 +1840,7 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
-        // Side pot (v1.8.63): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
+        // Side pot (v1.8.66): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
         if (r.sidePot) a.sidePot = { allin: r.sidePot.allin, able: r.sidePot.able };
         if (r.mcRiverFloor) a.mcFloor = true;
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.

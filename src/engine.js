@@ -2653,7 +2653,7 @@
   // scores +1.5 / +1.1 nats over the old rule on the other. Multiway bets keep the old shift: MW_BET_FOLD was fitted on
   // top of it.
   const STORY_CENTRE = 0.05;
-  // Side pots: all-in players don't answer bets (v1.8.63, input.sidePotHU: false is the v1.8.62 rule): after the flop, a player
+  // Side pots: all-in players don't answer bets (v1.8.66, input.sidePotHU: false is the v1.8.65 rule): after the flop, a player
   // all-in (nothing behind) can't fold, call or raise, so the Monte Carlo's answer order (decide()) no longer counts them
   // as someone who stayed. With one player left who can act (a side pot), that player answers hero's bet with the
   // heads-up read (sc.oppHU), the story shift recentred as heads-up (STORY_CENTRE) and no MW_BET_SLOPE; before, the
@@ -6716,8 +6716,8 @@
       ? stack <= pfShoveBB * bigBlind || stack <= 3 * (pot + toCall)
       : stack <= 2.5 * (pot + toCall));
 
-    // Made hands call hero's river bets where the Monte Carlo decides the river (v1.8.63, RIVER_MADE_CALL;
-    // input.mcMadeCall: false is the v1.8.62 rule, and riverMadeCall: false turns it off with the rest): another player
+    // Made hands call hero's river bets where the Monte Carlo decides the river (v1.8.66, RIVER_MADE_CALL;
+    // input.mcMadeCall: false is the v1.8.65 rule, and riverMadeCall: false turns it off with the rest): another player
     // all-in with side pots, stacks the multiway river solver can't play, or six or more opponents. Facing hero's bet (not
     // a raise), a hand that beats at least that share of all hands on the board continues whatever its place in the read's
     // range, as in the river solver, the turn solver's river subgames and the lookahead (decide()). Before, 10 Dec #114's

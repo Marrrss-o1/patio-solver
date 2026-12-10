@@ -1266,7 +1266,7 @@ test("side-pot river (10 Dec #114): made hands call hero's bets in the Monte Car
   assert.strictEqual(ev(on, 'check'), ev(off, 'check'));
   for (const o of off.ranked.filter((x) => x.kind === 'bet' && x.amount <= spot.pot)) assert.ok(ev(on, 'bet', o.amount) < o.ev - 1, `bet ${o.amount}`);
   // Bets stop at the pot where the floor applies (the river solver's biggest size); mcRiverCap: false keeps the 1.5x bet.
-  assert.ok(off.ranked.some((o) => o.amount > spot.pot), 'v1.8.62 offers an overbet here');
+  assert.ok(off.ranked.some((o) => o.amount > spot.pot), 'v1.8.65 offers an overbet here');
   assert.ok(!on.ranked.some((o) => o.amount > spot.pot), on.ranked.map((o) => o.amount).join(' '));
   const wide = E.analyzeSync(Object.assign({}, spot, { mcRiverCap: false }));
   assert.deepStrictEqual(wide.ranked.map((o) => o.amount).sort((a, b) => a - b), off.ranked.map((o) => o.amount).sort((a, b) => a - b));
@@ -1289,7 +1289,7 @@ test("side-pot river (10 Dec #114): made hands call hero's bets in the Monte Car
 
 test('side pots (sidePotHU): the one player who can act answers hero\'s bet as heads-up; nothing moves without an all-in', () => {
   // A player all-in for the main pot can't answer anything: the player left answers hero's flop bet with the heads-up
-  // read, not as an answer after a call (multiway read, fold odds x OVERCALL_FOLD) as in v1.8.62.
+  // read, not as an answer after a call (multiway read, fold odds x OVERCALL_FOLD) as in v1.8.65.
   const base = { hero: C('Ad Qc'), board: C('Qs 7h 3d'), pot: 60, toCall: 0, stack: 300, bigBlind: 2, inPosition: true, mix: false, seed: 3,
     iterations: 6000, lookahead: false, turnSolver: false, heroCommitted: 20, heroActions: { pre: 'raise', flop: '' }, riverSolver: false, partial: true };
   const deep = { name: 'Deep', tally: {}, actions: { pre: 'call', flop: 'check' }, stack: 400, committed: 20 };
@@ -1301,7 +1301,7 @@ test('side pots (sidePotHU): the one player who can act answers hero\'s bet as h
   assert.strictEqual(on.length, hu.length);
   on.forEach((f, j) => {
     assert.ok(Math.abs(f - hu[j]) < 0.03, `bet ${j}: side pot ${f.toFixed(3)}, heads-up ${hu[j].toFixed(3)}`);
-    assert.ok(old[j] > f + 0.05, `bet ${j}: v1.8.62 ${old[j].toFixed(3)}, now ${f.toFixed(3)}`);
+    assert.ok(old[j] > f + 0.05, `bet ${j}: v1.8.65 ${old[j].toFixed(3)}, now ${f.toFixed(3)}`);
   });
   const full = E.analyzeSync(Object.assign({}, side, { partial: false, riverSolver: true }));
   assert.deepStrictEqual(full.sidePot, { allin: 1, able: 1 });
@@ -1994,7 +1994,7 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   assert.deepStrictEqual(reads(usSlim(r)), full, 'userscript');
 });
 
-test('hand log: side pots and the Monte Carlo river floor are logged, through both panels\' slim (v1.8.63)', () => {
+test('hand log: side pots and the Monte Carlo river floor are logged, through both panels\' slim (v1.8.66)', () => {
   const fs = require('fs'), vm = require('vm');
   const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
   const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');

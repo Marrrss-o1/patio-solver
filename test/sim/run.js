@@ -290,7 +290,7 @@ function playBlock(cfg, block) {
         if (diag && hero.tracker) hero.onDecision = (vw, input, res) => diag.push([vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
           Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
           res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(res.markMode && res.markMode.used ? [res.markMode.used] : res.sidePot || res.mcRiverFloor ? [null] : [])
-          // Side pots (v1.8.63): { sp opponents all-in, able opponents who can act, mf 1 where the Monte Carlo river's made-hand
+          // Side pots (v1.8.66): { sp opponents all-in, able opponents who can act, mf 1 where the Monte Carlo river's made-hand
           // floor was in use }, at index 11.
           .concat(res.sidePot || res.mcRiverFloor ? [{ sp: res.sidePot ? res.sidePot.allin : 0, able: res.sidePot ? res.sidePot.able : vw.nOpp, mf: res.mcRiverFloor ? 1 : 0 }] : []));
         // Env RIVERDUMP=<file>: every heads-up river decision of hero's facing a bet, with the solver input, its options,
