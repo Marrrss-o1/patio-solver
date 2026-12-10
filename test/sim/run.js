@@ -13,6 +13,9 @@
 //                      'friends' inside a comma list is the block's rotating friend lineup (e.g. xp:trap,friends)
 //   --stack BB         starting stacks in big blinds (default 150 with friends/home bots, 100 otherwise)
 //   --seat-stacks LIST stacks in big blinds for the bot seats, every hand (e.g. 20 = seat 1 at 20bb, the rest --stack)
+//   --stack-mix FILE   draw every seat's stack each deal from a file of quantiles by table size (`real`:
+//                      stacks-real.json, the stacks at Marwin's tables since 21 Nov, his own and the others'), between
+//                      5 and 500bb; the same stacks for every rotation and variant of a deal (--seat-stacks wins)
 //   --bot-params JSON  overrides for every friend profile's bot parameters (friends, home:<id>), e.g.
 //                      '{"sizeTell":-0.6}' (bigger bets with weaker hands, as in the logs; see bots.js)
 //   --bb CHIPS         big blind in chips (default 2, like the real lobby; small blind is half)
@@ -144,10 +147,29 @@ function buildConfig(args) {
     iters: args.budget ? (args.iters ? +args.iters : null) : +(args.iters || 3000),
     riverIters: args.budget ? (args['river-iters'] ? +args['river-iters'] : null) : +(args['river-iters'] || 120),
     seatStacks: args['seat-stacks'] ? String(args['seat-stacks']).split(',').map((x) => (x === '' ? 0 : Math.round(+x * bb))) : null,
+    stackMix: args['stack-mix'] ? loadStackMix(String(args['stack-mix']), n) : null,
     tag: args.tag || null, quiet: !!args.quiet, variants, profiles: loadProfiles(args['bot-params'] ? JSON.parse(args['bot-params']) : null),
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
     mark: args.mark ? String(args.mark) : null,
   };
+}
+
+// --stack-mix: { hero: [41 quantiles], others: [...] } for this table size (5+ handed tables share the 5 row).
+function loadStackMix(spec, n) {
+  const file = spec === 'real' ? path.join(__dirname, 'stacks-real.json') : spec;
+  const t = JSON.parse(fs.readFileSync(file, 'utf8')).tables[String(Math.min(5, n))];
+  if (!t) throw new Error('--stack-mix: no row for ' + n + ' players in ' + file);
+  return { file: path.basename(file), hero: t.hero, others: t.others };
+}
+// A deal's stacks in chips: each seat drawn from the quantiles (linear between them), keyed by the deal and seat.
+function mixStacks(cfg, d, salt) {
+  const q = (Q, u) => { const x = u * (Q.length - 1), j = Math.min(Q.length - 2, Math.floor(x)); return Q[j] + (Q[j + 1] - Q[j]) * (x - j); };
+  const out = [];
+  for (let i = 0; i < cfg.n; i++) {
+    const bbs = Math.min(500, Math.max(5, q(i === 0 ? cfg.stackMix.hero : cfg.stackMix.others, keyed(cfg.seed, d, salt, 9100 + i))));
+    out.push(Math.round(bbs * 2) / 2 * cfg.bb);
+  }
+  return out;
 }
 
 // The bot spec for each opponent seat in this block.
@@ -211,8 +233,14 @@ function playBlock(cfg, block) {
     specs.forEach((s, j) => { if (s === 'home:' + cfg.mark || String(s).endsWith('@home:' + cfg.mark)) ids['P' + (j + 1)] = 1; }); // a tag time (truthy)
     if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = { mark: { ids, by: 'hand', at: 0 } };
   }
-  const stacks = new Array(n).fill(cfg.stack);
-  if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) stacks[i + 1] = x; });
+  const stacks0 = new Array(n).fill(cfg.stack);
+  if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) stacks0[i + 1] = x; });
+  const stacksFor = (d, salt) => {
+    if (!cfg.stackMix) return stacks0;
+    const st = mixStacks(cfg, d, salt);
+    if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) st[i + 1] = x; });
+    return st;
+  };
   const deal = (d, rot, salt) => {
     const dealSeed = (Math.floor(keyed(cfg.seed, d, salt) * 4294967296)) >>> 0;
     const deck = shuffled(dealSeed);
@@ -236,7 +264,7 @@ function playBlock(cfg, block) {
     for (let w = 0; w < cfg.warm; w++) {
       const dl = deal(block * 100000 + w, 0, 31337);
       onHand(w);
-      playHand(Object.assign({ n, stacks, sb: cfg.sb, bb: cfg.bb, seats: [warmHero].concat(botSets[0]), hero: 0, names: NAMES, uidBase: 1000, warm: true,
+      playHand(Object.assign({ n, stacks: stacksFor(block * 100000 + w, 31337), sb: cfg.sb, bb: cfg.bb, seats: [warmHero].concat(botSets[0]), hero: 0, names: NAMES, uidBase: 1000, warm: true,
         emit: listeners.length ? (ev, data, snapFn) => { const s = snapFn(); for (const h of listeners) h.tracker.handle(ev, data, s); } : null,
         watchers: allWatchers }, dl));
     }
@@ -292,7 +320,7 @@ function playBlock(cfg, block) {
               hands: dl.hands, names: NAMES.slice(0, n), board: dl.boardAll.slice(0, vw.street), boardAll: dl.boardAll });
           };
         }
-        const res = playHand(Object.assign({ n, stacks, sb: cfg.sb, bb: cfg.bb, seats: [hero].concat(botSets[vi]), hero: 0, names: NAMES, uidBase: 1000 + rot * 100,
+        const res = playHand(Object.assign({ n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, seats: [hero].concat(botSets[vi]), hero: 0, names: NAMES, uidBase: 1000 + rot * 100,
           aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, emit: hero.onEvent ? (ev, data, snapFn) => hero.onEvent(ev, data, snapFn) : null, watchers: watchersOf(botSets[vi]) }, dl));
         if (rdump && rdump.length) {
           const hist = hero.tracker.db.history || [], last = hist[hist.length - 1];
@@ -331,7 +359,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
 function summarize(cfg, results, sec) {
   const deals = results.flatMap((b) => b.deals).sort((a, b) => a.d - b.d);
   const sum = { players: cfg.n, bots: cfg.bots, deals: deals.length, handsPlayed: deals.length * (cfg.dup ? cfg.n : 1) * cfg.variants.length,
-    stackBB: cfg.stack / cfg.bb, dup: cfg.dup, aivat: cfg.aivat ? cfg.aivat.pending : 'off', warm: cfg.warm, sec: Math.round(sec), variants: {} };
+    stackBB: cfg.stack / cfg.bb, stackMix: cfg.stackMix ? cfg.stackMix.file : undefined, dup: cfg.dup, aivat: cfg.aivat ? cfg.aivat.pending : 'off', warm: cfg.warm, sec: Math.round(sec), variants: {} };
   if (cfg.budget) sum.budget = cfg.budget;
   for (const v of cfg.variants) {
     const raw = meanSe(deals.map((x) => x[v.name].net)), adj = meanSe(deals.map((x) => x[v.name].adj));
@@ -367,6 +395,7 @@ function blockKey(cfg) {
   if (cfg.budget) k.push({ budget: cfg.budget, settings: require('./agents.js').BUDGETS[cfg.budget] });
   if (process.env.BOTCLIFF === '0') k.push('noBotCliff');
   if (cfg.seatStacks) k.push({ seatStacks: cfg.seatStacks });
+  if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));
