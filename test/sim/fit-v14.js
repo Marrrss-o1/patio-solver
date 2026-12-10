@@ -202,6 +202,8 @@ function fitFirstK(dumps, T, K, minN) {
   return { fit, rows };
 }
 
+// --mark --who A,B,C --tag '*' --profile '*' (v17r): the same cells pooled over several players' answers and every
+// tagged bot, and the fit moves every bot (a group pass before each player's own).
 // --mark (9 Dec, Mark mode): one player's bot, fitted to that player's own answers on top of the group's shifts it starts
 // with. Real answers are the player's (--who, the name in the logs, e.g. MARKP from markhands.js) from --from on; bot
 // decisions are the dump lines with that bot's tag (--tag, bots.js P.tag). Cells, each shrunk toward the bot's own share
@@ -214,12 +216,18 @@ function fitFirstK(dumps, T, K, minN) {
 // --out writes --base (profiles) with that profile's parameters moved; a second pass on dumps of the moved bot fits
 // what is left.
 const STN3 = { 3: 'flop', 4: 'turn', 5: 'river' };
+const PREV_ST = { flop: 'pre', turn: 'flop', river: 'turn' };
+// --open-role (v17r): first-to-act betting cells by who had the initiative on the street before (open.fa / fl / fn: this
+// player, someone else, nobody) instead of one 'first' cell; needs dumps with `ro` (bots.js since v17r).
+const OPEN_ROLE = args.includes('--open-role');
 const BBB = (b) => (b < 8 ? 0 : b < 25 ? 1 : 2); // bots.js bbBucket
 function realMark(hands, W, from) {
+  // W: one name, or several joined by commas (v17r --group: every regular's answers pooled)
+  const WS = new Set(String(W).split(',')), isW = (n) => WS.has(n);
   const T = {}, rc = {};
   const add = (key, yes) => { const t = T[key] || (T[key] = { n: 0, k: 0 }); t.n++; if (yes) t.k++; };
   for (const h of hands) {
-    if (!h.log || !h.players || !h.players.some((p) => p.hero) || !h.players.some((p) => p.name === W)) continue;
+    if (!h.log || !h.players || !h.players.some((p) => p.hero) || !h.players.some((p) => isW(p.name))) continue;
     if (from != null && !(h.t >= from)) continue;
     const n = h.players.length;
     rc[n] = (rc[n] || 0) + 1;
@@ -227,7 +235,7 @@ function realMark(hands, W, from) {
     const bb = h.bigBlind || 2;
     const folded = new Set();
     let raisedPre = false, limpers = 0;
-    const betIn = {}, checked = {}, aggW = {};
+    const betIn = {}, checked = {}, aggW = {}, aggOf = {};
     let lastAgg = null;
     for (let i = 0; i < log.length; i++) {
       const x = log[i];
@@ -242,18 +250,19 @@ function realMark(hands, W, from) {
             const y = log[j];
             if (y.who === x.who) break;
             if (!['fold', 'call'].includes(y.act) && !isRaise(y.act)) continue;
-            if (y.who === W) { add(`pf.${kind}.${pb}`, y.act === 'fold'); add(`rr.${pb}`, isRaise(y.act)); }
+            if (isW(y.who)) { add(`pf.${kind}.${pb}`, y.act === 'fold'); add(`rr.${pb}`, isRaise(y.act)); }
             if (isRaise(y.act)) break;
           }
         }
       } else if (x.st === 'pre' && !raisedPre && x.act === 'call') limpers++;
-      if (post && x.who === W && !x.hero && !betIn[x.st] && (x.act === 'bet' || x.act === 'check')) {
+      if (post && isW(x.who) && !x.hero && !betIn[x.st] && (x.act === 'bet' || x.act === 'check')) {
         const ch = checked[x.st] || [];
-        const spot = !ch.length ? 'first' : ch.includes('hero') ? 'hero' : 'others';
+        let spot = !ch.length ? 'first' : ch.includes('hero') ? 'hero' : 'others';
+        if (spot === 'first' && OPEN_ROLE) { const pa = aggOf[PREV_ST[x.st]]; spot = 'f' + (pa === x.who ? 'a' : pa ? 'l' : 'n'); }
         add(`open.${spot}.${live === 2 ? 'hu' : 'mw'}.${x.st}`, x.act === 'bet');
       }
       // answers to hero's raise after W bet or raised this street
-      if (post && x.who === W && aggW[x.st] && lastAgg && lastAgg.hero && lastAgg.st === x.st && lastAgg.raise && (x.act === 'fold' || x.act === 'call' || isRaise(x.act)))
+      if (post && isW(x.who) && aggW[x.st] && aggW[x.st].has(x.who) && lastAgg && lastAgg.hero && lastAgg.st === x.st && lastAgg.raise && (x.act === 'fold' || x.act === 'call' || isRaise(x.act)))
         add(`rz.${x.st}`, x.act === 'fold');
       if (post && x.act === 'check' && !betIn[x.st]) (checked[x.st] || (checked[x.st] = [])).push(x.hero ? 'hero' : x.who);
       if (post && x.act === 'bet' && x.potPct != null && !betIn[x.st]) {
@@ -264,15 +273,16 @@ function realMark(hands, W, from) {
           if (y.who === x.who) break;
           if (y.hero) continue;
           if (!['fold', 'call'].includes(y.act) && !isRaise(y.act)) continue;
-          if (y.who === W) add(key, y.act === 'fold');
+          if (isW(y.who)) add(key, y.act === 'fold');
           if (isRaise(y.act)) break;
         }
       }
       if (post && (x.act === 'bet' || isRaise(x.act))) {
         betIn[x.st] = true;
-        if (x.who === W) aggW[x.st] = true;
+        if (isW(x.who)) (aggW[x.st] || (aggW[x.st] = new Set())).add(x.who);
         lastAgg = { hero: !!x.hero, st: x.st, raise: x.act !== 'bet' };
       }
+      if (x.act === 'bet' || isRaise(x.act)) aggOf[x.st] = x.who;
       if (x.act === 'fold') folded.add(x.who);
     }
   }
@@ -280,19 +290,22 @@ function realMark(hands, W, from) {
 }
 function markCell(d) {
   if (d.pf) return d.hero ? `pf.${d.limpers > 0 ? 'limp' : 'open'}.${pbOf(d)}` : null;
-  if (d.open) return `open.${d.spot}.${d.hu ? 'hu' : 'mw'}.${STN3[d.st]}`;
+  if (d.open) return `open.${d.spot === 'first' && OPEN_ROLE ? 'f' + d.ro : d.spot}.${d.hu ? 'hu' : 'mw'}.${STN3[d.st]}`;
   if (d.rz) return d.hero ? `rz.${STN3[d.st]}` : null;
   if (d.hero) return d.abs ? `abs.bb${d.bbB}` : d.st === 5 ? null : `hero.${d.hu ? 'hu' : 'mw'}.${d.b}`;
   return `others.${d.hu ? 'hu' : 'mw'}.${d.b}`;
 }
-function fitMark(dumps, T, rc, tag, K, minN) {
+function fitMark(dumps, T, rc, tag, K, minN, G) {
+  // G (--group-who, v17r): the pooled real answers of the group; a player's share is shrunk toward the group's instead
+  // of toward the bot's own, and a cell the player hardly met goes to the group's share (the per-player rule's fallback).
+  const gShare = (key) => { const g = G && G[key]; return g && g.n >= minN ? g.k / g.n : null; };
   const cells = {};
   for (const D of dumps) {
     const measured = JSON.parse(fs.readFileSync(D.entries, 'utf8')).length;
     const w = (rc[D.n] || 0) / measured;
     for (const ln of fs.readFileSync(D.dump, 'utf8').trim().split('\n')) {
       const d = JSON.parse(ln);
-      if (d.tag !== tag) continue;
+      if (tag === '*' ? !d.tag : d.tag !== tag) continue;
       const c = markCell(d);
       if (!c) continue;
       d.wt = w;
@@ -305,14 +318,18 @@ function fitMark(dumps, T, rc, tag, K, minN) {
   for (const key of [...keys].sort()) {
     const t = T[key] || { n: 0, k: 0 }, arr = cells[key] || [];
     const head = `${key.padEnd(22)} real ${t.n ? (t.k / t.n).toFixed(3) : '  -  '} (${t.n})`;
-    if (t.n < minN || arr.length < 30) { rows.push(`${head}, ${arr.length} bot decisions: too few, left alone`); continue; }
+    if ((t.n < minN && gShare(key) == null) || arr.length < 30) { rows.push(`${head}, ${arr.length} bot decisions: too few, left alone`); continue; }
     let f0, lo = -1.2, hi = 1.2, dir = 1;
     if (key.startsWith('pf.')) { f0 = (x) => mean(arr, (d) => pfFold(d, x)); dir = -1; lo = -0.5; hi = 0.5; }
     else if (key.startsWith('open.')) { f0 = (x) => mean(arr, (d) => { const q = clamp(d.p, 1e-4, 1 - 1e-4); return sig(Math.log(q / (1 - q)) + x); }); lo = -4; hi = 4; }
     else if (key.startsWith('abs.')) f0 = (x) => mean(arr, (d) => foldAbs(d, x));
-    else f0 = (x) => mean(arr, (d) => foldWith(d, x));
+    else if (key.startsWith('rz.')) {
+      // v17r: with heroRaiseCut set, bots.js skips the heroRiverAbs rule for answers to hero's raises, so the cut alone decides
+      f0 = (x) => mean(arr, (d) => foldWith(d.abs ? Object.assign({}, d, { abs: 0 }) : d, x)); lo = -3; hi = 3;
+    } else f0 = (x) => mean(arr, (d) => foldWith(d, x));
     const before = f0(0);
-    const target = (t.k + K * before) / (t.n + K);
+    const toward = gShare(key) != null ? gShare(key) : before;
+    const target = (t.k + K * toward) / (t.n + K);
     const x = dir > 0 ? solve(f0, target, lo, hi) : solve((c) => -f0(c), -target, lo, hi);
     const xr = Math.round(x * 1000) / 1000;
     const part = key.split('.');
@@ -328,14 +345,16 @@ function fitMark(dumps, T, rc, tag, K, minN) {
     const arr = [].concat(cells[`pf.open.${b}`] || [], cells[`pf.limp.${b}`] || []);
     if (!arr.length) continue;
     const cs = (d) => fit.pf[`pf.${d.limpers > 0 ? 'limp' : 'open'}.${b}`] || 0;
-    if (!t || t.n < minN) { rows.push(`${key.padEnd(22)} real ${t ? t.k + '/' + t.n : '-'}: too few, left alone`); continue; }
+    const tt = t || { n: 0, k: 0 }, gs = gShare(key);
+    if (tt.n < minN && gs == null) { rows.push(`${key.padEnd(22)} real ${t ? t.k + '/' + t.n : '-'}: too few, left alone`); continue; }
     const before = mean(arr, (d) => rrWith(d, 1, cs(d)));
-    // re-raises are rare: fitted only where the player re-raised 5+ times or the bot would have
-    if (before * t.n < 5 && t.k < 5) { rows.push(`${key.padEnd(22)} real ${t.k}/${t.n}, bot ${before.toFixed(3)}: too few expected, left alone`); continue; }
-    const target = (t.k + K * before) / (t.n + K);
+    // re-raises are rare: fitted only where the player (or, with G, the group) re-raised 5+ times or the bot would have
+    const gn = G && G[key] ? G[key] : tt;
+    if (before * Math.max(tt.n, gn.n) < 5 && Math.max(tt.k, gn.k) < 5) { rows.push(`${key.padEnd(22)} real ${tt.k}/${tt.n}, bot ${before.toFixed(3)}: too few expected, left alone`); continue; }
+    const target = (tt.k + K * (gs != null ? gs : before)) / (tt.n + K);
     const m = solve((x) => mean(arr, (d) => rrWith(d, x, cs(d))), target, 0.02, 3);
     fit.rr[key] = Math.round(m * 1000) / 1000;
-    rows.push(`${key.padEnd(22)} real ${(t.k / t.n).toFixed(3)} (${t.n})  target ${target.toFixed(3)}  bot ${before.toFixed(3)} -> ${mean(arr, (d) => rrWith(d, m, cs(d))).toFixed(3)}  heroRR x${fit.rr[key]}`);
+    rows.push(`${key.padEnd(22)} real ${tt.n ? (tt.k / tt.n).toFixed(3) : '  -  '} (${tt.n})  target ${target.toFixed(3)}  bot ${before.toFixed(3)} -> ${mean(arr, (d) => rrWith(d, m, cs(d))).toFixed(3)}  heroRR x${fit.rr[key]}`);
   }
   return { fit, rows };
 }
@@ -377,13 +396,16 @@ if (require.main === module && args.includes('--mark')) {
   const from = opt('from', null) ? Date.parse(opt('from', null)) : null;
   const { T, rc } = realMark(real, W, from);
   console.log(`${W}: real hands by table size ${JSON.stringify(rc)}; dumps: ${dumps.map((d) => d.n).join(', ')}`);
-  const { fit, rows } = fitMark(dumps, T, rc, tag, +opt('k', 10), +opt('min', 8));
+  const G = opt('group-who', null) ? realMark(real, opt('group-who', null), from).T : null;
+  const { fit, rows } = fitMark(dumps, T, rc, tag, +opt('k', 10), +opt('min', 8), G);
   console.log(rows.join('\n'));
   const out = opt('out', null);
   if (out) {
     const base = JSON.parse(fs.readFileSync(opt('base', null), 'utf8'));
-    const P = base[id].params || base[id];
-    applyMark(P, fit);
+    // --profile '*' (v17r --group): the pooled fit moves every bot but hero
+    const idsOut = id === '*' ? Object.keys(base).filter((k) => k !== 'hero') : [id];
+    for (const k of idsOut) applyMark(base[k].params || base[k], JSON.parse(JSON.stringify(fit)));
+    const P = base[idsOut[0]].params || base[idsOut[0]];
     fs.writeFileSync(out, JSON.stringify(base, null, 1));
     console.log(JSON.stringify({ cutShift: P.cutShift, riverAbsBB: P.riverAbsBB, pfContShift: P.pfContShift, heroRR: P.heroRR, openShift: P.openShift, heroRaiseCut: P.heroRaiseCut }));
     console.log('wrote ' + out);

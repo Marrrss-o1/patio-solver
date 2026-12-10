@@ -366,6 +366,8 @@ const HOME_DEFAULT = {
   // after betting or raising the street and getting raised by hero, the continue cut moves by this (he folded 10 of 15 to
   // Marwin's river raises, read 32%).
   tag: null, openShift: null, riverAbsBB: null, sizeTellSt: null, heroRaiseCut: null,
+  // v17r (10 Dec): raiseSz, the raise share over a street's first bet by size (see facing a bet); null: off.
+  raiseSz: null,
   // Mark bot 2 (9 Dec, Mark mode part 3; off by default). bigWeak { put, cut, mult: [flop, turn, river] }: a first bet on
   // that street that brings the bot's chips in the hand to put big blinds or more is made mult times as often with a hand
   // that beats under cut of all hands (the rest of those bets become checks). Mark's river first bets with 15bb+ in were
@@ -563,11 +565,17 @@ function homeBot(params) {
         // 5 Nov), v11 bots 31% / 26%.
         if (P.leadHu && si <= 1 && v.nOpp === 1 && v.prevAgg >= 0 && v.prevAgg !== v.seat && !v.prevAggActed) pBet *= P.leadHu[si];
         const spot = v.actedNow === 0 ? 'first' : v.heroChecked ? 'hero' : 'others', huO = v.nOpp === 1 ? 'hu' : 'mw';
+        // v17r: first to act, by who had the initiative on the street before (ro: 'a' this bot, 'l' someone else, 'n' nobody;
+        // openShift.fa / fl / fn, added to openShift.first). Since 21 Nov the friends first to act heads-up bet the flop
+        // 0.61 after their own raise (n 114), 0.37 into the raiser (308; Jagger 0.62, Mark 0.44, Dew 0 of 40) and 0.30
+        // in limped pots (110); the bots 0.57 / 0.18 / 0.43.
+        const ro = v.prevAgg === v.seat ? 'a' : v.prevAgg >= 0 ? 'l' : 'n';
         if (P.openShift) {
-          const row = P.openShift[spot] && P.openShift[spot][huO], sh = row ? row[si] || 0 : 0;
+          let sh = 0;
+          for (const key of spot === 'first' ? ['first', 'f' + ro] : [spot]) { const row = P.openShift[key] && P.openShift[key][huO]; sh += row ? row[si] || 0 : 0; }
           if (sh) { const q = clamp(pBet, 1e-4, 1 - 1e-4); pBet = sig(Math.log(q / (1 - q)) + sh); }
         }
-        if (BOT_DUMP && v.real && P.tag) dump({ open: 1, st: v.street, spot, hu: huO === 'hu' ? 1 : 0, p: pBet, tag: P.tag });
+        if (BOT_DUMP && v.real && P.tag) dump({ open: 1, st: v.street, spot, ro, hu: huO === 'hu' ? 1 : 0, p: pBet, tag: P.tag });
         // Bet size: a min-bet sometimes, otherwise around their usual size, bigger when stronger.
         const tell = P.sizeTellSt && P.sizeTellSt[si] != null ? P.sizeTellSt[si] : P.sizeTell;
         const target = Math.log(P.betSize) + tell * (hp - 0.7) + (P.potSlope ? P.potSlope * (Math.log(Math.max(1, pot / bb)) - Math.log(12)) : 0) +
@@ -648,8 +656,15 @@ function homeBot(params) {
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
       }
       const reR = P.reRaise !== 1 && (v.seq[STREET_OF[v.street]] || []).some((x) => x === 'bet' || x === 'raise') ? P.reRaise : 1;
-      const pRv = v.raises < 4 ? Math.min(pCont, reR * P.raiseProb * sig((hpC - (P.raise[si] + P.mw * k)) / (P.w * 0.6))) : 0;
-      const pRb = v.raises < 3 ? reR * P.bluffRaise * (strongDraw ? 2 : air ? 1 : 0.5) : 0;
+      let pRv = v.raises < 4 ? Math.min(pCont, reR * P.raiseProb * sig((hpC - (P.raise[si] + P.mw * k)) / (P.w * 0.6))) : 0;
+      let pRb = v.raises < 3 ? reR * P.bluffRaise * (strongDraw ? 2 : air ? 1 : 0.5) : 0;
+      // v17r: raises over a street's first bet by its size (raiseSz { hu | mw: [under 45%, 45-85%, 85%+ of the pot] }, a
+      // multiplier on the raise share). Since 21 Nov the friends raise a third of the pot or less 0.138 of the time (n
+      // 1,192), 45-85% 0.061 (732) and 85%+ 0.051 (706); the bots' raises don't depend on the size (0.09 each).
+      if (P.raiseSz && first) {
+        const m = (P.raiseSz[huAtBet ? 'hu' : 'mw'] || [])[bkt];
+        if (m != null && m !== 1) { pRv = Math.min(pCont, pRv * m); pRb = Math.min(1, pRb * m); }
+      }
       const pRaise = pRv + (1 - pCont) * pRb;
       if (BOT_DUMP && v.real && (first || (P.tag && raisedByHero))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT: abs != null ? P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) : null, absW: P.heroRiverW || 0.02, absFloor: P.heroRiverFloor ? 1 : 0,
