@@ -4,7 +4,8 @@
 //   A  answers to a first bet after the flop (fold / call / raise, and everyone folded), by street, heads-up or
 //      multiway and size, when hero bets and when anyone else does (answers by players other than hero)
 //   B  answers to a raise after the flop, hero's raises and everyone else's
-//   C  answers to the first raise before the flop (opens and raises over limpers) by raise-to, hero's and others'
+//   C  answers to the first raise before the flop (opens and raises over limpers) by raise-to, hero's and others';
+//      answers to the first re-raise by the answerer's part so far (opener, limper, caller, cold) and raise-to 30bb
 //   D  shown strength at river showdowns (the shown hand's share of all hands it beats on the board) by chips in
 //   E  what came back against the advice's EV, per hero decision by street (TD: EV at hero's next decision, or what
 //      came back, minus chips put in, minus the EV of the action taken; decisions where hero followed the advice)
@@ -109,6 +110,8 @@ function measure(hands, opts = {}) {
     // live players by street: everyone dealt in, minus folds so far
     const folded = new Set();
     let raisedPre = false, limpers = 0, curSt = 'pre', inStreet = {}, called = {}, calledPrev = {};
+    let preRaises = 0;
+    const role = {}; // preflop role before the first re-raise: opener, limper, caller (cold: none)
     const betIn = {}, checkedBy = {}, riverBet = {};
     for (let i = 0; i < log.length; i++) {
       const x = log[i];
@@ -135,6 +138,27 @@ function measure(hands, opts = {}) {
         if (x.hero && ans.length === live - 1 && (!W || (live === 2 && h.players.some((p) => p.name === W && !folded.has(W)))))
           cnt(`C hero ${kind} ${b} everyone folded`, ans.every((a) => a === 'fold') ? 'yes' : 'no');
       } else if (x.st === 'pre' && !raisedPre && x.act === 'call') limpers++;
+      if (x.st === 'pre') {
+        if (!preRaises) { if (isRaise(x.act)) role[x.who] = 'opener'; else if (x.act === 'call') role[x.who] = 'limper'; }
+        else if (preRaises === 1 && x.act === 'call') role[x.who] = role[x.who] || 'caller';
+        if (isRaise(x.act) && ++preRaises === 2) {
+          // C: answers to the first re-raise before the flop, by the answerer's part in the pot so far
+          const who = x.hero ? 'hero' : 'others';
+          const b = (x.to != null ? x.to : x.amt) / bb <= 30 ? '<=30bb' : '30bb+';
+          const ans = [];
+          for (let j = i + 1; j < log.length && log[j].st === 'pre'; j++) {
+            const y = log[j];
+            if (y.who === x.who) break;
+            if (!x.hero && y.hero) continue;
+            const a = y.act === 'fold' ? 'fold' : isRaise(y.act) ? 'raise' : y.act === 'call' ? 'call' : null;
+            if (!a) continue;
+            ans.push(a);
+            if (mine(y.who)) cnt(`C ${who} re-raise ${b} : ${role[y.who] || 'cold'}`, a);
+            if (a === 'raise') break;
+          }
+          if (x.hero && ans.length === live - 1 && !W) cnt(`C hero re-raise ${b} everyone folded`, ans.every((a) => a === 'fold') ? 'yes' : 'no');
+        }
+      }
       if (STREETS.includes(x.st) && !x.hero && (x.act === 'bet' || x.act === 'check') && !betIn[x.st] && mine(x.who)) {
         const hu = live - 1 === 1 ? 'HU' : 'MW';
         const ch = checkedBy[x.st] || [];
