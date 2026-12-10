@@ -398,6 +398,42 @@ const HOME_DEFAULT = {
   // the shares don't move. Fitted with pfRaiseW on the shows: the group's best is t 0.5 with an edge of 0.06
   // (-701.9 nats over 1,432 shown choices, against -865.8 for the edge alone and -1,255 for the old rule).
   pfTrap: null,
+  // v18r (10 Dec): bigOpen, opens to 12bb or more by depth. openShove is each player's share of opens to 12bb+ in the
+  // logs, at the depths they played, and the bot made all of them all-in at the sim's 150bb with any hand it raises:
+  // v17r bots open-shoved 150bb in 3.6% of all hands (shown T2s, K3o, Q4o...), and hero's premium hands facing a raise
+  // read +27bb a hand against them, +13bb at the table. The friends make big opens all-in when short and keep chips
+  // behind when deep (all logs, opens by players other than hero, effective stack: under 40bb 36 of 92 opens were 12bb+,
+  // 35 all-in; 40-80bb 31 of 190, 23; 80-125bb 25 of 321, 9; 125bb+ 26 of 518, 2). With x = ln(eff / x0), eff the
+  // smaller of the bot's stack and the deepest other's in big blinds: P(big) = sigmoid(a + b x), the player's own level a
+  // (normal prior sd 0.6 around the group); all-in with sigmoid(c + d x) of those; otherwise raise-to ln(bb) ~ N(e + g x,
+  // s) (three points), at least 12bb, all-in from 60% of the stack. Null keeps openShove (bit-identical).
+  bigOpen: null,
+  // v18r: rrShoveDepth [c, d, x0]: the all-in share of re-raises the size rule doesn't already make all-in is
+  // sigmoid(c + d ln(eff / x0)) in place of the flat rrShove (logs, 3-bets by players other than hero not forced all-in
+  // by size: under 40bb 13 of 22 all-in, 40-80bb 13 of 43, 80-125bb 5 of 64, 125bb+ 6 of 147; the flat rrShove was
+  // 0.086 at every depth). Null keeps rrShove.
+  rrShoveDepth: null,
+  // v18r: pf3b, the first answer to the first re-raise before the flop by role, in place of callBig (the share of all
+  // hands that continues against any raise to 8bb+). Friends, all logs, 3+ handed, re-raises to 30bb or less, continue
+  // against hero's / everyone else's: cold (no chips in by choice) 0.23 (n 48) / 0.41 (121), limpers 0.18 (17) / 0.44
+  // (77), callers of the open 0.46 (13) / 0.80 (50), the opener 0.87 (54) / 0.94 (109); above 30bb cold 0.13 (30),
+  // limpers 0.17 (12), callers 0.22 (18), openers 0.48 (29). v17r bots continued against hero's re-raises 0.65 cold, 0.90
+  // as limpers and 0.86 as callers (callBig's cut, up to 0.66 of all hands, covers most of a limper's range), so hero's
+  // re-raises with premium hands read +27bb a hand against them and +13bb at the table. { cold, limp, call, open:
+  // [against hero, against others], big: { cold, limp, call, open } above 30bb }: the share of the role's range that
+  // continues (cold: of all hands; limpers: of the hands between their raise and play cuts; callers: of their playing
+  // hands below their re-raise share; openers: a top cut of q x their raise share, so above 1 when pfTrap spreads their
+  // raises), calibrated on simulated hands to the friends' rates (cal3b.js, research files); rr [opener, others]
+  // multiplies their re-raise share there (friends 4-bet 0.15 as the opener, 0.03 otherwise). Null keeps callBig
+  // (bit-identical).
+  pf3b: null,
+  // v18r: pfBig1 { open: [to 30bb, above], limp: [to 30bb, above], cb }, the first answer to someone else's first raise
+  // to 8bb+ (a big open, or a big raise over limpers): the share of all hands that continues (a limper: of the hands
+  // between their raise and play cuts), x the bot's callBig / cb (0.6-1.5), in place of callBig's cut plus pfOthers'
+  // top bucket. Friends since 21 Nov, 3+ handed, continue against others' 8bb+ opens 0.34 (n 62) up to 30bb and 0.23
+  // (30) above, against 8bb+ raises over limpers 0.39 (54) and 0.16 (31); the v17r bots 0.66-0.75 up to 30bb (fitted when
+  // their big opens were 150bb shoves, where the cliff folds nearly everything). Null keeps the old rule (bit-identical).
+  pfBig1: null,
 };
 // BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
 // what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
@@ -460,9 +496,20 @@ function homeBot(params) {
           const out = [];
           const open = Math.max(2, P.openBB) * bb + bb * v.limpers;
           // Open sizes spread around their usual size.
-          const sh = P.openShove || 0;
+          let sh = P.openShove || 0, shA = sh;
+          const B = P.bigOpen;
+          if (B) {
+            const eff = (Math.min(v.stack, v.maxOppStack) + v.myBet) / bb, x = Math.log(Math.max(3, eff) / B.x0);
+            sh = sig(B.a + B.b * x);
+            shA = sh * sig(B.c + B.d * x);
+            for (const [z, q] of [[-1.2, 0.25], [0, 0.5], [1.2, 0.25]]) {
+              let to = Math.max(12 * bb, Math.round(Math.exp(B.e + B.g * x + B.s * z)) * bb);
+              if (to >= 0.6 * allinTo) to = allinTo;
+              out.push({ t: 'raise', to, p: pR * (sh - shA) * q });
+            }
+          }
           for (const [m, q] of [[0.6, 0.2], [1, 0.55], [1.5, 0.25]]) out.push({ t: 'raise', to: Math.max(2 * bb, Math.round(open * m / bb) * bb), p: pR * q * (1 - sh) });
-          if (sh > 0) out.push({ t: 'raise', to: allinTo, p: pR * sh });
+          if (shA > 0) out.push({ t: 'raise', to: allinTo, p: pR * shA });
           out.push({ t: toCall > 0 ? 'call' : 'check', p: pPlay - pR });
           out.push({ t: toCall > 0 ? 'fold' : 'check', p: 1 - pPlay });
           return out;
@@ -491,6 +538,22 @@ function homeBot(params) {
         if (!big && opened) cont = Math.min(0.97, P.pfr * pm) + P.cont3b;
         else if (!big && v.limped) cont = P.limpCont * Math.min(0.97, P.vpip * pm) * Math.pow(3 / Math.max(2, raiseBB), P.contElast);
         else if (!big && v.put > (v.pos === 'blinds' ? bb : 0) && v.seq.pre.length) cont = Math.max(cont, 0.85 * P.vpip * pm);
+        // v18r: the first answer to the first re-raise, by role (pf3b).
+        if (P.pf3b && v.raises === 2) {
+          const role = opened ? 'open' : v.limped ? 'limp' : v.seq.pre.length ? 'call' : 'cold';
+          const q = v.cur > 30 * bb ? P.pf3b.big[role] : P.pf3b[role][v.lastAgg === v.heroSeat ? 0 : 1];
+          const play = Math.min(0.97, P.vpip * pm), rTop = Math.min(play, P.pfr * pm);
+          cont = role === 'cold' ? q : role === 'open' ? q * rTop : role === 'limp' ? rTop + q * (play - rTop)
+            : Math.min(play, P.threeBet * pm) + q * (play - Math.min(play, P.threeBet * pm));
+        }
+        let big1 = false;
+        if (P.pfBig1 && v.raises === 1 && big && v.lastAgg !== v.heroSeat) {
+          const row = P.pfBig1[v.limpers > 0 ? 'limp' : 'open'];
+          const q = Math.min(0.97, row[v.cur > 30 * bb ? 1 : 0] * clamp(P.callBig / (P.pfBig1.cb || 0.75), 0.6, 1.5));
+          const play = Math.min(0.97, P.vpip * pm), rTop = Math.min(play, P.pfr * pm);
+          cont = v.limped ? rTop + q * (play - rTop) : q;
+          big1 = true;
+        }
         cont = clamp(cont, 0.02, 0.97);
         // v14: hero's first raise (an open, or a raise over limpers) by its raise-to (pfBucket): the continuing share
         // moves by pfContShift.{open|limp}[bucket], the re-raise share x heroRR (a number, or one per bucket).
@@ -505,13 +568,14 @@ function homeBot(params) {
           const row = bySize && bySize[v.limpers > 0 ? 'limp' : 'open'];
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
-        if (P.pfOthers && !vsHero && v.raises === 1) {
+        if (P.pfOthers && !vsHero && v.raises === 1 && !big1) {
           const row = P.pfOthers[v.limpers > 0 ? 'limp' : 'open'];
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
         const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
         const hrr = !vsHero ? orr : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;
-        const tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr, 0.003, cont);
+        const rr3 = P.pf3b && P.pf3b.rr && v.raises === 2 ? P.pf3b.rr[v.seq.pre.some((k) => k === 'raise' || k === '3bet') ? 0 : 1] : 1;
+        const tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr * rr3, 0.003, cont);
         // v10 jams (jam > 0): facing one raise, all-in with a share J of the spots, from the hands between their re-raise
         // range and jamTop x VPIP; the usual re-raises shrink by J, so they re-raise about as often in all (logs: 8 of 649
         // first raises faced were jammed, mostly from short stacks, shown hands at class rank 0.24-0.64, while the other
@@ -533,7 +597,8 @@ function homeBot(params) {
           const shove = minTo >= 0.4 * allinTo || big >= 0.45 * allinTo;
           if (shove) out.push({ t: 'raise', to: allinTo, p: pRR });
           else {
-            const sh = P.rrShove || 0;
+            const D = P.rrShoveDepth;
+            const sh = D ? sig(D[0] + D[1] * Math.log(Math.max(3, (Math.min(v.stack, v.maxOppStack) + v.myBet) / bb) / D[2])) : P.rrShove || 0;
             if (sh > 0) out.push({ t: 'raise', to: allinTo, p: pRR * sh });
             out.push({ t: 'raise', to: minTo, p: pRR * (1 - sh) * P.rrMin }); out.push({ t: 'raise', to: big, p: pRR * (1 - sh) * (1 - P.rrMin) });
           }

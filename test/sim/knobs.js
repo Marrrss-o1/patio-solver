@@ -30,7 +30,7 @@ const KNOBS = {
   // Shove threshold after the flop: all-in is an option at stack <= v x (pot + call).
   shovePost: { def: 2.5, edits: [[': stack <= 2.5 * (pot + toCall));', (v) => `: stack <= ${num(v)} * (pot + toCall));`]] },
   // Hero's story: the fold-rate shift from a strong-looking line, times v (0 = off).
-  cred: { def: 1, edits: [['const shift = clamp(0.4 * credibility, -0.08, 0.08);', (v) => `const shift = clamp(${num(0.4 * v)} * credibility, ${num(-0.08 * v)}, ${num(0.08 * v)});`]] },
+  cred: { def: 1, edits: [['const shift = clamp(0.4 * credibility, -0.08, 0.08) - centre;', (v) => `const shift = clamp(${num(0.4 * v)} * credibility, ${num(-0.08 * v)}, ${num(0.08 * v)}) - centre;`]] },
   // Lookahead: hero raises a bet with at least this equity against the betting range (both playOut and playOutMulti).
   raiseEq: { def: 0.8, count: 2, edits: [['eq >= 0.8 && left > B', (v) => `eq >= ${num(v)} && left > B`]] },
 };
