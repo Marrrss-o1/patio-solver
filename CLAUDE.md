@@ -139,6 +139,11 @@ node test/merge-logs.js <out.json> <exports or folders...>  # one merged log: ea
 node test/reads-bench.js <logs>  # how well reads predict actions and shown hands (see Known gaps)
 node test/fit-priors.js <logs>   # refits the home-game read prior (READ_PRIORS.home) from hand-log exports
 node test/replay-log.js <log> [hands] [--vs <checkout>]  # re-runs the solver at every hero decision of an export
+node test/log-luck.js <logs> [--out luck.ndjson]  # luck-corrected results for the real logs: hero's result per hand and
+                         # what came back from each decision (`back`, `backAdj`), less the luck of the board cards from
+                         # his side (exact at all-ins) and, for results, the deal. Join with captures or decision tables
+                         # by the hand's `t` and `di` (hero's own decisions in order, blinds not counted). Known gaps:
+                         # Luck-corrected log results.
 npm run sim              # old heads-up simulator (kept for continuity); see test/sim.js for args
 node test/sim-multi.js <hands> <solver|baseline> <3-6 players> <station|typical|maniac|mixed> <seed>
                          # multiway simulator; DUP=1 (default) replays each deal from every seat, DIAG=1 logs decisions
@@ -1459,6 +1464,21 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     multiplier learns from their answers. Files: sims/2026-11-21-vsraise/.
   - Not changed: the bettor's own fold to hero's raise (raiseAggFold 0.55): the Monte Carlo said 0.26 where 0.355
     folded (n 76), but the first half of the logs is on target (odds x1.05) and the second half x2.45. Watch it.
+  - Tried and dropped (10 Dec night): that fold (`RAISED_FOLD`, code at dae3da7 on claude/project-thread-ufeo7o). To
+    Marwin's raises after the flop the bettor folded 0.479 where main read 0.261 (n 169, every street, both halves of the
+    logs; to friends' raises 0.325 against 0.242), so a bettor facing hero's raise was read as answering a bet of the
+    raise's price (their fold curve at price / pot, x2 in fold odds multiway, per player from their own answers), one
+    way (each raise valued at the lower of the two answers' EVs; the river and turn solvers only with hero ahead of the
+    range). Log replay: everyone folding to his raises read 0.197 -> 0.388, done 0.418 (log-likelihood -134.5 -> -113.2);
+    87 of 1,107 picks change, all raises taken away (flop raise -> call 44, smaller 25, turn and river raise -> call 18).
+    Simulator (v18r with the table's stacks, live budget; rule set before the runs: on only above +1 SE): -18.5 ± 5.4
+    bb/100 over 6,050 deals (heads-up -25.5 ± 6.4), all of it strong hands whose flop and turn raises became calls
+    (0.7+ equity -10.0 ± 2.5 of it); the remaining chunks were cancelled. The logs say the same: what came back at his
+    157 logged raises was -1.7 ± 4.2bb against main's EV and +6.4 ± 4.2 against the fix's (8bb lower, 12bb on 0.7+
+    equity). So the friends do fold more to his raises than read, but the read's raise EVs are right: the hands that
+    really continue are weaker than the top of the betting range. Check what came back against each arm's EV, not only
+    the fold calibration, before changing an answer. Files: /mnt/project-files/patio-solver/sims/2026-12-10-raisedfold/
+    (RESULTS.md), scripts/2026-12-10-research/rfold/.
 - Recent betting (v1.8.45, `BET_RECENT` {lam 0.95, sd 0.5, max 60}; off: `input.betRecent: true` turns it on, an object
   turns it on and replaces fields, `false` doesn't compute it): a player's bet rate when they can open the betting after
   the flop (check or bet, no bet in yet) moves with their newest such chances. The tracker keeps the newest 60 per player with the read's P(bet) before
@@ -2492,6 +2512,26 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   hero's size is on target heads-up, 0.353 vs 0.371, n 70, and so is equity when called); preflop raises +1.69 ± 0.49,
   multiway +3.18 ± 0.96 (led to PF_FLOP_EDGE_MW); by opponent nobody outside 2 SE but Marker postflop (-4.5 ± 1.4, n 15).
   Hero's heads-up river calls after checking the river won 1 of 12 at 0.29 predicted (main still calls 7): thin, watch.
+- Luck-corrected log results (10 Dec, test/log-luck.js; Marwin, 10 Dec: "work all night ... diagnostics"): the simulator
+  takes the card luck out of every result (AIVAT, test/sim/game.js ValueFn) and the logs had nothing like it, so a log
+  check of what came back against the EV carried every card that fell after the decision.
+  - Each board card dealt while hero is in with someone else: corr = (V with the card - V before it) x (1 + 0.8 x
+    min(behind / pot, 1.5)), V hero's check-down value (his share of the pots, side pots included, minus what he put in).
+    The scale is fixed before the card, so each correction has zero mean whatever V is; V only decides how much noise
+    goes. The other hands are drawn from each player's line read as a typical friend's (the home prior through
+    buildRange, `--model random`: any hands); when no more betting can happen and the cards were shown, from the real
+    hands, exactly (the all-in EV). The deal: beta x (his equity against random hands - 1 / players), beta fitted per
+    table size (adjDeal; leave it out for decisions, whose cards were dealt).
+  - All logs to 10 Dec (3,111 hands with a result): his result's spread 24.1 -> 18.1 bb a hand (variance -44%; a perfect
+    V, the shown cards, would give 15.8 and is biased); by line ranges 18.1, any hands 18.3. The corrections average
+    -0.12 ± 0.31 (zero, every street). What came back from his decisions: preflop SE 0.50 -> 0.33, flop 0.62 -> 0.49,
+    turn 0.79 -> 0.69 (the river has no cards after it). Card removal from what the others did is the only bias, a few
+    hundredths of a card's odds.
+  - Read with it (frozen captures re-solved on main, the turn/river thread's dec62): what came back minus the EV of his
+    action, bb a decision, preflop +0.11 ± 0.33, flop -1.82 ± 0.49, turn -2.35 ± 0.69, river -1.93 ± 0.89; his postflop
+    bets -2.78 ± 0.64 and checks -1.86 ± 0.57, calls -1.60 ± 1.41. The postflop EVs run about 2bb high a decision (each
+    street's number holds the later streets' too). Files: /mnt/project-files/patio-solver/scripts/2026-12-10-research/luck/
+    (luck-all.ndjson: every hand, ready to join by t and di).
 - Simulator caveat (4 Nov audit): the v7 bots continue by absolute hand strength, so where their range is weak they fold
   far more than any read of their average rate. Hero's heads-up bets of 0.85 pot or more: bots fold 81% (predicted 57%,
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
