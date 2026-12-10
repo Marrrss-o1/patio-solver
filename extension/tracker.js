@@ -1730,6 +1730,8 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
+        // Hero's river value bet read without the made-hand floor (RIVER_VALUE), with hero's share against their range.
+        if (r.riverValue) a.riverValue = { eq: r.riverValue.eq };
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));

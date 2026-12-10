@@ -2833,6 +2833,24 @@
   // Every heads-up caller shown had a hand beating 59%+ of all hands (second pair or better). Fit on those 30: the read's
   // rule AIC 43.5, the read with this floor at 0.55-0.6 31.7, folding exactly the hands under 0.55 26.8.
   const RIVER_MADE_CALL = 0.55;
+  // Hero's river value bets read without that floor (RIVER_VALUE; off until the simulator has judged it: input.riverValue
+  // true turns it on, an object turns it on and replaces fields, false is the rule before). At a heads-up river decision
+  // with nothing to call, where the river solver decides, the answer to hero's bet is each player's own read (foldAtSize
+  // at that size, their range's ranking) without RIVER_MADE_CALL's floor, as Mark mode part 1 does for Mark, but only
+  // with a hand that beats `guard` or more of their range on this board (rangeShare): behind it the advice is main's,
+  // bit for bit, so it adds no river bluffs (Marwin, 3 Dec). The floor is a rule for the whole table on top of each
+  // player's read; it was fitted on answers to hero's bets of every strength, and it fits his bluffs (friends call them
+  // with made hands) but not his value bets. Logs (31 Oct - 10 Dec, frozen captures, the read's range at each of hero's
+  // 144 heads-up river bets with nothing to call where his hand beat half or more of it, scripts/2026-12-10-turnriver/
+  // river/): folded 0.44, read 0.32 with the floor and 0.40 without; +6.8 +- 4.4 nats without (Mark +5.0, n 78; the
+  // rest +1.8, n 66; from 21 Nov +9.2, n 75). Each player's own answers on top (a floor weight or a cut shift of their
+  // own, from earlier days) scored no better out of time (+6.0 to +6.6), so the player's read is what moves it.
+  const RIVER_VALUE = { on: false, guard: 0.5 };
+  function riverValueOf(input) {
+    const v = input.riverValue;
+    if (v === false || (v == null && !RIVER_VALUE.on)) return null;
+    return Object.assign({}, RIVER_VALUE, v && typeof v === 'object' ? v : {});
+  }
   // The tilt the table's shows ask for. hps (the tracker's heroPotShows): summed TILTS log-likelihoods (scoreShow's
   // tl) of shows after a flop the player did not bet or raise, by players who put 15bb+ in: `hi` in hero's pots, `ho`
   // in pots hero had left. The tilt that fits hero's pots is measured on top of the one that fits the rest (`base`,
@@ -6578,6 +6596,9 @@
     const MM = markModeOf(input);
     // Which Mark mode parts shaped this advice, and how (result.markMode.used).
     const markUse = {};
+    // Hero's river value bets without the made-hand floor (RIVER_VALUE): null unless input.riverValue turns it on.
+    const RV = riverValueOf(input);
+    let rvUse = null;
     const PRon = input.pfRecent === true || (!!input.pfRecent && typeof input.pfRecent === 'object');
     const PRC = input.pfRecent === false ? null : Object.assign({}, PF_RECENT, input.pfRecent && typeof input.pfRecent === 'object' ? input.pfRecent : {});
     const opps = input.opponents.map((o) => {
@@ -7597,6 +7618,12 @@
         const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
         if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
         if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else if (RV && toCall <= 0 && RMC > 0) {
+        // RIVER_VALUE: with a hand ahead of their range, their answer to hero's bet is their read without the floor.
+        // Behind it nothing changes (no bluff is added).
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        if (eq >= RV.guard) { solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 })); if (solved) rvUse = { eq: Math.round(eq * 1000) / 1000 }; }
+        if (!solved) solved = riverSolve(rcfg);
       } else if (markUse.riverBets) {
         // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
         // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
@@ -8124,6 +8151,7 @@
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
+        riverValue: rvUse,
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8274,7 +8302,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
