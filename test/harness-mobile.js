@@ -14,24 +14,35 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
   const img = fs.readFileSync(path.join(__dirname, 'fixtures', 'table-mobile.jpg')).toString('base64');
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ ...devices[process.env.LANDSCAPE ? 'iPhone 13 landscape' : 'iPhone 13'] }); // LANDSCAPE=1: the phone turned sideways
+  // A table URL with panels=all puts data-patio-solver-panels="all" on <html>: every panel runs, as before v1.8.63.
   await ctx.route('https://pokerpatio.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body:
-    `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;height:100vh;background:#111 url(data:image/jpeg;base64,${img}) center top/cover no-repeat">
+    `<!doctype html><html${/panels=all/.test(r.request().url()) ? ' data-patio-solver-panels="all"' : ''}><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;height:100vh;background:#111 url(data:image/jpeg;base64,${img}) center top/cover no-repeat">
     <script>window.__L=[];window.GameManager={data:{tableType:${TABLE_TYPE}},playerData:{id:'H'},state:{players:[],settings:{blind_sizes:[{sb:5,bb:10}]}},${process.env.OLD_SOCKET ? "socket:{onAny(f){__L.push(f)}}" : "roomConnectionManager:{socket:{onAny(f){__L.push(f)}}}"}};</script></body></html>` }));
   // CORES=2: the core count iOS Safari reports (the userscript then runs 2 solver workers).
   if (process.env.CORES) await ctx.addInitScript((n) => Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => n }), +process.env.CORES);
+  const TWO = process.env.TWO;
+  const tableUrl = 'https://pokerpatio.com/mp?game=test' + (TWO === 'all' ? '&panels=all' : '');
+  // Playwright tells every page it is visible and has focus; the panel reads this attribute first (userscript-core.js).
+  const focus = (p, on) => p.evaluate((v) => document.documentElement.setAttribute('data-patio-solver-focus', v), on ? '1' : '0');
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', e => errs.push(String(e))); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-  await page.goto('https://pokerpatio.com/mp?game=test');
+  await page.goto(tableUrl);
+  if (TWO) await focus(page, true);
   await page.addScriptTag({ content: us });
   await page.waitForTimeout(800);
   if (shots.includes(-1)) await page.screenshot({ path: path.join(out, 'mobile_start.png') });
-  // TWO=1 (v1.8.62): a second tab on the same table. Both panels get every event; a few seconds after the hand ends each
-  // says another tab is running; then the second tab closes, the hand is played again, and the note goes.
+  // TWO=1 (v1.8.63): a second tab on the same table. Only one panel owns the reads and the hand log at a time; the other
+  // stands by. The harness moves the tab in use, taps "Use this tab" and closes the owner, and checks each hand is
+  // logged once, by the panel that should, with its advice, and that the reads count every hand (after the other
+  // harness modes, at the end).
+  // TWO=all (v1.8.62's check, every panel on): both get every event; a few seconds after the hand ends each says
+  // another tab is running; then the second tab closes, the hand is played again, and the note goes.
   let page2 = null;
-  if (process.env.TWO) {
+  if (TWO) {
     page2 = await ctx.newPage();
     page2.on('pageerror', e => errs.push('tab 2: ' + e)); page2.on('console', m => { if (m.type() === 'error') errs.push('tab 2: ' + m.text()); });
-    await page2.goto('https://pokerpatio.com/mp?game=test');
+    await page2.goto(tableUrl);
+    await focus(page2, false);
     await page2.addScriptTag({ content: us });
     await page2.waitForTimeout(800);
   }
@@ -166,7 +177,7 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     await page.waitForTimeout(200);
     console.log(/Mark mode off:/.test(await text()) && !(await badge('.opp .badge')) ? 'MARK OFF' : 'MARK NOT OFF\n' + await text());
   }
-  if (page2) {
+  if (page2 && TWO === 'all') {
     // On the bar (the panel is usually closed on the phone), and in the open panel.
     const text = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
     const noted = (t) => /2 tabs open/.test(t);
@@ -190,6 +201,103 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     const c = await text(page);
     console.log(noted(c) ? 'NOTE STAYED WITH ONE TAB' : 'NOTE GONE WITH ONE TAB');
     if (noted(c)) errs.push('note stayed');
+  }
+  if (page2 && TWO !== 'all') {
+    const text = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+    const standing = (t) => /on in another tab/i.test(t);
+    const noted = (t) => /2 tabs open|running in another tab on this table too/.test(t);
+    const open = async (p) => { await p.evaluate(() => { const r = document.getElementById('patio-solver-host').shadowRoot; if (r.querySelector('.bd').style.display === 'none') r.querySelector('[data-a="toggle"]').click(); }); await p.waitForTimeout(150); return text(p); };
+    // The stored hands (start time, decisions with advice) and the opponents' preflop actions in the stored reads.
+    const stored = () => page.evaluate(() => new Promise((res) => {
+      const q = indexedDB.open('patio-solver-phone', 1);
+      q.onsuccess = () => {
+        const st = q.result.transaction('kv', 'readonly').objectStore('kv'), kr = st.getAllKeys(), vr = st.getAll();
+        vr.onsuccess = () => {
+          const hands = [], ks = kr.result, vs = vr.result;
+          let acts = 0;
+          ks.forEach((k, i) => {
+            if (String(k).startsWith('patioSolverHand:')) hands.push({ t: vs[i].t, adv: (vs[i].advice || []).length });
+            if (k === 'patioSolverDb') for (const r of Object.values(vs[i].players || {})) if (r.tally) acts += r.tally.pfFold + r.tally.pfCall + r.tally.pfRaise;
+          });
+          q.result.close();
+          res({ hands: hands.sort((a, b) => a.t - b.t), acts });
+        };
+      };
+      q.onerror = () => res(null);
+    }));
+    let ok = true;
+    // The recording ends with the next hand's set_blinds, so the panel that owns at the end of a replay is the one the
+    // gate picks for that start. `mid` runs after the first turn, while the replayed hand is being played.
+    const play = async (pages, mid) => {
+      let turns = 0;
+      for (const m of msgs) {
+        if (m.ev === 'hook:attached') continue;
+        for (const p of pages) await p.evaluate(m => { GameManager.state.players = m.snap.players; __L.forEach(f => f(m.ev, m.data)); }, m);
+        await pages[0].waitForTimeout(m.ev === 'game:player_turn_started' ? 300 : 30);
+        if (m.ev === 'game:player_turn_started') {
+          const t0 = Date.now();
+          const busy = async () => { for (const p of pages) if (await p.evaluate(() => /Thinking/.test(document.getElementById('patio-solver-host').shadowRoot.querySelector('.bar').innerText))) return true; return false; };
+          while (Date.now() - t0 < 25000 && await busy()) await pages[0].waitForTimeout(100);
+          if (!turns++ && mid) await mid();
+        }
+      }
+      await pages[0].waitForTimeout(2500); // the phone saves 1.5 s after a change
+    };
+    await page.waitForTimeout(2500); // the phone saves 1.5 s after a change
+    const base = await stored();
+    const per = base.hands.length, perAdv = base.hands.reduce((a, h) => a + h.adv, 0), perActs = base.acts;
+    console.log(`--- one panel at a time: a replay logs ${per} hands (${perAdv} decisions with advice), ${perActs.toFixed(2)} preflop actions read ---`);
+    if (!(per > 0 && perAdv > 0)) ok = false;
+    const during = (label, owner, other) => async () => {
+      const to = await text(owner), tb = await text(other);
+      const good = !standing(to) && standing(tb);
+      console.log((good ? 'OK   ' : 'FAIL ') + label + ' (during the hand): owner ' + (standing(to) ? 'STANDING BY' : 'playing') + ', other ' + (standing(tb) ? 'standing by' : 'NOT STANDING BY'));
+      if (!good) { ok = false; console.log(to + '\n---\n' + tb); }
+    };
+    const step = async (label, owner, other, plays) => {
+      const s = await stored();
+      const adv = s.hands.slice(-per).reduce((a, h) => a + h.adv, 0);
+      const to = owner ? await text(owner) : '', tb = other ? await text(other) : '';
+      const good = s.hands.length === per * plays && adv > 0 && (!owner || !standing(to)) && (!other || standing(tb)) && !noted(to) && !noted(tb);
+      console.log((good ? 'OK   ' : 'FAIL ') + label + `: ${s.hands.length} hands stored (want ${per * plays}), newest with ${adv} advised decisions (a replay alone: ${perAdv}; fewer when the solve is slower than the replay's turns)` + (owner ? ', owner ' + (standing(to) ? 'STANDING BY' : 'playing') : '') + (other ? ', other ' + (standing(tb) ? 'standing by' : 'NOT STANDING BY') : ''));
+      if (!good) { ok = false; console.log(to + '\n---\n' + tb); }
+    };
+    await step('tab 1 in use, tab 2 opened second', page, page2, 1);
+    await focus(page, false); await focus(page2, true);
+    // Both tabs get each event at about the same time, in either order: tab 2 hears it first here.
+    await play([page2, page], during('tab 2 in use', page2, page));
+    await step('tab 2 in use', page2, page, 2);
+    // "Use this tab" on tab 1 while tab 2 is still the one in use: tab 1 takes the next hand.
+    const st = await open(page);
+    await page.screenshot({ path: path.join(out, 'mobile_two_standby.png') });
+    await page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('[data-a="useTab"]').click());
+    await page.waitForTimeout(150);
+    const asked = await text(page);
+    const tapOk = /Patio Solver is on in another tab/.test(st) && /takes over when the next hand starts/.test(asked);
+    console.log(tapOk ? 'OK   tapped: tab 1 waits for the next hand' : 'FAIL tapped\n' + st + '\n---\n' + asked);
+    if (!tapOk) ok = false;
+    // Tab 1 plays that hand; the recording's last message (the next hand's start) goes back to tab 2, still in use.
+    await play([page, page2], during('Use this tab on tab 1', page, page2));
+    await step('back to tab 2, the tab in use', page2, page, 3);
+    await play([page2, page], during('tab 2 in use again', page2, page));
+    await step('tab 2 in use again', page2, page, 4);
+    // Tab 2 closes: tab 1 takes over at once.
+    await page2.close();
+    page2 = null;
+    await page.waitForTimeout(800);
+    const freed = await text(page);
+    console.log(!standing(freed) ? 'OK   tab 2 closed: tab 1 took over' : 'FAIL tab 2 closed\n' + freed);
+    if (standing(freed)) ok = false;
+    await play([page]);
+    await page.waitForTimeout(4000);
+    await step('tab 1 alone', page, null, 5);
+    const end = await stored();
+    const want = perActs * 5;
+    const near = Math.abs(end.acts - want) <= 0.04 * want;
+    console.log((near ? 'OK   ' : 'FAIL ') + `reads: ${end.acts.toFixed(2)} preflop actions, about ${want.toFixed(2)} wanted`);
+    if (!near) ok = false;
+    console.log(ok ? 'ONE PANEL AT A TIME' : 'TWO PANELS STILL BOTH PLAY');
+    if (!ok) errs.push('one panel at a time failed');
   }
   // FILES=1 (v1.8.51): Export reads and the hand log as files, Import a reads file from "the computer" (Replace), the
   // reads and log kept in IndexedDB over a reload, and an older version's reads moved over from localStorage.

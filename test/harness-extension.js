@@ -11,19 +11,29 @@ const fs = require('fs');
     headless: false, args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
     viewport: { width: 1280, height: 860 },
   });
-  await ctx.route('https://pokerpatio.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body style="background:#2d6a45;margin:0;height:100vh"><h1 style="color:#fff;font-family:sans-serif;padding:40px">fake table</h1></body></html>' }));
+  // A table URL with panels=all puts data-patio-solver-panels="all" on <html>: every panel runs, as before v1.8.63.
+  await ctx.route('https://pokerpatio.com/**', r => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html${/panels=all/.test(r.request().url()) ? ' data-patio-solver-panels="all"' : ''}><body style="background:#2d6a45;margin:0;height:100vh"><h1 style="color:#fff;font-family:sans-serif;padding:40px">fake table</h1></body></html>` }));
+  const TWO = process.env.TWO;
+  const tableUrl = 'https://pokerpatio.com/mp?game=test' + (TWO === 'all' ? '&panels=all' : '');
+  // Playwright tells every page it is visible and has focus; the panel reads this attribute first (overlay.js).
+  const focus = (p, on) => p.evaluate((v) => document.documentElement.setAttribute('data-patio-solver-focus', v), on ? '1' : '0');
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', e => errs.push(String(e))); page.on('console', m => { if (m.type()==='error') errs.push(m.text()); });
-  await page.goto('https://pokerpatio.com/mp?game=test');
+  await page.goto(tableUrl);
+  if (TWO) await focus(page, true);
   await page.waitForTimeout(1500);
   const shots = process.argv[3] ? process.argv[3].split(',').map(Number) : [];
-  // TWO=1 (v1.8.62): a second tab on the same table, as on 10 Dec. Both panels get every message; a few seconds after the
-  // hand ends each says another panel is open. Then the second tab closes, the hand is played again, and the note goes.
+  // TWO=1 (v1.8.63): a second tab on the same table, as on 10 Dec. Only one panel owns the reads and the hand log at a
+  // time; the other stands by. The harness moves the tab in use (focus), taps "Use this tab", and closes the owner, and
+  // checks each hand is logged once, by the panel that should, with its advice, and that the reads count every hand.
+  // TWO=all (v1.8.62's check, with every panel on): both log each hand, and a few seconds after the hand ends each says
+  // another panel is open; then the second tab closes, the hand is played again, and the note goes.
   let page2 = null;
-  if (process.env.TWO) {
+  if (TWO) {
     page2 = await ctx.newPage();
     page2.on('pageerror', e => errs.push('tab 2: ' + e)); page2.on('console', m => { if (m.type()==='error') errs.push('tab 2: ' + m.text()); });
-    await page2.goto('https://pokerpatio.com/mp?game=test');
+    await page2.goto(tableUrl);
+    await focus(page2, false);
     await page2.waitForTimeout(1500);
   }
   for (let i = 0; i < msgs.length; i++) {
@@ -37,11 +47,11 @@ const fs = require('fs');
       console.log(await page.evaluate(() => { const h = document.getElementById('patio-solver-host'); return h ? h.shadowRoot.querySelector('.panel').innerText : 'NO PANEL'; }));
     }
   }
-  if (page2) {
-    const text = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
-    const noted = (t) => /Another panel is on this table too/.test(t);
+  const panelText = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+  const noted = (t) => /Another panel is on this table too/.test(t);
+  if (page2 && TWO === 'all') {
     await page.waitForTimeout(5000);
-    const a = await text(page), b = await text(page2);
+    const a = await panelText(page), b = await panelText(page2);
     console.log(noted(a) && noted(b) ? 'TWO PANELS NOTED IN BOTH' : 'TWO PANELS NOT NOTED\n' + a + '\n---\n' + b);
     if (!(noted(a) && noted(b))) errs.push('two panels not noted');
     await page2.close();
@@ -50,9 +60,87 @@ const fs = require('fs');
       await page.waitForTimeout(m.ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
     }
     await page.waitForTimeout(5000);
-    const c = await text(page);
+    const c = await panelText(page);
     console.log(noted(c) ? 'NOTE STAYED WITH ONE PANEL' : 'NOTE GONE WITH ONE PANEL');
     if (noted(c)) errs.push('note stayed');
+  } else if (page2) {
+    const standing = (t) => /Patio Solver is on in another tab/.test(t);
+    let [sw] = ctx.serviceWorkers();
+    if (!sw) sw = await ctx.waitForEvent('serviceworker');
+    // The stored hands (start time, decisions with advice) and the opponents' preflop actions in the stored reads.
+    const stored = () => sw.evaluate(() => new Promise((res) => chrome.storage.local.get(null, (all) => {
+      const hands = Object.keys(all).filter((k) => k.startsWith('patioSolverHand:')).map((k) => ({ t: all[k].t, adv: (all[k].advice || []).length })).sort((a, b) => a.t - b.t);
+      const db = all.patioSolverDb || { players: {} };
+      const acts = Object.values(db.players || {}).reduce((a, r) => a + ((r.tally && (r.tally.pfFold + r.tally.pfCall + r.tally.pfRaise)) || 0), 0);
+      res({ hands, acts });
+    })));
+    // The recording ends with the next hand's set_blinds, so the panel that owns at the end of a replay is the one the
+    // gate picks for that start. `mid` runs after the first turn, while the replayed hand is being played.
+    const play = async (pages, mid) => {
+      let turns = 0;
+      for (const m of msgs) {
+        for (const p of pages) await p.evaluate(x => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, x), location.origin), m);
+        await pages[0].waitForTimeout(m.ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
+        if (m.ev === 'game:player_turn_started' && !turns++ && mid) await mid();
+      }
+      await pages[0].waitForTimeout(1500);
+    };
+    const during = (label, owner, other) => async () => {
+      const to = await panelText(owner), tb = await panelText(other);
+      const good = !standing(to) && standing(tb);
+      console.log((good ? 'OK   ' : 'FAIL ') + label + ' (during the hand): owner ' + (standing(to) ? 'STANDING BY' : 'playing') + ', other ' + (standing(tb) ? 'standing by' : 'NOT STANDING BY'));
+      if (!good) { ok = false; console.log(to + '\n---\n' + tb); }
+    };
+    const base = await stored();
+    const per = base.hands.length, perAdv = base.hands.reduce((a, h) => a + h.adv, 0), perActs = base.acts;
+    console.log(`--- one panel at a time: a replay logs ${per} hands (${perAdv} decisions with advice), ${perActs.toFixed(2)} preflop actions read ---`);
+    let ok = per > 0 && perAdv > 0;
+    const step = async (label, owner, other, plays) => {
+      const s = await stored();
+      const fresh = s.hands.slice(-per);
+      const adv = fresh.reduce((a, h) => a + h.adv, 0);
+      const to = owner ? await panelText(owner) : '', tb = other ? await panelText(other) : '';
+      const good = s.hands.length === per * plays && adv > 0 && (!owner || !standing(to)) && (!other || standing(tb)) && !noted(to) && !noted(tb);
+      console.log((good ? 'OK   ' : 'FAIL ') + label + `: ${s.hands.length} hands stored (want ${per * plays}), newest with ${adv} advised decisions (a replay alone: ${perAdv}; fewer when the solve is slower than the replay's turns)` + (owner ? ', owner ' + (standing(to) ? 'STANDING BY' : 'playing') : '') + (other ? ', other ' + (standing(tb) ? 'standing by' : 'NOT STANDING BY') : ''));
+      if (!good) { ok = false; console.log(to + '\n---\n' + tb); }
+    };
+    await step('tab 1 in use, tab 2 opened second', page, page2, 1);
+    // The tab in use moves to tab 2: it takes over when the next hand starts.
+    await focus(page, false); await focus(page2, true);
+    // Both tabs get each event at about the same time, in either order: tab 2 hears it first here.
+    await play([page2, page], during('tab 2 in use', page2, page));
+    await step('tab 2 in use', page2, page, 2);
+    await page.screenshot({ path: path.join(out, 'ext_two_standby.png') });
+    // "Use this tab" on tab 1 while tab 2 is still the one in use: tab 1 takes the next hand.
+    await page.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('[data-a="useTab"]').click());
+    await page.waitForTimeout(200);
+    const asked = await panelText(page);
+    console.log(/takes over when the next hand starts/.test(asked) ? 'OK   tapped: tab 1 waits for the next hand' : 'FAIL tapped\n' + asked);
+    if (!/takes over when the next hand starts/.test(asked)) ok = false;
+    await page.screenshot({ path: path.join(out, 'ext_two_tapped.png') });
+    // Tab 1 plays that hand; the recording's last message (the next hand's start) goes back to tab 2, still in use.
+    await play([page, page2], during('Use this tab on tab 1', page, page2));
+    await step('back to tab 2, the tab in use', page2, page, 3);
+    await play([page2, page], during('tab 2 in use again', page2, page));
+    await step('tab 2 in use again', page2, page, 4);
+    // Tab 2 closes: tab 1 takes over at once.
+    await page2.close();
+    page2 = null;
+    await page.waitForTimeout(800);
+    const freed = await panelText(page);
+    console.log(!standing(freed) ? 'OK   tab 2 closed: tab 1 took over' : 'FAIL tab 2 closed\n' + freed);
+    if (standing(freed)) ok = false;
+    await play([page]);
+    await page.waitForTimeout(4000);
+    await step('tab 1 alone', page, null, 5);
+    // Every hand counted once in the reads (each replay adds the same preflop actions, less the 0.3% a hand decay).
+    const end = await stored();
+    const want = perActs * 5;
+    const near = Math.abs(end.acts - want) <= 0.04 * want;
+    console.log((near ? 'OK   ' : 'FAIL ') + `reads: ${end.acts.toFixed(2)} preflop actions, about ${want.toFixed(2)} wanted`);
+    if (!near) ok = false;
+    console.log(ok ? 'ONE PANEL AT A TIME' : 'TWO PANELS STILL BOTH PLAY');
+    if (!ok) errs.push('one panel at a time failed');
   }
   // IMPORT=<export.json> loads a hand-log export through the panel's Import button afterwards.
   if (process.env.IMPORT) {
