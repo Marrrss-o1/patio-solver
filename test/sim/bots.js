@@ -181,10 +181,6 @@ function legacyBot(cfg) {
         // Old bots bet (0.5 + 0.3 * uniform) x pot: four equal slices of that range.
         const out = [0.5375, 0.6125, 0.6875, 0.7625].map((f) => ({ t: 'raise', to: Math.round(f * pot), p: pBet / 4 }));
         out.push({ t: 'check', p: 1 - pBet });
-        if (P.bigWeak && P.bigWeak.mult && P.bigWeak.mult[si] != null && P.bigWeak.mult[si] !== 1 && hp < P.bigWeak.cut) {
-          const m = P.bigWeak.mult[si], chk = out[out.length - 1];
-          for (const o of out) if (o.t === 'raise' && v.put + o.to >= P.bigWeak.put * bb) { chk.p += o.p * (1 - m); o.p *= m; }
-        }
         return out;
       }
       const f = toCall / Math.max(1, pot - toCall);

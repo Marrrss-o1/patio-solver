@@ -2587,6 +2587,14 @@
   // scores +1.5 / +1.1 nats over the old rule on the other. Multiway bets keep the old shift: MW_BET_FOLD was fitted on
   // top of it.
   const STORY_CENTRE = 0.05;
+  // Side pots: all-in players don't answer bets (v1.8.63, input.sidePotHU: false is the v1.8.62 rule): after the flop, a player
+  // all-in (nothing behind) can't fold, call or raise, so the Monte Carlo's answer order (decide()) no longer counts them
+  // as someone who stayed. With one player left who can act (a side pot), that player answers hero's bet with the
+  // heads-up read (sc.oppHU), the story shift recentred as heads-up (STORY_CENTRE) and no MW_BET_SLOPE; before, the
+  // all-in made it an answer after a call (multiway read, fold odds x OVERCALL_FOLD). MW_BET_SLOPE counts only players
+  // who can act. All logs to 10 Dec (4,872 first answers to bets after the flop, reads from earlier hands; side pots
+  // n 25, folded 0.440): heads-up read 0.473 (log-likelihood -14.7), multiway read 0.471 (-15.6), multiway x1.3 0.526
+  // (-16.0); hero's bets there (n 8) folded 0.375, read 0.510 / 0.559. 10 Dec #114 is one of them.
   // Heads-up tables preflop (v1.8.35, input.pfHeadsUp: false is the old rule): when the hand was dealt to two players
   // (input.seats), players yet to act keep their read untilted (pendingTilt false) and a limper facing hero's raise
   // answers from the size curve (PF_LIMP_CURVE), unless input.pendingTilt / input.pfLimpCurve say otherwise. Clean full
@@ -6290,6 +6298,12 @@
     const oppLeft = new Float64Array(input.opponents.length).fill(Infinity);
     input.opponents.forEach((o, i) => { if (o.stack != null && o.stack >= 0) oppLeft[i] = o.stack; });
     const allIn = (i) => oppLeft[i] <= 1e-9;
+    // Players who can still act after the flop: all-in players don't answer bets (input.sidePotHU, see the note at
+    // STORY_CENTRE).
+    const SPHU = input.sidePotHU !== false && street >= 3;
+    let nAble = 0;
+    for (let i = 0; i < input.opponents.length; i++) if (!allIn(i)) nAble++;
+    const sideHU = SPHU && input.opponents.length >= 2 && nAble === 1;
     // What opponent i still has to put in for hero's `amt` now to be matched, counting chips
     // they already put in this street (blinds, an earlier call). Null when the input lacks them.
     const owe = (i, amt) => (input.heroBet != null && input.opponents[i].bet != null
@@ -6533,9 +6547,9 @@
         stats.mwBet = { odds: own.odds, n: own.n };
       }
       // MW_BET_SLOPE: only when hero opens the betting (the answers it was fitted on); raises are COLD_RAISE's.
-      if (MWBS && statsHU && street >= 3 && !(toCall > 0)) {
+      if (MWBS && statsHU && street >= 3 && !(toCall > 0) && !(SPHU && nAble < 2)) {
         const own = mwBetSlopeOwn(stats, MWBS, o.tally && o.tally.mwFolds);
-        const k = input.opponents.length;
+        const k = SPHU ? nAble : input.opponents.length;
         statsHU.betOdds = { street, from: MWBS.from, cap: MWBS.cap, shift: (MWBS.slope + (k >= 3 ? MWBS.slope3 : 0)) * own.mult };
         stats.mwBet = { mult: own.mult, n: own.n, shift: statsHU.betOdds.shift };
       }
@@ -6599,7 +6613,7 @@
       }
       if (aw > 0 && un > 0) credibility = a / aw - u / un;
       // Heads-up the shift is recentred (STORY_CENTRE): measured against all hands, almost every line looks strong.
-      const centre = opps.length === 1 && input.storyCentre !== false ? (typeof input.storyCentre === 'number' ? input.storyCentre : STORY_CENTRE) : 0;
+      const centre = (opps.length === 1 || sideHU) && input.storyCentre !== false ? (typeof input.storyCentre === 'number' ? input.storyCentre : STORY_CENTRE) : 0;
       const shift = clamp(0.4 * credibility, -0.08, 0.08) - centre;
       for (const o of opps) {
         o.stats = Object.assign({}, o.stats, { foldShift: shift });
@@ -6632,6 +6646,21 @@
       ? stack <= pfShoveBB * bigBlind || stack <= 3 * (pot + toCall)
       : stack <= 2.5 * (pot + toCall));
 
+    // Made hands call hero's river bets where the Monte Carlo decides the river (v1.8.63, RIVER_MADE_CALL;
+    // input.mcMadeCall: false is the v1.8.62 rule, and riverMadeCall: false turns it off with the rest): another player
+    // all-in with side pots, stacks the multiway river solver can't play, or six or more opponents. Facing hero's bet (not
+    // a raise), a hand that beats at least that share of all hands on the board continues whatever its place in the read's
+    // range, as in the river solver, the turn solver's river subgames and the lookahead (decide()). Before, 10 Dec #114's
+    // side-pot river (KK on 9s 6s Ah 4s Js, a player all-in for the main pot) read top pair folding like the rest of the
+    // checking range and shoved 22bb as a bluff; he called with A8. Whether a solver runs is decided from the spot alone,
+    // so the offscreen and phone workers' Monte Carlo shares (riverSolver false, partial) count the same deals as the
+    // final pass. Where it applies, hero's bets stop at the river solver's biggest size, the pot (an all-in only up to
+    // that): with made hands calling every size, value bets would drift to the 1.5x-pot bet and shoves, sizes the logs
+    // never fitted the floor on (input.mcRiverCap: false keeps them, for the simulator).
+    const riverSolverRuns = (input.riverSolver !== false || input.partial === true) && stack > 0
+      && (opps.length === 1 || (opps.length <= 5 && multiwayStack(input, stack, 5) != null));
+    const mcRiverMade = street === 5 && !(toCall > 0) && input.mcMadeCall !== false && RMC > 0 && !riverSolverRuns;
+
     if (toCall <= 0) {
       addScenario({ kind: 'check', label: 'Check', amount: 0 });
       // input.pfBetFracs / pfRaiseFracs: other preflop sizes (pot fractions), for the simulator.
@@ -6661,6 +6690,11 @@
         }
         if (shoveMakesSense) addScenario({ kind: 'allin', label: 'All-in', amount: stack });
       }
+    }
+
+    if (mcRiverMade && input.mcRiverCap !== false) {
+      const most = capBet(Math.max(bigBlind, roundChips(pot, bigBlind)));
+      for (let j = scenarios.length - 1; j >= 0; j--) if (scenarios[j].amount > most + 1e-9) scenarios.splice(j, 1);
     }
 
     // After the flop a re-raise is played out: hero calls a pot-size re-raise and the hand goes
@@ -7155,6 +7189,14 @@
 
     // River boards that are a straight or better: hands that play the board never fold to a bet.
     const ties = street === 5 ? boardPlayers(board) : null;
+    // Each hand's share of all hands it beats on the river board, for the made-hand floor where the Monte Carlo decides
+    // the river (mcRiverMade, above).
+    let madeQ = null;
+    if (mcRiverMade) {
+      const U = new Float64Array(NUM_COMBOS);
+      for (let k = 0; k < NUM_COMBOS; k++) if (current.ehs[k] >= 0) U[k] = 1;
+      madeQ = rangeQuantiles(U, current.hs);
+    }
     // One Monte Carlo deal: each opponent's random draw and strength (for their continue
     // decision), who is still in, and whether the last settle() played later streets.
     const oppR = new Float64Array(opps.length), oppQ = new Float64Array(opps.length);
@@ -7179,9 +7221,12 @@
     function decide(sc, shift, tabs) {
       let reraisedBy = -1;
       const hu = sc.oppHU, af = sc.oppAfter;
-      // Someone is already in (an all-in player, or the bettor hero calls): nobody faces the bet alone.
+      // Hero's river bet where the Monte Carlo decides the river: made hands call it (mcRiverMade).
+      const made = madeQ && sc.amount > 0 ? madeQ : null;
+      // Someone is already in (the bettor hero calls; an all-in player only with sidePotHU false): nobody faces the bet
+      // alone.
       let anyIn = 0;
-      if (hu || af) for (let i = 0; i < opps.length; i++) if (sc.opp[i].cont >= 0.999) anyIn = 1;
+      if (hu || af) for (let i = 0; i < opps.length; i++) if (sc.opp[i].cont >= 0.999 && !(SPHU && allIn(i))) anyIn = 1;
       for (const i of respOrder) {
         const alone = hu && !anyIn, after = !alone && af && anyIn;
         const rule = alone ? hu[i] : after ? af[i] : sc.opp[i];
@@ -7193,12 +7238,14 @@
             const cont = shift ? clamp(rule.cont - shift, 0.01, 0.99) : rule.cont;
             const pRel = sigmoid((oppQ[i] - (1 - cont)) / 0.04);
             const pNut = sigmoid((current.hs[k] - rule.nut) / 0.015);
-            p = tab[k] = Math.max(pRel, pNut);
+            p = Math.max(pRel, pNut);
+            if (made) p = 1 - (1 - p) * sigmoid((RMC - made[k]) / 0.03);
+            tab[k] = p;
           }
           oppIn[i] = oppR[i] < p ? 1 : 0;
         }
         if (oppIn[i] && rule.reraise > 0 && oppQ[i] >= 1 - rule.reraise) reraisedBy = i;
-        anyIn |= oppIn[i];
+        if (!(SPHU && allIn(i))) anyIn |= oppIn[i];
       }
       return reraisedBy;
     }
@@ -7925,6 +7972,10 @@
         street, streetName, pot, potWin, toCall, stack, bigBlind, realize, inPosition, lookahead,
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
+        // Side pot after the flop (SIDE_POT_HU): how many opponents are all-in and how many can still act; and whether the
+        // Monte Carlo's river bets met the made-hand floor (mcRiverMade). Null / false otherwise.
+        sidePot: SPHU && nAble < input.opponents.length ? { allin: input.opponents.length - nAble, able: nAble } : null,
+        mcRiverFloor: mcRiverMade,
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,

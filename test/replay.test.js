@@ -1239,6 +1239,82 @@ test('side pots: three-way all-in pays each pot to the best eligible hand', () =
   assert.ok(Math.abs(check.ev - 300) < 1e-6, String(check.ev));
 });
 
+test("side-pot river (10 Dec #114): made hands call hero's bets in the Monte Carlo too (mcMadeCall)", () => {
+  // KK on an ace and four spades, one player all-in for the main pot, the other checked to hero: no solver runs. Without
+  // the made-hand floor the checker's pairs of aces fold like the rest of the range and a pot-size bluff reads best.
+  // The side-pot answer (sidePotHU) is off here, to see the floor alone; with both on (the default) it checks too.
+  const spot = {
+    hero: C('Kd Kc'), board: C('9s 6s Ah 4s Js'), pot: 102, toCall: 0, stack: 300, bigBlind: 2, inPosition: true, sidePotHU: false,
+    mix: false, seed: 5, iterations: 6000, heroCommitted: 46, heroActions: { pre: 'raise', flop: 'bet', turn: 'bet', river: '' },
+    opponents: [
+      { name: 'Short', tally: {}, actions: { pre: 'call', flop: '', turn: '', river: '' }, stack: 0, committed: 10 },
+      { name: 'Deep', tally: {}, actions: { pre: 'call', flop: 'call', turn: 'call', river: 'check' }, stack: 310, committed: 46 },
+    ],
+  };
+  const off = E.analyzeSync(Object.assign({}, spot, { mcMadeCall: false }));
+  const on = E.analyzeSync(spot);
+  assert.strictEqual(off.solver, null);
+  assert.strictEqual(on.solver, null);
+  assert.strictEqual(off.best.kind, 'bet');
+  assert.strictEqual(on.best.kind, 'check');
+  const both = E.analyzeSync(Object.assign({}, spot, { sidePotHU: true }));
+  assert.strictEqual(both.best.kind, 'check');
+  assert.strictEqual(both.mcRiverFloor, true);
+  assert.strictEqual(off.mcRiverFloor, false);
+  const ev = (r, k, a) => r.ranked.find((o) => o.kind === k && (a == null || o.amount === a)).ev;
+  assert.strictEqual(ev(on, 'check'), ev(off, 'check'));
+  for (const o of off.ranked.filter((x) => x.kind === 'bet' && x.amount <= spot.pot)) assert.ok(ev(on, 'bet', o.amount) < o.ev - 1, `bet ${o.amount}`);
+  // Bets stop at the pot where the floor applies (the river solver's biggest size); mcRiverCap: false keeps the 1.5x bet.
+  assert.ok(off.ranked.some((o) => o.amount > spot.pot), 'v1.8.62 offers an overbet here');
+  assert.ok(!on.ranked.some((o) => o.amount > spot.pot), on.ranked.map((o) => o.amount).join(' '));
+  const wide = E.analyzeSync(Object.assign({}, spot, { mcRiverCap: false }));
+  assert.deepStrictEqual(wide.ranked.map((o) => o.amount).sort((a, b) => a - b), off.ranked.map((o) => o.amount).sort((a, b) => a - b));
+  for (const o of on.ranked) assert.strictEqual(ev(wide, o.kind, o.amount), o.ev, `${o.kind} ${o.amount}`);
+  // The workers' Monte Carlo shares (riverSolver false, partial) count the same deals as the final pass.
+  const part = E.analyzeSync(Object.assign({}, spot, { riverSolver: false, partial: true }));
+  assert.deepStrictEqual(part.partial.map((x) => [x.kind, x.amount]), on.scenarios.map((x) => [x.kind, x.amount]));
+  // riverMadeCall: false turns it off with the rest.
+  assert.deepStrictEqual(E.analyzeSync(Object.assign({}, spot, { riverMadeCall: false })).ranked.map((o) => o.ev), off.ranked.map((o) => o.ev));
+  // Where the river solver decides, nothing moves.
+  const hu = riverSpot('Kd Kc', { board: C('9s 6s Ah 4s Js'), toCall: 0, pot: 100, seed: 2 });
+  const a = E.analyzeSync(Object.assign({}, hu, { mcMadeCall: false })), b = E.analyzeSync(hu);
+  assert.ok(b.solver);
+  assert.deepStrictEqual(b.ranked.map((o) => [o.kind, o.amount, o.ev]), a.ranked.map((o) => [o.kind, o.amount, o.ev]));
+  // Its workers' Monte Carlo shares are untouched too (the final pass runs the river solver).
+  const pa = E.analyzeSync(Object.assign({}, hu, { mcMadeCall: false, riverSolver: false, partial: true }));
+  const pb = E.analyzeSync(Object.assign({}, hu, { riverSolver: false, partial: true }));
+  assert.deepStrictEqual(pb.partial, pa.partial);
+});
+
+test('side pots (sidePotHU): the one player who can act answers hero\'s bet as heads-up; nothing moves without an all-in', () => {
+  // A player all-in for the main pot can't answer anything: the player left answers hero's flop bet with the heads-up
+  // read, not as an answer after a call (multiway read, fold odds x OVERCALL_FOLD) as in v1.8.62.
+  const base = { hero: C('Ad Qc'), board: C('Qs 7h 3d'), pot: 60, toCall: 0, stack: 300, bigBlind: 2, inPosition: true, mix: false, seed: 3,
+    iterations: 6000, lookahead: false, turnSolver: false, heroCommitted: 20, heroActions: { pre: 'raise', flop: '' }, riverSolver: false, partial: true };
+  const deep = { name: 'Deep', tally: {}, actions: { pre: 'call', flop: 'check' }, stack: 400, committed: 20 };
+  const short = { name: 'Short', tally: {}, actions: { pre: 'call', flop: '' }, stack: 0, committed: 20 };
+  const side = Object.assign({}, base, { opponents: [short, deep] });
+  const folds = (r, i) => r.partial.filter((x) => x.kind === 'bet').map((x) => x.oppFolds[i] / x.n);
+  const on = folds(E.analyzeSync(side), 1), old = folds(E.analyzeSync(Object.assign({}, side, { sidePotHU: false })), 1);
+  const hu = folds(E.analyzeSync(Object.assign({}, base, { opponents: [deep] })), 0);
+  assert.strictEqual(on.length, hu.length);
+  on.forEach((f, j) => {
+    assert.ok(Math.abs(f - hu[j]) < 0.03, `bet ${j}: side pot ${f.toFixed(3)}, heads-up ${hu[j].toFixed(3)}`);
+    assert.ok(old[j] > f + 0.05, `bet ${j}: v1.8.62 ${old[j].toFixed(3)}, now ${f.toFixed(3)}`);
+  });
+  const full = E.analyzeSync(Object.assign({}, side, { partial: false, riverSolver: true }));
+  assert.deepStrictEqual(full.sidePot, { allin: 1, able: 1 });
+  assert.strictEqual(full.mcRiverFloor, false);
+  // Without an all-in player nothing changes, multiway or heads-up.
+  const mw = Object.assign({}, base, { partial: false, riverSolver: true, lookahead: true, opponents: [Object.assign({}, short, { stack: 250 }), deep] });
+  const a = E.analyzeSync(Object.assign({}, mw, { sidePotHU: false })), b = E.analyzeSync(mw);
+  assert.strictEqual(b.sidePot, null);
+  assert.deepStrictEqual(b.ranked.map((o) => [o.kind, o.amount, o.ev]), a.ranked.map((o) => [o.kind, o.amount, o.ev]));
+  // Two who can act and one all-in: reported, and it runs.
+  const three = E.analyzeSync(Object.assign({}, base, { partial: false, riverSolver: true, opponents: [short, deep, Object.assign({}, deep, { name: 'Deep2' })] }));
+  assert.deepStrictEqual(three.sidePot, { allin: 1, able: 2 });
+});
+
 test('hero story: a strong-looking line makes opponents fold more', () => {
   const base = flopSpot('5c 4c', { board: C('Kc 7s 2d 9h'), mix: false, lookahead: false });
   const strong = E.analyzeSync(Object.assign({}, base, { heroActions: { pre: 'raise', flop: 'bet', turn: '' } }));
@@ -1878,6 +1954,28 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   for (const k of ['chTilt', 'vr', 'br', 'pr', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
   assert.deepStrictEqual(reads(extSlim(r)), full, 'extension');
   assert.deepStrictEqual(reads(usSlim(r)), full, 'userscript');
+});
+
+test('hand log: side pots and the Monte Carlo river floor are logged, through both panels\' slim (v1.8.63)', () => {
+  const fs = require('fs'), vm = require('vm');
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');
+  const i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  const r = E.analyzeSync({ hero: C('Kd Kc'), board: C('9s 6s Ah 4s Js'), pot: 102, toCall: 0, stack: 300, bigBlind: 2, inPosition: true,
+    mix: false, seed: 5, iterations: 3000, heroCommitted: 46, heroActions: { pre: 'raise', flop: 'bet', turn: 'bet', river: '' },
+    opponents: [{ name: 'Short', tally: {}, actions: { pre: 'call', flop: '', turn: '', river: '' }, stack: 0, committed: 10 },
+      { name: 'Deep', tally: {}, actions: { pre: 'call', flop: 'call', turn: 'call', river: 'check' }, stack: 310, committed: 46 }] });
+  const logged = (res) => {
+    const t = new T({ players: {} });
+    t.hand = { board: C('9s 6s Ah 4s Js'), finished: false };
+    t.noteAdvice('Check', 1, res, (sc) => sc.kind);
+    const a = t.hand.advice[0];
+    return { sidePot: a.sidePot, mcFloor: a.mcFloor };
+  };
+  assert.deepStrictEqual(logged(r), { sidePot: { allin: 1, able: 1 }, mcFloor: true });
+  assert.deepStrictEqual(logged(extSlim(r)), logged(r), 'extension');
+  assert.deepStrictEqual(logged(usSlim(r)), logged(r), 'userscript');
 });
 
 test("multiway: hero's story moves every player's folds, as heads-up", () => {
