@@ -67,6 +67,9 @@
       limpOpp: 0, limp: 0, f3betOpp: 0, f3bet: 0, pf4bet: 0,
       // Limpers facing a raise: how often they fold.
       limpFaceN: 0, limpFold: 0,
+      // The small blind's first decision with no raise in yet (v1.8.65, CALL_WIDTH's small-blind read): chances, completes,
+      // raises. Friends play about 83% of their small blinds where their VPIP says 58%.
+      sbOpp: 0, sbCall: 0, sbRaise: 0,
       // Donk bets (leading the flop into the preflop raiser) and check-raises (any street after the flop).
       donkOpp: 0, donk: 0, xrOpp: 0, xr: 0,
       // Pots won after a showdown and without one (from stack changes between hands).
@@ -717,6 +720,8 @@
             // A blind that takes the whole stack: all-in from the start, with any two cards.
             if (ps && ps.stack != null && ps.stack - data.amount <= 0) { p.allin = true; p.blindAllin = true; }
             h.log.push({ st: 'pre', who: p.name, hero: p.id === this.heroId(), act: ev === 'game:big_blind_paid' ? 'bb' : 'sb', amt: data.amount });
+            // Who posted the small blind (CALL_WIDTH's small-blind read; the hand log's 'sb' line, as tagSbPlay reads it).
+            if (ev === 'game:small_blind_paid' && !Object.values(h.players).some((x) => x.postedSb)) p.postedSb = true;
           }
           h.currentBet = Math.max(h.currentBet, data.amount);
           if (ev === 'game:big_blind_paid') {
@@ -984,6 +989,12 @@
           p.facedBig = true;
           r.tally.pfBigOpp++;
           if (kind !== 'fold') r.tally.pfBigCall++;
+        }
+        // What a preflop call was (v1.8.65, CALL_WIDTH): the small blind completing with no raise in (preSb), or the
+        // biggest raise-to called, in big blinds (preCallTo).
+        if (kind === 'call' && bb > 0) {
+          if (h.preRaises === 0) { if (p.postedSb && p.seq.pre.length === 1) p.sizes.preSb = 1; }
+          else if (facing > 0) p.sizes.preCallTo = Math.max(p.sizes.preCallTo || 0, Math.round((p.stageBet / bb) * 100) / 100);
         }
         if (kind === 'raise' || kind === '3bet') {
           h.preRaises++; h.pfRaiser = p.id;
@@ -1586,6 +1597,59 @@
       return n;
     }
 
+    // The small blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored
+    // before, oldest first, as the live tracker counts them (the player who posted the small blind, at their first action
+    // with no raise before it). These are decayed counts, so each chance is shrunk by DECAY once for every later stored hand
+    // the same account was dealt into (hands older than the log, and the shrink a linked account gets from its other ids'
+    // hands, are left out). Meant to run once, before any hand of this version. Returns how many chances were added.
+    tagSbPlay(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      const dealt = {}, chances = [];
+      for (const e of list) {
+        const ids = {};
+        for (const p of e.players) {
+          if (!p || p.hero || !p.name) continue;
+          const id = idFor(p.name, e.t || 0, e.raw);
+          if (!id || ids[id]) continue;
+          ids[id] = p.name;
+          dealt[id] = (dealt[id] || 0) + 1;
+        }
+        const log = e.log.filter((x) => x && x.st === 'pre' && x.act);
+        const sb = log.find((x) => x.act === 'sb');
+        if (!sb || sb.hero) continue;
+        let raises = 0;
+        for (const x of log) {
+          if (x.act === 'sb' || x.act === 'bb') continue;
+          if (x.who === sb.who) {
+            if (raises > 0 || x.act === 'check') break;
+            const id = Object.keys(ids).find((k) => ids[k] === sb.who);
+            if (id) chances.push({ id, at: dealt[id], y: x.act === 'call' ? 1 : x.act === 'raise' || /^\dbet$/.test(x.act) ? 2 : 0 });
+            break;
+          }
+          if (x.act === 'raise' || /^\dbet$/.test(x.act)) raises++;
+        }
+      }
+      const d = this.decay != null ? this.decay : DECAY;
+      for (const c of chances) {
+        const r = this.db.players[c.id];
+        if (!r) continue;
+        const t = r.tally || (r.tally = blankTally());
+        const w = Math.pow(d, dealt[c.id] - c.at);
+        t.sbOpp = (t.sbOpp || 0) + w;
+        if (c.y === 1) t.sbCall = (t.sbCall || 0) + w;
+        else if (c.y === 2) t.sbRaise = (t.sbRaise || 0) + w;
+      }
+      return chances.length;
+    }
+
     // Chances to open the betting after the flop from hands stored before v1.8.45 (tally.betRecent, BET_RECENT's
     // per-player read), oldest first, each with the current read's P(bet) (the read at the time isn't stored; it moves
     // little over the newest 60 chances). Needs the predictor. Meant to run once, before any hand of this version.
@@ -1642,8 +1706,11 @@
         p.ms.push({ st: key, act: kind, ms: last.ms });
       }
       if (h.street === 0) {
-        if (p.seq.pre.length === 1 && h.preRaises === 0 && kind !== 'check') { t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; } }
-        else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
+        if (p.seq.pre.length === 1 && h.preRaises === 0 && kind !== 'check') {
+          t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; }
+          // The small blind's play with no raise in (CALL_WIDTH): complete, raise or fold.
+          if (p.postedSb) { t.sbOpp = (t.sbOpp || 0) + 1; if (kind === 'call') t.sbCall = (t.sbCall || 0) + 1; else if (kind === 'raise' || kind === '3bet') t.sbRaise = (t.sbRaise || 0) + 1; }
+        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
         if (h.preRaises >= 2 && facing > 0 && !p.faced3bet && p.seq.pre.slice(0, -1).some((k) => k === 'raise' || k === '3bet')) {
           p.faced3bet = true; t.f3betOpp++; if (kind === 'fold') t.f3bet++; else if (kind === 'raise' || kind === '3bet') t.pf4bet++;
         }
@@ -1784,6 +1851,8 @@
           accuracy: o.stats.accuracy ? { n: o.stats.accuracy.n, hits: o.stats.accuracy.hits, vsGuess: r2(o.stats.accuracy.vsGuess) } : undefined,
           strengthBias: o.stats.strengthBias ? r2(o.stats.strengthBias) : undefined,
           callBig: o.stats.callBig != null ? r2(o.stats.callBig) : undefined,
+          // v1.8.65 (CALL_WIDTH): the share of their small blinds they play, the width a small-blind complete reads at.
+          sbPlay: o.stats.sbPlay != null ? r2(o.stats.sbPlay) : undefined,
           act: o.stats.predAccuracy ? { n: Math.round(o.stats.predAccuracy.n), gain: r2(o.stats.predAccuracy.gain) } : undefined,
           noise: o.stats.rangeNoise != null ? r2(o.stats.rangeNoise) : undefined,
           tilt: o.stats.tiltAgg != null ? [r2(o.stats.tiltAgg), r2(o.stats.tiltPas)] : undefined,
