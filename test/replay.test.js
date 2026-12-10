@@ -1104,8 +1104,10 @@ test('river solver: raises the nuts-ish hand, folds the bluff-catcher that canno
 
 test('river solver: riverRaiseFold (off): a bettor facing a pot-size raise folds at least half its range, less to a small all-in', () => {
   const ev = (r, kind) => r.ranked.find((s) => s.kind === kind).ev;
-  // The check-bet tilt (hero checked this river) is off here: this is about the bettor's answer to hero's raise.
-  const riverSpot0 = (hero, extra) => riverSpot(hero, Object.assign({ checkBetTilt: false }, extra));
+  // The check-bet tilt (hero checked this river) is off here: this is about the bettor's answer to hero's raise. So is
+  // RAISED_FOLD (v1.8.64), whose cut at the raise's price is above this floor here: riverRaiseFold is a floor on the old
+  // rule's fold of the bluffs.
+  const riverSpot0 = (hero, extra) => riverSpot(hero, Object.assign({ checkBetTilt: false, raisedFold: false }, extra));
   const on = E.analyzeSync(riverSpot0('As Kc', { riverRaiseFold: true })), off = E.analyzeSync(riverSpot0('As Kc'));
   // Value raises get paid less; calling is unchanged.
   assert.ok(ev(on, 'raise') < ev(off, 'raise') - 0.1 * 320, `${ev(on, 'raise')} vs ${ev(off, 'raise')}`);
@@ -1715,6 +1717,54 @@ test('vsRaise (v1.8.44, on): answers to raises after the flop by role, the same 
   assert.strictEqual(JSON.stringify(spot({ coldRaise: false, raisedRR: false, reraiseAgg: 2 }).ranked.map((x) => x.ev)), JSON.stringify(off.ranked.map((x) => x.ev)), 'off is the old rule');
 });
 
+test('raisedFold (v1.8.64): bettors answer hero\'s raise like a bet of its price, per player, and it only takes raises away', () => {
+  // Per-player read: the bettor's own answers to hero's raises (role b, h 1) move the odds; answers to others' raises don't.
+  const st = E.computeStats({}, 'typical');
+  const ans = (y, m, h) => Array.from({ length: m }, () => ({ y, f: 0.8, n: 3, role: 'b', ck: 0, ag: 1, rr: 0, h }));
+  const R = (list) => E.vsRaiseReads(st, E.COLD_RAISE, E.RAISED_RR, list, E.RAISED_FOLD);
+  assert.strictEqual(R([]).fold, E.RAISED_FOLD.odds);
+  assert.ok(R(ans('f', 15, 1)).fold > E.RAISED_FOLD.odds * 1.3 && R(ans('f', 15, 1)).nFold === 15, 'folds: x' + R(ans('f', 15, 1)).fold);
+  assert.ok(R(ans('c', 15, 1)).fold < E.RAISED_FOLD.odds / 1.3, 'calls: x' + R(ans('c', 15, 1)).fold);
+  assert.strictEqual(R(ans('f', 15, 0)).fold, E.RAISED_FOLD.odds, 'answers to other players\' raises leave it');
+  assert.strictEqual(E.vsRaiseReads(st, E.COLD_RAISE, E.RAISED_RR, ans('f', 15, 1)).fold, undefined, 'without RAISED_FOLD no fold read');
+  // The curve at the price: a bigger raise is folded more.
+  assert.ok(E.raisedFoldAt(st, 1.5, 3, 1) > E.raisedFoldAt(st, 0.5, 3, 1));
+  // Through the engine (Monte Carlo, heads-up flop): the bettor folds more to hero's raise; with a strong hand the raise
+  // is worth less, and no raise is ever worth more than under the old answers (the shadows' minimum).
+  const T2 = { hands: 80, vpip: 30, pfr: 12, bet: 10, check: 20, call: 14, raise: 4, fold: 6 };
+  const flop = (hero, extra) => E.analyzeSync(Object.assign({ hero: C(hero), board: C('Qh 8d 3c'), pot: 30, toCall: 10, stack: 300, bigBlind: 2,
+    inPosition: true, mix: false, seed: 7, iterations: 6000, heroActions: { pre: 'raise' },
+    opponents: [{ name: 'A', tally: T2, actions: { pre: 'call', flop: 'bet' }, committed: 30, stack: 270 }] }, extra));
+  const raises = (r) => r.ranked.filter((x) => x.kind === 'raise' || (x.kind === 'allin' && x.amount > r.toCall));
+  for (const hero of ['Qs Qc', 'As Qc', 'Js Tc', 'Ah Kh', '9s 9c']) {
+    const on = flop(hero), off = flop(hero, { raisedFold: false });
+    assert.strictEqual(off.raisedFold, null);
+    assert.ok(on.raisedFold && on.raisedFold.on && on.raisedFold.capped >= 0, hero + ': ' + JSON.stringify(on.raisedFold));
+    const call = (r) => r.ranked.find((x) => x.kind === 'call').ev;
+    assert.ok(Math.abs(call(on) - call(off)) < 1e-9, hero + ': the call is the same');
+    for (const x of raises(on)) {
+      const y = raises(off).find((z) => z.kind === x.kind && Math.abs(z.amount - x.amount) < 1e-9);
+      assert.ok(x.ev <= y.ev + 1e-9, `${hero}: raise ${x.amount} ${y.ev} -> ${x.ev}`);
+    }
+    if (on.best.kind === 'raise') assert.ok(off.best.kind === 'raise' && on.best.amount <= off.best.amount + 1e-9, hero + ': raise added or bigger');
+  }
+  const pure = flop('As Qc', { raisedFold: { oneWay: false } }), old = flop('As Qc', { raisedFold: false });
+  const r0 = raises(old).sort((a, b) => a.amount - b.amount)[0], r1 = raises(pure).sort((a, b) => a.amount - b.amount)[0];
+  assert.ok(r1.foldPct > r0.foldPct * 1.4 && r1.ev < r0.ev, `top pair: fold ${r0.foldPct} -> ${r1.foldPct}, EV ${r0.ev} -> ${r1.ev}`);
+  // Heads-up river solver: top pair's raise of the bet becomes a call; the nuts still raises; air never raises.
+  const river = (hero, extra) => E.analyzeSync(Object.assign({ hero: C(hero), board: C('Qh 8d 3c 2s 7h'), pot: 90, toCall: 30, stack: 300, bigBlind: 2,
+    inPosition: true, mix: false, seed: 7, iterations: 6000, heroActions: { pre: 'raise' },
+    opponents: [{ name: 'A', tally: T2, actions: { pre: 'call', flop: 'call', turn: 'call', river: 'bet' }, committed: 30, stack: 270 }] }, extra));
+  const tp = river('As Qc'), tpOff = river('As Qc', { raisedFold: false });
+  assert.strictEqual(tpOff.best.kind, 'raise');
+  assert.strictEqual(tp.best.kind, 'call');
+  assert.ok(tp.raisedFold.on && tp.raisedFold.eq >= E.RAISED_FOLD.guard, JSON.stringify(tp.raisedFold));
+  assert.notStrictEqual(river('Qs Qc').best.kind, 'call');
+  const air = river('Js Tc'), airOff = river('Js Tc', { raisedFold: false });
+  assert.strictEqual(air.raisedFold.on, false);
+  assert.deepStrictEqual(air.ranked.map((x) => [x.kind, x.amount, x.ev]), airOff.ranked.map((x) => [x.kind, x.amount, x.ev]), 'behind the range: the old answers');
+});
+
 test('betRecent (v1.8.45): chances to bet after the flop kept per player, the same from stored hands; the offset', () => {
   // Live tracker and stored hands agree (tagBetRecent): the same chances, in order, with the read's P(bet).
   const live = new T({ players: {} });
@@ -1838,14 +1888,15 @@ test('short raises (v1.8.48): an all-in a few chips over the call is worth the c
     opponents: [{ name: 'A', tally: T2, actions: { pre: 'call', flop: 'bet' }, committed: 235, bet: 223, stack: left }] }, extra));
   const ev = (r, k) => r.ranked.find((x) => x.kind === k).ev;
   for (const h of ['Ad 2s', 'Qs Jd', '7h 7d']) {
-    const on = spot(h, 2), off = spot(h, 2, { shortRaise: false });
+    // RAISED_FOLD (v1.8.64) also reads the bettor's answer at the price, so the old rule is checked with it off.
+    const on = spot(h, 2), off = spot(h, 2, { shortRaise: false, raisedFold: false });
     const fair = ev(on, 'call') + 2 * (2 * on.equity.share - 1);
     assert.ok(Math.abs(ev(on, 'allin') - fair) < 0.5, `${h}: all-in ${ev(on, 'allin')} vs call + 2 chips ${fair}`);
     assert.ok(ev(off, 'allin') - fair > 3, `${h}: the old rule overvalued it (${ev(off, 'allin')} vs ${fair})`);
     assert.strictEqual(ev(off, 'call'), ev(on, 'call'));
   }
   // Under half the equity the 2 chips lose: the old rule shoved Ad2s there, now it calls.
-  assert.strictEqual(spot('Ad 2s', 2, { shortRaise: false }).best.kind, 'allin');
+  assert.strictEqual(spot('Ad 2s', 2, { shortRaise: false, raisedFold: false }).best.kind, 'allin');
   assert.strictEqual(spot('Ad 2s', 2).best.kind, 'call');
   // A real raise (the opponent has chips behind) is untouched, after the flop and preflop.
   const deep = spot('Qs Jd', 200, { stack: 400 }), deepOff = spot('Qs Jd', 200, { stack: 400, shortRaise: false });
@@ -3954,6 +4005,9 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
   const raw = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s 2d'), pot: 60, toCall: 20, stack: 260, bigBlind: 2, inPosition: true,
     heroActions: { pre: 'raise', flop: 'bet', turn: 'check' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late', mix: false, seed: 7, iterations: 4000,
+    // RAISED_FOLD (v1.8.64) off: it reads his answer to hero's raise at its price, which makes the nines' thin raise below
+    // a call by itself; this test is about part 3's own folds-only rule on main's raise.
+    raisedFold: false,
     opponents: [Object.assign({ name: 'M', tally: Object.assign({}, T2, { rvBets: list }), actions: { pre: 'call', flop: 'call', turn: 'check', river: 'bet' }, sizes: { river: 0.5 }, position: 'blinds', committed: 40, bet: 20, stack: 260, profile: 'mark' }, opp)] }, extra));
   // Part 3 alone: `spot` switches it off unless `extra` says otherwise, and part 2 off throughout (its own test above).
   const OFF = { markMode: { checkedTo: false, riverBets: false } }, ON = { markMode: { checkedTo: false, riverBets: true } };

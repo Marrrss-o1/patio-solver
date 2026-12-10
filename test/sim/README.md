@@ -556,7 +556,9 @@ bots, seed and block size), so a third arm can be added later without replaying 
      (`openShift`, log-odds on the bet rate). Three passes, then `sizeSt` [0.5, 0.45, 0.55]: he bets bigger than the base
      bot on the flop and turn.
   `--diag` decision records end with what a Mark mode part did on that decision (the result's `markMode.used`, e.g.
-  `{"checkedTo":{"rate":0.31,"read":0.44,"n":63}}`), only where a part shaped the advice (9 Dec, part 2).
+  `{"checkedTo":{"rate":0.31,"read":0.44,"n":63}}`), only where a part shaped the advice (9 Dec, part 2). Where hero
+  could raise a bettor after the flop, index 11 is the result's `raisedFold` (RAISED_FOLD, 10 Dec: `{ odds, on, eq?,
+  capped?, leans? }`; index 10 is null then without Mark mode).
   Parts 1 to 3 are on by default since v1.8.61, so an A/B of one part names it in both arms (the part's run then was B
   `{"markMode":{"checkedTo":true}}` against main; now the arm without it is `{"markMode":{"checkedTo":false}}`), and a
   new part is run with the others as they are in main.
