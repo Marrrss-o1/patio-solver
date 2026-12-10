@@ -105,11 +105,20 @@ function foldAbs(d, shift) {
 // preflop: cs = the continuing share's shift, m = the re-raise multiplier (bots.js facing a raise)
 function pfCont(d, cs) { const cont = cs ? clamp(d.cont + cs, 0.02, 0.97) : d.cont; return { cont, pCont: sig((cont - d.pct) / d.w) }; }
 function pfFold(d, cs) { return 1 - pfCont(d, cs).pCont; }
+// v17r: a bot with pfRaiseW (rw) or pfTrap (trap) re-raises as bots.js does (dump lines carry both; RR_DEF fills them
+// in for older dumps of bots that have them, e.g. --rr-def '{"rw":0.06,"trap":0.5}')
+const RR_DEF = opt('rr-def', null) ? JSON.parse(opt('rr-def', null)) : {};
+let BOTS = null;
 function rrWith(d, m, cs) {
   const { cont, pCont } = pfCont(d, cs || 0);
   const tb = clamp(d.tb0 * m, 0.003, cont);
   const tbN = d.J > 0 ? Math.max(0.003, tb - d.J) : tb;
-  return Math.min(pCont, sig((tbN - d.pct) / (d.w * 0.7)));
+  let pRR = Math.min(pCont, sig((tbN - d.pct) / (d.w * 0.7)));
+  const rw = d.rw != null ? d.rw : RR_DEF.rw, trap = d.trap != null ? d.trap : RR_DEF.trap;
+  if (rw > 0 || trap > 0) BOTS = BOTS || require(path.join(ROOT, 'test/sim/bots.js'));
+  if (rw > 0) pRR = Math.min(pCont, sig((BOTS.softCut(tbN, cont, d.w, 0.7 * rw, 0.7 * d.w) - d.pct) / (0.7 * rw)));
+  if (trap > 0) pRR = Math.min(pCont, (1 - trap) * pRR + trap * Math.min(1, BOTS.softShare(tbN, cont, d.w, 0.7 * d.w) / Math.max(1e-6, BOTS.softShare(1, cont, d.w))) * pCont);
+  return pRR;
 }
 const pbOf = (d) => (d.pb != null ? d.pb : PB(d.toBB));
 function cellOf(d) {

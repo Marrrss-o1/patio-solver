@@ -372,6 +372,25 @@ const HOME_DEFAULT = {
   // weak hands (under 0.4) 2 times in 74 at a showdown where his read said 0.16; the plain Mark bot's 0.15-0.20 (read
   // 0.17), since its bets barely depend on strength (betw 0.3).
   bigWeak: null,
+  // v17r (10 Dec): sbPlay { hu | mw: [play, raise] }: in the small blind with nobody raised yet (heads-up the small blind
+  // is the button and acts first), the bot plays (completes or raises) its top `play` share of hands and raises its top
+  // `raise` share, in place of VPIP and PFR. The friends since 21 Nov play 0.87 of their small blinds 3+ handed
+  // (complete 0.66, raise 0.21, n 547) and 0.80 heads-up (n 300), where the bots played their VPIP (about 0.6). Null keeps
+  // the old rule (bit-identical).
+  sbPlay: null,
+  // v17r (10 Dec): pfRaiseW: how soft the line between raising and limping (or calling) is, in shares of all hands (the
+  // usual edge is 0.04). Unraised the bot raises with probability sigmoid((c - pct) / pfRaiseW), capped by its playing
+  // share, and facing one raise re-raises with sigmoid((c' - pct) / (0.7 pfRaiseW)), capped by its continuing share, with
+  // c and c' set so that the raise and re-raise shares don't move. A wide edge makes strong hands limp and call some of
+  // the time and weaker ones raise. Shown hands since 21 Nov (unraised, hands played): the most aggressive regular raised
+  // 0.96 of his top 3% and 0.36 of his bottom 40%; the passive ones 1 of 47 (PFR 0.02) and 6 of 60 (0.03) with no lean to
+  // their strong hands, where the bots raised exactly their top PFR share. Null keeps the old rule (bit-identical).
+  pfRaiseW: null,
+  // v17r: pfTrap t: a share t of those raises (and re-raises) is drawn from the whole playing (continuing) range instead,
+  // so every hand played raises at least t x PFR / VPIP of the time and the strongest at most 1 - t + t x PFR / VPIP;
+  // the shares don't move. Fitted with pfRaiseW on the shows: the group's best is t 0.5 with an edge of 0.06
+  // (-701.9 nats over 1,432 shown choices, against -865.8 for the edge alone and -1,255 for the old rule).
+  pfTrap: null,
 };
 // BOT_DUMP=<file>: one JSON line per bot answer to a first bet after the flop and per answer to a preflop raise, with
 // what decided it, so the v14 shifts can be fitted offline (test/sim/fit-v14.js).
@@ -385,6 +404,31 @@ const SIZES = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.5];
 const SIZES_WIDE = [0.08, 0.12, 0.18, 0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2];
 
 const STREET_OF = { 3: 'flop', 4: 'turn', 5: 'river' };
+// v17r pfRaiseW: the cut c at which sigmoid((c - p) / ws), capped by the playing share sigmoid((play - p) / w), raises as
+// many hands as the old rule (cut r, edge wOld, default w, same cap) does (p uniform on 0-1; 400-point grid, bisection), memoised.
+const SOFT_CUT = new Map();
+function softCut(r, play, w, ws, wOld) {
+  wOld = wOld || w;
+  const key = r.toFixed(4) + '|' + play.toFixed(4) + '|' + w + '|' + ws + '|' + wOld;
+  let c = SOFT_CUT.get(key);
+  if (c !== undefined) return c;
+  const share = (x, e) => { let s = 0; for (let i = 0; i < 400; i++) { const p = (i + 0.5) / 400; s += Math.min(sig((x - p) / e), sig((play - p) / w)); } return s / 400; };
+  const target = share(r, wOld);
+  let lo = -4, hi = 2;
+  for (let it = 0; it < 50; it++) { const m = (lo + hi) / 2; if (share(m, ws) < target) lo = m; else hi = m; }
+  c = (lo + hi) / 2;
+  SOFT_CUT.set(key, c);
+  return c;
+}
+// The old rule's raise share (cut r, edge wOld, capped by the playing share) over all hands, memoised (v17r pfTrap).
+const SOFT_SHARE = new Map();
+function softShare(r, play, w, wOld) {
+  wOld = wOld || w;
+  const key = r.toFixed(4) + '|' + play.toFixed(4) + '|' + w + '|' + wOld;
+  let v = SOFT_SHARE.get(key);
+  if (v === undefined) { v = 0; for (let i = 0; i < 400; i++) { const p = (i + 0.5) / 400; v += Math.min(sig((r - p) / wOld), sig((play - p) / w)); } v /= 400; SOFT_SHARE.set(key, v); }
+  return v;
+}
 function homeBot(params) {
   const P = Object.assign({}, HOME_DEFAULT, params || {});
   const posMul = { early: 0.85, late: 1.15, blinds: 1.0 };
@@ -400,8 +444,12 @@ function homeBot(params) {
         const w = 0.04;
         if (v.raises === 0) {
           // First in or over limpers: raise, limp/check, or fold.
-          const pR = sig((P.pfr * pm - pct) / w);
-          const pPlay = Math.max(pR, sig((Math.min(0.97, P.vpip * pm) - pct) / w));
+          const sbRow = P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null;
+          const rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
+          let pR = sig((rTop - pct) / w);
+          const pPlay = Math.max(pR, sig((playTop - pct) / w));
+          if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
+          if (P.pfTrap > 0) pR = (1 - P.pfTrap) * pR + P.pfTrap * Math.min(1, softShare(rTop, playTop, w) / Math.max(1e-6, softShare(1, playTop, w))) * pPlay;
           const out = [];
           const open = Math.max(2, P.openBB) * bb + bb * v.limpers;
           // Open sizes spread around their usual size.
@@ -462,8 +510,10 @@ function homeBot(params) {
         // rrStick (off by default): re-raisers keep calling bigger raises (the cliff above would have them folding about
         // 60% to a 4-bet to 60bb; the friends who had re-raised folded 1 of 9 above 30bb).
         if (P.rrStick > 0 && v.seq.pre.includes('3bet')) pCont = Math.max(pCont, P.rrStick);
-        const pRR = Math.min(pCont, sig((tbN - pct) / (w * 0.7)));
-        if (BOT_DUMP && v.real && v.raises === 1) dump({ pf: 1, hero: vsHero ? 1 : 0, toBB: raiseBB, pb, limpers: v.limpers, pct, w, pCont, tb0: P.threeBet * hrr, cont, J, n: v.n, tag: P.tag || undefined });
+        let pRR = Math.min(pCont, sig((tbN - pct) / (w * 0.7)));
+        if (P.pfRaiseW > 0 && v.raises === 1 && !(P.rrStick > 0)) pRR = Math.min(pCont, sig((softCut(tbN, cont, w, 0.7 * P.pfRaiseW, 0.7 * w) - pct) / (0.7 * P.pfRaiseW)));
+        if (P.pfTrap > 0 && v.raises === 1 && !(P.rrStick > 0)) pRR = Math.min(pCont, (1 - P.pfTrap) * pRR + P.pfTrap * Math.min(1, softShare(tbN, cont, w, 0.7 * w) / Math.max(1e-6, softShare(1, cont, w))) * pCont);
+        if (BOT_DUMP && v.real && v.raises === 1) dump({ pf: 1, hero: vsHero ? 1 : 0, toBB: raiseBB, pb, limpers: v.limpers, pct, w, pCont, tb0: P.threeBet * hrr, cont, J, n: v.n, rw: P.pfRaiseW > 0 && !(P.rrStick > 0) ? P.pfRaiseW : undefined, trap: P.pfTrap > 0 && !(P.rrStick > 0) ? P.pfTrap : undefined, tag: P.tag || undefined });
         const out = [];
         if (v.raises < 8) {
           const minTo = v.cur + v.lastRaise;
@@ -693,4 +743,4 @@ function makeBot(spec, profiles) {
   throw new Error('unknown bot ' + spec);
 }
 
-module.exports = { LEGACY, HOME_DEFAULT, legacyBot, baseline, homeBot, makeBot, pfStrength, pfPct, post, boardTable, rangeQuantiles, cidx, NC, CA, CB, spotOf, openLine, SPOTS };
+module.exports = { softCut, softShare, LEGACY, HOME_DEFAULT, legacyBot, baseline, homeBot, makeBot, pfStrength, pfPct, post, boardTable, rangeQuantiles, cidx, NC, CA, CB, spotOf, openLine, SPOTS };
