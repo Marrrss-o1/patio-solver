@@ -1472,8 +1472,10 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     range). Log replay: everyone folding to his raises read 0.197 -> 0.388, done 0.418 (log-likelihood -134.5 -> -113.2);
     87 of 1,107 picks change, all raises taken away (flop raise -> call 44, smaller 25, turn and river raise -> call 18).
     Simulator (v18r with the table's stacks, live budget; rule set before the runs: on only above +1 SE): -18.5 ± 5.4
-    bb/100 over 6,050 deals (heads-up -25.5 ± 6.4), all of it strong hands whose flop and turn raises became calls
-    (0.7+ equity -10.0 ± 2.5 of it); the remaining chunks were cancelled. The logs say the same: what came back at his
+    bb/100 over the first 6,050 deals, when the chunks not yet started were cancelled; with every chunk that ran
+    -14.9 ± 4.3 over 10,100 (heads-up -22.9 ± 5.1, 3-handed -0.2 ± 12.2, 4-handed +8.0 ± 10.4). Its own spots
+    -8.5 ± 3.4, nearly all strong hands whose raises became calls (0.7+ equity -9.9 ± 1.9; turn and river raises, the
+    turn solver's -5.2 ± 1.4 of it). The logs say the same: what came back at his
     157 logged raises was -1.7 ± 4.2bb against main's EV and +6.4 ± 4.2 against the fix's (8bb lower, 12bb on 0.7+
     equity). So the friends do fold more to his raises than read, but the read's raise EVs are right: the hands that
     really continue are weaker than the top of the betting range. Check what came back against each arm's EV, not only
