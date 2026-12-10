@@ -22,7 +22,7 @@ function slim(r) {
         stats: {
           hands: o.stats.hands, vpip: o.stats.vpip, pfr: o.stats.pfr, af: o.stats.af, foldToBet: o.stats.foldToBet, confidence: o.stats.confidence,
           // The per-player reads the hand log keeps (tracker noteAdvice), as the extension's slim passes them (v1.8.45).
-          exploitWeight: o.stats.exploitWeight, accuracy: o.stats.accuracy, strengthBias: o.stats.strengthBias, callBig: o.stats.callBig,
+          exploitWeight: o.stats.exploitWeight, accuracy: o.stats.accuracy, strengthBias: o.stats.strengthBias, callBig: o.stats.callBig, sbPlay: o.stats.sbPlay,
           tiltAgg: o.stats.tiltAgg, tiltPas: o.stats.tiltPas, tiltHero: o.stats.tiltHero, mwBet: o.stats.mwBet,
           tiltCheckBet: o.stats.tiltCheckBet ? { tilt: o.stats.tiltCheckBet.tilt, n: o.stats.tiltCheckBet.n } : undefined,
           predAccuracy: o.stats.predAccuracy || undefined, rangeNoise: o.stats.rangeNoise, certainty: o.stats.certainty,
@@ -1222,7 +1222,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -1236,6 +1236,8 @@ function slim(r) {
       if (!d.prTagged) { tracker.tagPfRecent(hands); d.prTagged = 1; }
       if (!d.ctTagged) { tracker.tagChkTo(hands); d.ctTagged = 1; }
       if (!d.rvTagged) { tracker.tagRvBets(hands); d.rvTagged = 1; }
+      if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
+      if (!d.sbTagged) { tracker.tagSbPlay(hands); d.sbTagged = 1; }
       saveDb(true);
     });
   }

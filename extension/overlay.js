@@ -979,7 +979,9 @@
     // Each hand's preflop (tally.pfRecent, v1.8.48) from hands stored before: once.
     // Chances to bet after hero's check heads-up (tally.chkTo, v1.8.58, Mark mode's part 2) from hands stored before: once.
     // Shown river first bets (tally.rvBets, v1.8.59, Mark mode's part 3) from hands stored before: once.
-    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged) {
+    // The bet in big blinds on stored first answers to hero's multiway bets (tally.mwFolds `b`, v1.8.64) and the small
+    // blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored before: once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;
         if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
@@ -991,6 +993,8 @@
         if (!t.db.prTagged) { t.tagPfRecent(hands); t.db.prTagged = 1; }
         if (!t.db.ctTagged) { t.tagChkTo(hands); t.db.ctTagged = 1; }
         if (!t.db.rvTagged) { t.tagRvBets(hands); t.db.rvTagged = 1; }
+        if (!t.db.mcTagged) { t.tagMwChips(hands); t.db.mcTagged = 1; }
+        if (!t.db.sbTagged) { t.tagSbPlay(hands); t.db.sbTagged = 1; }
         saveDb();
       });
     }

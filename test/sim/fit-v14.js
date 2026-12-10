@@ -68,6 +68,8 @@ function realTargets(hands, sizes) {
         const key = x.hero ? (x.st === 'river' ? `abs.${b}` : `hero.${hu}.${b}`) : `others.${hu}.${b}`;
         // --first-k (v17): hero's flop and turn bets into 2+ players, first answers (nobody has stayed yet) by opponents
         const fk = x.hero && x.st !== 'river' && live >= 3 ? `first.k${live >= 4 ? 3 : 2}.${b}` : null;
+        // --first-kc (v18): the same by the bet in big blinds (bots.js bbBucket: under 8, 8-25, 25+)
+        const fkc = fk ? `${fk}.c${x.amt / bb < 8 ? 0 : x.amt / bb < 25 ? 1 : 2}` : null;
         let stayed = false;
         for (let j = i + 1; j < log.length && log[j].st === x.st; j++) {
           const y = log[j];
@@ -75,7 +77,7 @@ function realTargets(hands, sizes) {
           if (y.hero) continue;
           if (!['fold', 'call'].includes(y.act) && !isRaise(y.act)) continue;
           add(key, y.act === 'fold');
-          if (fk && !stayed) add(fk, y.act === 'fold');
+          if (fk && !stayed) { add(fk, y.act === 'fold'); add(fkc, y.act === 'fold'); }
           if (y.act !== 'fold') stayed = true;
           if (isRaise(y.act)) break;
         }
@@ -200,6 +202,47 @@ function fitFirstK(dumps, T, K, minN) {
       `  (later answers, unshifted: bots ${later.length ? mean(later, (d) => foldWith(d, 0)).toFixed(3) : '-'} (${later.length}))`);
   }
   return { fit, rows };
+}
+
+// --first-kc (v18, 10 Dec): cutFirstK refitted and cutFirstKC { '2' | '3': [size][bet in bb: <8, 8-25, 25+] } on top, from
+// dumps of bots without either (plain v16r). Two levels, each shrunk by --k (10) answers: the size cell (k, size) as
+// --first-k does, toward the bots' own share; then each chip cell toward the bots' share with the size cell's shift, so a
+// chip cell with few real answers keeps the size cell's habit. A chip cell with under 30 bot answers or under --min-c (3)
+// real ones is left at the size cell's shift.
+function fitFirstKC(dumps, T, K, minN, minC) {
+  const cells = {};
+  for (const D of dumps) {
+    for (const ln of fs.readFileSync(D.dump, 'utf8').trim().split('\n')) {
+      const d = JSON.parse(ln);
+      if (d.pf || !d.hero || d.hu || d.abs || !(d.st === 3 || d.st === 4) || d.k == null || !d.fa || d.rz) continue;
+      (cells[`k${d.k >= 3 ? 3 : 2}.${d.b}`] || (cells[`k${d.k >= 3 ? 3 : 2}.${d.b}`] = [])).push(d);
+    }
+  }
+  const fit = { 2: [0, 0, 0], 3: [0, 0, 0] }, fitC = { 2: [[0, 0, 0], [0, 0, 0], [0, 0, 0]], 3: [[0, 0, 0], [0, 0, 0], [0, 0, 0]] }, rows = [];
+  const mean = (arr, f) => arr.reduce((a, d) => a + f(d), 0) / Math.max(1, arr.length);
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  for (const kk of [2, 3]) for (let b = 0; b < 3; b++) {
+    const key = `first.k${kk}.${b}`, arr = cells[`k${kk}.${b}`] || [], t = T[key] || { n: 0, k: 0 };
+    let s0 = 0;
+    if (t.n >= minN && arr.length >= 30) {
+      const before = mean(arr, (d) => foldWith(d, 0));
+      const target = (t.k + K * before) / (t.n + K);
+      s0 = r3(solve((c) => mean(arr, (d) => foldWith(d, c)), target, -1.5, 1.5));
+      rows.push(`${key.padEnd(12)} real ${(t.k / t.n).toFixed(3)} (${t.n}), target ${target.toFixed(3)}  bots ${before.toFixed(3)} (${arr.length}) -> ${mean(arr, (d) => foldWith(d, s0)).toFixed(3)}  shift ${s0 >= 0 ? '+' : ''}${s0}`);
+    } else rows.push(`${key.padEnd(12)} real ${t.k}/${t.n}, ${arr.length} bot answers: too few, left at 0`);
+    fit[kk][b] = s0;
+    for (let c = 0; c < 3; c++) {
+      const kc = `${key}.c${c}`, ac = arr.filter((d) => d.bbB === c), tc = T[kc] || { n: 0, k: 0 };
+      const lab = `  ${['<8bb', '8-25bb', '25+bb'][c]}`.padEnd(10);
+      if (ac.length < 30 || tc.n < minC) { rows.push(`${lab} real ${tc.k}/${tc.n}, ${ac.length} bot answers: kept at the size cell`); continue; }
+      const before = mean(ac, (d) => foldWith(d, s0));
+      const target = (tc.k + K * before) / (tc.n + K);
+      const dlt = r3(solve((x) => mean(ac, (d) => foldWith(d, s0 + x)), target, -1.5, 1.5));
+      fitC[kk][b][c] = dlt;
+      rows.push(`${lab} real ${(tc.k / tc.n).toFixed(3)} (${tc.n}), target ${target.toFixed(3)}  bots ${mean(ac, (d) => foldWith(d, 0)).toFixed(3)} -> ${before.toFixed(3)} with the size shift -> ${mean(ac, (d) => foldWith(d, s0 + dlt)).toFixed(3)} (${ac.length})  extra ${dlt >= 0 ? '+' : ''}${dlt}`);
+    }
+  }
+  return { fit, fitC, rows };
 }
 
 // --mark --who A,B,C --tag '*' --profile '*' (v17r): the same cells pooled over several players' answers and every
@@ -436,6 +479,13 @@ if (require.main === module && args.includes('--mark')) {
     console.log(JSON.stringify({ cutShift: P.cutShift, riverAbsBB: P.riverAbsBB, pfContShift: P.pfContShift, heroRR: P.heroRR, openShift: P.openShift, heroRaiseCut: P.heroRaiseCut, pfOthers: P.pfOthers, othersRaiseCut: P.othersRaiseCut }));
     console.log('wrote ' + out);
   }
+} else if (require.main === module && args.includes('--first-kc')) {
+  const dumps = list('dump').map((s) => { const [n, d] = s.split(':'); return { n: +n, dump: d }; });
+  const real = loadHands(list('real'), { quiet: true });
+  const T = realTargets(real, [3, 4, 5, 6, 7, 8, 9]);
+  const { fit, fitC, rows } = fitFirstKC(dumps, T, +opt('k', 10), +opt('min', 10), +opt('min-c', 3));
+  console.log(rows.join('\n'));
+  console.log(JSON.stringify({ cutFirstK: fit, cutFirstKC: fitC }));
 } else if (require.main === module && args.includes('--first-k')) {
   const dumps = list('dump').map((s) => { const [n, d] = s.split(':'); return { n: +n, dump: d }; });
   const real = loadHands(list('real'), { quiet: true });

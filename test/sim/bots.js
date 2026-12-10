@@ -344,6 +344,12 @@ const HOME_DEFAULT = {
   // into two players (n 54) and 0.95 into three or more (n 20); cutShift's one multiway row pools both (MW_BET_SLOPE,
   // engine.js). Fitted by test/sim/fit-v14.js --first-k.
   cutFirstK: null,
+  // 10 Dec (MW_BET_SLOPE.chip's habit bots): cutFirstKC { '2' | '3': [size bucket][bet in bb: under 8, 8-25, 25+] }, on
+  // top of cutFirstK, the same first answers by the bet's size in chips. The friends fold more to big bets mostly when
+  // they cost them a lot: first answers to Marwin's 85%+ bets into 3+ players fold 0.64 under 8bb (n 14), 0.91 at 8-25bb
+  // (11), 6 of 6 above; into two 0.53 / 0.73 / 0.67 (32 / 30 / 12) (all logs to 10 Dec; MW_BET_SLOPE.chip, engine.js).
+  // Fitted by fit-v14.js --first-kc. Off in every profile in this repo.
+  cutFirstKC: null,
   // v16 (11 Nov): sizeSt [flop, turn, river] moves the bet-size target (log of the pot share) by street. The friends'
   // first bets after the flop by others than Marwin, all logs to 10 Nov, against v15r bots at the same pot (in big
   // blinds): flop +0.05, turn -0.04, river +0.33 (n 285; after calling the turn +0.45, n 51) in log size, so the bots'
@@ -705,6 +711,10 @@ function homeBot(params) {
       if (P.cutFirstK && firstAns && byHero && !huAtBet && (v.street === 3 || v.street === 4)) {
         const row = P.cutFirstK[kAtBet >= 3 ? '3' : '2'];
         if (row) tc += row[bkt] || 0;
+      }
+      if (P.cutFirstKC && firstAns && byHero && !huAtBet && (v.street === 3 || v.street === 4) && bkt >= 0) {
+        const row = P.cutFirstKC[kAtBet >= 3 ? '3' : '2'];
+        if (row && row[bkt]) tc += row[bkt][bbBucket(v.cur / bb)] || 0;
       }
       const wcEff = P.wc * (hpNow ? P.hpWc : 1);
       let pCont = sig((hpC - tc) / wcEff);

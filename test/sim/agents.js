@@ -48,9 +48,15 @@ function solverAgent(opts = {}) {
   const pool = () => (typeof tracker.poolTally === 'function' ? tracker.poolTally() : undefined);
   // The variant's tilt fit (input.tiltFit) for the tilted range a show is scored on, so an A/B of it scores like each side.
   const tfOpt = opts.solver && opts.solver.tiltFit;
-  const scoreCtx = tfOpt !== undefined && typeof E.tiltFitScale === 'function' ? { tiltFit: E.tiltFitScale(tfOpt) } : undefined;
+  let scoreCtx = tfOpt !== undefined && typeof E.tiltFitScale === 'function' ? { tiltFit: E.tiltFitScale(tfOpt) } : undefined;
+  // And its preflop call widths (input.callWidth, CALL_WIDTH), which the shows' ranges start from.
+  const cwOpt = opts.solver && opts.solver.callWidth;
+  if (cwOpt !== undefined) scoreCtx = Object.assign({}, scoreCtx || {}, { callWidth: cwOpt });
+  // And its raise read's link to preflop aggression (input.raiseLink, RAISE_LINK), which raise lines' ranges use.
+  const rlOpt = opts.solver && opts.solver.raiseLink;
+  if (rlOpt !== undefined) scoreCtx = Object.assign({}, scoreCtx || {}, { raiseLink: rlOpt });
   tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool(), scoreCtx);
-  if (typeof E.makePredictor === 'function') { tracker.predictor = E.makePredictor(() => style, pool); tracker.fitVersion = E.FIT_VERSION; }
+  if (typeof E.makePredictor === 'function') { tracker.predictor = E.makePredictor(() => style, pool, rlOpt !== undefined ? { raiseLink: rlOpt } : undefined); tracker.fitVersion = E.FIT_VERSION; }
   tracker.rawKeep = 0;
   const fallback = bots.baseline();
   const stats = { decisions: 0, errors: 0, ms: 0, solved: {} };
