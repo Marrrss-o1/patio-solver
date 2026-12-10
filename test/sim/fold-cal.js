@@ -9,6 +9,7 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
+const E0 = require('../../src/engine.js'), PF_RANK = {}; E0.PREFLOP_ORDER.forEach((nm, i) => { PF_RANK[nm] = i; });
 const { Worker, isMainThread, workerData, parentPort } = require('worker_threads');
 const ROOT = process.env.PATIO_ROOT || path.join(__dirname, '..', '..');
 if (isMainThread) process.chdir(ROOT);
@@ -52,6 +53,23 @@ A.solverAgent = (opts) => {
   };
   let userHook = null;
   const hook = (v, input, res) => {
+    // Env PFREADS=<file>: at hero's preflop decisions, each opponent's preflop read as the solver saw it (computeStats),
+    // one JSON line each, for comparing the bots' reads with the friends' (the EV gap, v18r).
+    if (process.env.PFREADS && v.street === 0) {
+      fs.appendFileSync(process.env.PFREADS, JSON.stringify({ cards: (input.hero || []).map(E0.cardToString), toCall: input.toCall, pot: input.pot, bb: input.bigBlind, ev: res.best ? res.best.ev : null,
+        kind: res.best ? res.best.kind : null, opps: (res.opponents || []).map((q, i) => { const s = q.stats || {}, o = input.opponents[i] || {};
+          return { a: o.actions && o.actions.pre, vpip: s.vpip, pfr: s.pfr, tb: s.threeBet, f3: s.foldTo3bet, fb: s.fourBet, cb: s.callBig, h: s.hands }; }) }) + '\n');
+    }
+    // Env PFINPUTS=<file>: the whole solver input where hero, with a top-25 hand (PREFLOP_ORDER), faces exactly one raise.
+    if (process.env.PFINPUTS && v.street === 0 && input.hero) {
+      const pre = input.opponents.map((o) => (o.actions && o.actions.pre) || '');
+      const R = 'AKQJT98765432', [c0, c1] = input.hero.map(E0.cardToString), a = c0[0], b = c1[0], i0 = R.indexOf(a), i1 = R.indexOf(b);
+      const cls = a === b ? a + b : (i0 < i1 ? a + b : b + a) + (c0[1] === c1[1] ? 's' : 'o');
+      const rk = PF_RANK[cls];
+      if (rk < 25 && pre.filter((x) => /raise|allin/.test(x)).length === 1 && !pre.some((x) => /bet/.test(x))) {
+        fs.appendFileSync(process.env.PFINPUTS, JSON.stringify({ cls, rk, ev: res.best ? res.best.ev : null, kind: res.best ? res.best.kind : null, input }) + '\n');
+      }
+    }
     // The advice goes into the hand log as the panel writes it (text, EV, options), so the entries carry `advice` with
     // `did` / `followed` for the log tools (table-check.js's TD rows).
     if (res.best) {
