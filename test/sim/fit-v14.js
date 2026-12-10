@@ -373,6 +373,8 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     if (before * Math.max(tt.n, gn.n) < 5 && Math.max(tt.k, gn.k) < 5) { rows.push(`${key.padEnd(22)} real ${tt.k}/${tt.n}, bot ${before.toFixed(3)}: too few expected, left alone`); continue; }
     const target = (tt.k + K * (gs != null ? gs : before)) / (tt.n + K);
     const m = solve((x) => mean(arr, (d) => rrWith(d, x, cs(d))), target, 0.02, 3);
+    // a bot whose re-raises barely move with the multiplier (a tiny threeBet at the 0.003 floor) is left alone
+    if (Math.abs(mean(arr, (d) => rrWith(d, m, cs(d))) - before) < 0.002 && Math.abs(target - before) > 0.002) { rows.push(`${key.padEnd(22)} real ${tt.k}/${tt.n}, bot ${before.toFixed(3)}, target ${target.toFixed(3)}: the multiplier can't reach it, left alone`); continue; }
     fit[rk][key] = Math.round(m * 1000) / 1000;
     rows.push(`${key.padEnd(22)} real ${tt.n ? (tt.k / tt.n).toFixed(3) : '  -  '} (${tt.n})  target ${target.toFixed(3)}  bot ${before.toFixed(3)} -> ${mean(arr, (d) => rrWith(d, m, cs(d))).toFixed(3)}  ${rk === 'rr' ? 'heroRR' : 'pfOthers.rr'} x${fit[rk][key]}`);
   }
