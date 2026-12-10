@@ -159,7 +159,17 @@ function lineup(cfg, block) {
     // --mark: Mark's profile sits in its own seat (home:<id> in the list), never in the friends' rotation too.
     const ids = Object.keys(cfg.profiles).filter((id) => id !== 'pool' && id !== 'hero' && id !== cfg.mark);
     if (!ids.length) return Array.from({ length: k }, () => 'home');
-    const order = ids.map((id, i) => [keyed(cfg.seed, block, i, 5150), id]).sort((x, y) => x[0] - y[0]).map((x) => 'home:' + x[1]);
+    // v17r: profiles with `seatWeight` ({ '2' | '3' | '4' | '5': w }, 5 = 5 or more, or one number) sit in proportion to
+    // it (a weighted draw without replacement: each seat's key is an exponential race, -ln(u) / w), so a block's lineup
+    // follows how often each regular played at that table size. Without seatWeight every regular is equally likely.
+    const swOf = (id) => { const w = cfg.profiles[id].seatWeight; return w == null ? null : typeof w === 'number' ? w : (w[String(Math.min(5, cfg.n))] || 0); };
+    const weighted = ids.some((id) => cfg.profiles[id].seatWeight != null);
+    const order = ids.map((id, i) => {
+      const u = keyed(cfg.seed, block, i, 5150);
+      if (!weighted) return [u, id];
+      const w = swOf(id) || 0;
+      return [w > 0 ? -Math.log(Math.max(1e-12, u)) / w : Infinity, id];
+    }).sort((x, y) => x[0] - y[0]).map((x) => 'home:' + x[1]);
     return Array.from({ length: k }, (_, i) => order[i % order.length]);
   }
   if (s.includes(',')) {
