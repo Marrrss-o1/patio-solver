@@ -6,8 +6,9 @@ for measuring changes (those two still work and are left as they were).
 
 ```
 node test/sim/run.js --hands 2000 --players 4 --bots friends                  # solver vs bots fitted to Marwin's friends
-BOTPROFILES=test/sim/profiles-v17r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
-     --a-ref main --b-ref my-branch                                           # the main check: the regulars, live budget
+BOTPROFILES=test/sim/profiles-v18r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
+     --stack-mix real --a-ref main --b-ref my-branch                          # the main check: the regulars at the table's
+                                                                              # stacks, live budget
 node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
      --a-ref main --b-ref my-branch                                           # the same, with the budget Marwin plays
 node test/sim/run.js --hands 2000 --players 2 --bots maniac --stack 100 \
@@ -471,6 +472,70 @@ bots, seed and block size), so a third arm can be added later without replaying 
   v17r is the main check for solver changes from 10 Dec; v16r is the second look. Files:
   /mnt/project-files/patio-solver/sims/2026-12-10-v17r/ (tc/: the table checks of v16r and the last two passes; the
   profiles of each pass; each regular's fit rows in tc/d/), scripts above.
+* v18r (10 Dec night; `BOTPROFILES=test/sim/profiles-v18r.json`, played with `--stack-mix real`): v17r plus how the
+  friends answer re-raises and big raises before the flop and how big they open by depth. Built to close the gap v17r left
+  in hero's own rows: the advised EV at hero's first decision 0.96 bb a hand against the bots and 0.65 at the table, hero's
+  result 2.26 against 0.85 ± 0.60, the TD of his preflop raises +4.72 against +2.98.
+  Where that gap came from (every logged first decision since 21 Nov re-solved with the current engine at the live budget
+  on frozen reads, 1,813 hands, against the simulated first decisions, table sizes weighted as at the table; scripts in
+  /mnt/project-files/patio-solver/scripts/2026-12-10-research/evgap/, decomp2.js): 0.751 at the table against 0.980 on
+  v17r (0.184 of the 0.229 is the EVs, the rest which hands were dealt), most of it premium hands (AA-88, AKs, AQs: 8.1 ±
+  0.7bb a hand at the table, 11.2 against the bots). Two things, and the reads are neither (swapping the friends' real
+  reads into simulated premium spots, and the bots' into real ones, moved the EVs by under 1bb):
+  1. Depth. run.js deals 150bb to every seat; Marwin's effective stacks since 21 Nov run 41 / 112 / 209bb (10th / 50th /
+     90th percentile; heads-up 25 / 78 / 145, 3-handed 69 / 136 / 208, 4-handed 25 / 110 / 214, 5+ 43 / 118 / 230), and
+     the EV at hero's first decision grows with depth (at the table 0.50 / 0.54 / 0.82 / 0.80 / 0.92 bb a hand under 40 /
+     40-80 / 80-125 / 125-175 / 175bb+ effective). This is most of it.
+  2. Answers to re-raises. v17r's bots answered the first re-raise before the flop with their ordinary continue range,
+     so nearly everyone continued against hero's re-raises (to 30bb, since 21 Nov): a limper 0.91 where the friends
+     continue 0.17 (n 12), a caller of the open 0.90 against 0.46 (11), cold 0.67 against 0.21 (33); limpers facing
+     others' re-raises 0.83 against 0.38 (26). And they answered others' first raises to 8bb+ as they answer small ones.
+  `--stack-mix FILE|real` (run.js): every seat's stack is drawn each deal from 41 quantiles by table size (real =
+  test/sim/stacks-real.json: the starting stacks at Marwin's tables since 21 Nov, his own and the others', no names), 5-
+  500bb, the same for every rotation and both arms of a deal (`--seat-stacks` wins). Independent draws give back the
+  table's effective stacks (bb, real / simulated: under 40 0.098 / 0.099 of hero's hands, 40-80 0.184 / 0.192, 80-125
+  0.293 / 0.321, 125-175 0.234 / 0.239, 175+ 0.191 / 0.149).
+  New knobs (bots.js, all null in v17r and bit-identical off; see the comments there):
+  - `pf3b`: the first answer to the first re-raise by role (cold, limper, caller of the open, opener) and whose re-raise
+    it is (hero's or anyone else's), above 30bb by role; `rr` [opener, others] multiplies the re-raise share there.
+    Calibrated in three passes on simulated hands (cal3b.js) to the friends (all logs, 3+ handed): continue against
+    hero's / others' re-raises to 30bb cold 0.23 / 0.41, limpers 0.18 / 0.44, callers 0.46 / 0.80, openers 0.87 / 0.94;
+    above 30bb 0.13 / 0.17 / 0.22 / 0.48; the opener 4-bets 0.15 of the time, others 0.03.
+  - `pfBig1`: the first answer to someone else's first raise to 8bb+, opens and raises over limpers, to 30bb and above,
+    scaled by the bot's callBig (calbig1.js). Friends since 21 Nov continue 0.34 (n 62) / 0.23 (30) against big opens,
+    0.39 (54) / 0.16 (31) over limpers; v17r's bots 0.66-0.75.
+  - `bigOpen`: opens to 12bb+ by depth (the share of big opens, all-in or not, and the size), each regular's own level
+    shrunk to the group's (fitbigopen.js); v17r made every 12bb+ open all-in at 150bb, 3.6% of all hands (T2s, K3o, Q4o).
+  - `rrShoveDepth`: the all-in share of re-raises by depth (13 of 22 under 40bb, 6 of 147 at 125bb+; v17r a flat 0.086).
+  table-check.js has rows for the answers to the first re-raise (`C hero re-raise` / `C others re-raise`, by role and to
+  or above 30bb) since v18r.
+  Table check against the hands since 21 Nov (default budget, `--stack-mix real`, fresh seeds 18802-18805, 4,000 / 3,000 /
+  2,400 / 2,100 hands, the same sizes as v17r's; with the re-raise rows): rows off by 2 SE or more v17r -> v18r heads-up 12
+  -> 10, 3-handed 37 -> 33, 4-handed 39 -> 41, 5+ handed 56 -> 39, pooled (`--match-seats`) 38 -> 38 (20+ real answers 25
+  -> 26). All 9 re-raise rows off on v17r are on target. Off on v18r and not v17r: hero's re-raises folded to 0.12 against
+  0.05 (n 44), the answers to others' 5-15bb raises over limpers (n 5-20), a few multiway 85%+ bet rows.
+  Hero's rows (v18r at 150bb: seeds 18822-18825, 2,000 / 1,500 / 1,200 / 1,050 hands; live budget: 1,000 / 750 / 600 /
+  500 hands, seeds 18812-18815):
+  | row | table | v17r | v18r 150bb | v18r mix | v18r mix live |
+  | --- | --- | --- | --- | --- | --- |
+  | advised EV at the first decision, bb a hand (panel's EVs) | 0.65 ± 0.05 | 0.96 | 0.92 | 0.81 | 0.85 |
+  | the same, re-solved on the current engine | 0.751 ± 0.053 | 0.980 | 0.948 | 0.820 | 0.855 |
+  | of that gap, the EVs (the rest is which hands were dealt) | | 0.184 | 0.150 | 0.049 | 0.048 |
+  | hero's result, bb a hand | 0.85 ± 0.60 | 2.26 | 2.01 | 1.28 | 1.19 ± 0.36 |
+  | TD of preflop raises, bb | 2.98 ± 0.60 | 4.72 | 4.68 | 3.22 | 3.32 |
+  | TD of all preflop decisions, bb | 1.01 ± 0.39 | 2.67 | 2.35 | 1.65 | 1.67 |
+  So the bots' new answers fix their own rows and move hero's EVs a little; the stack mix closes most of the rest. (The
+  150bb run is half the size, so its row count isn't comparable: 33 off pooled.)
+  Live budget (the first live-budget table check): 29 rows off pooled (19 with 20+ real answers). Hero's TD rows are on
+  target but his flop raises (-3.3 ± 1.5 against -11.3 ± 3.2, n 69) and river raises (-11.4 ± 3.9 against +7.5 ± 6.8,
+  n 17); his turn checks -1.9 ± 0.4 against -2.8 ± 0.6 (v17r at the default budget -0.9).
+  Still off (pooled, both budgets): the advised EV at the first decision (0.81-0.85 against 0.65 by the panel's EVs;
+  re-solved, 0.82-0.86 against 0.75 ± 0.05, 1.3-1.7 SE), everyone folding to hero's 2.5-3.5bb opens (0.32 against 0.16, n
+  50), shown strength by chips in, multiway answers to hero's 85%+ flop bets.
+  v18r with `--stack-mix real` is the main check from 10 Dec night; v17r (150bb) is the second look. Depth moves hero's
+  level; it didn't move chipTilt's A/B on 11 Nov (60 and 300bb), but a change that gains in deep pots should be judged at
+  the table's depths. Files: /mnt/project-files/patio-solver/sims/2026-12-10-v18r/ (RESULTS.md, tc/, live/,
+  chunk.sh, v18r.json), scripts/2026-12-10-research/evgap/.
 * Mark bot, v16r-mark (9 Dec, Mark mode; `BOTPROFILES=test/sim/profiles-v16r-mark.json`, `--bots home:mark` or
   `home:mark,friends`, with `--mark mark`): v16r without f4 (the regular fitted on all of Mark's hands) plus `mark`,
   fitted on Mark's own hands since 21 Nov only (his game changed then: analysis/2026-12-08-mark.md), every account of

@@ -109,13 +109,25 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # 120+ hands, f1-f10, seated as often as each played at that table size: `seatWeight`), each
                          # regular's answers fitted on their own hands with the group's as the fallback, plus the small
                          # blind's play, preflop trapping, raises by bet size, first-to-act bets by initiative and the
-                         # answers to each other's raises (bots.js v17r knobs). THE MAIN CHECK since 10 Dec. Table check
-                         # against the hands since 21 Nov (default budget): rows off v16r -> v17r 21 -> 12 heads-up,
-                         # 61 -> 31 3-handed, 43 -> 34 4-handed, 57 -> 43 5+ handed, 72 -> 28 pooled. Still off: hero's
-                         # spots look better against the bots (advised EV 0.96 vs 0.65 bb a hand), shown strength by
-                         # chips in, hero's turn checks: test/sim/README.md, v17r.
+                         # answers to each other's raises (bots.js v17r knobs). The main check on 10 Dec, the second
+                         # look since v18r. Table check against the hands since 21 Nov (default budget): rows off
+                         # v16r -> v17r 21 -> 12 heads-up, 61 -> 31 3-handed, 43 -> 34 4-handed, 57 -> 43 5+ handed,
+                         # 72 -> 28 pooled. Hero's spots looked better against the bots (advised EV 0.96 vs 0.65 bb a
+                         # hand): test/sim/README.md, v17r.
+                         # profiles-v18r.json with `--stack-mix real` (10 Dec night): v17r plus the answers to
+                         # re-raises before the flop by role (`pf3b`: v17r's bots continued 0.67-0.91 against hero's
+                         # re-raises where the friends continue 0.17-0.46), to others' 8bb+ raises (`pfBig1`), and big
+                         # opens and all-in re-raises by depth (`bigOpen`, `rrShoveDepth`); `--stack-mix real` deals
+                         # every seat a stack drawn from the table's since 21 Nov (test/sim/stacks-real.json; the
+                         # effective stack runs 41 / 112 / 209bb at the 10th / 50th / 90th percentile, the sim's 150
+                         # was deeper than 70% of real hands). THE MAIN CHECK since 10 Dec night: pass both. Hero's
+                         # rows, table / v17r / v18r with the mix (default; live): advised EV at the first decision,
+                         # re-solved on the current engine, 0.75 ± 0.05 / 0.98 / 0.82 (0.86); hero's result
+                         # 0.85 ± 0.60 / 2.26 / 1.28 (1.19 ± 0.36); TD of preflop raises 2.98 ± 0.60 / 4.72 / 3.22
+                         # (3.32). Most of v17r's gap was depth (v18r at 150bb: 0.95, 2.01, 4.68). Rows off pooled
+                         # 38 -> 38, by table size 144 -> 123; first live-budget table check 29. test/sim/README.md, v18r.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
-                         # the rows a bot set must match (answers to bets and raises, preflop raises, shown strength
+                         # the rows a bot set must match (answers to bets and raises, preflop raises and re-raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
                          # with z; the sim side is fold-cal.js --entries. Hands in test/exclude-hands.json (deliberate plays, e.g. 10 Nov #24,
                          # Marwin giving chips away) are left out of every log tool (loadHands; merge-logs.js
@@ -146,7 +158,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Known gaps / ideas
 
-- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v17r since 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
+- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v18r with `--stack-mix real` since 10 Dec night, v17r on 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
   passing. A fix the simulator can't judge (the bots don't have the habit it reads) is decided on the logs and how the
   group plays: on if the log evidence is clear and the simulator shows no real loss (checkBetTilt, bigRaiseRange;
   mwBetFold until its later hands disagreed, v1.8.42; its replacement MW_BET_SLOPE won on bots given the habit, v1.8.52).
@@ -1978,7 +1990,8 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   238 / 306 bb/100 at 60 / 150 / 300bb, 4-handed 165 / 279 / 416. So the simulator shows none of the logs' deep-stack
   loss (-705bb over 170 hands at 200-350bb effective, about 1.4 SE below zero). No stack profile was added, because depth
   moved the level and not this A/B. For a change aimed at deep stacks or big pots, add a `--stack 300` pair. Files:
-  sims/2026-11-11-depth/.
+  sims/2026-11-11-depth/. Since 10 Dec night the main check deals the table's stacks (`--stack-mix real`, with v18r):
+  the level at 150bb was most of why hero's spots looked better against the bots than at the table.
 - Not built (11 Nov, audit 10 Nov finding 3): a "facing hero" level in the read's fold fits, per player and shrunk to a
   group level, to replace the hero-only fold constants. First answers after the flop to 10 Nov (1,991, 825 to hero's
   bets; predictAction from earlier hands, scored sequentially): the read is off by the same amount against hero as
