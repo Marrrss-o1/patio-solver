@@ -2115,6 +2115,12 @@ test('kernels: river, preflop, turn and flop solves give bit-identical results w
     riverSpot('As Qd', { riverIterations: 60, board: C('Ts 9d 8c 7h 6s') }),
     turnSpot('4c 4h', { turnSolver: true, turnIterations: 6, pot: 30, toCall: 15, stack: 150,
       opponents: [{ name: 'A', tally: {}, actions: { pre: 'raise', flop: 'bet', turn: 'bet' }, pfAggressor: true }, { name: 'B', tally: {}, actions: { pre: 'call', flop: 'call', turn: 'pending' } }] }),
+    // The read's lines in the turn solver (TURN_LINES): facing a bet, first to act out of position, checked to in position.
+    turnSpot('Qs Js', { turnSolver: true, turnIterations: 6, turnLines: true }),
+    turnSpot('Ah Kd', { turnSolver: true, turnIterations: 6, turnLines: true, toCall: 0, inPosition: false, pot: 70, stack: 200,
+      opponents: [{ name: 'V', tally: {}, committed: 30, actions: { pre: 'call', flop: 'call', turn: '' } }], heroActions: { pre: 'raise', flop: 'bet' } }),
+    turnSpot('9h 9d', { turnSolver: true, turnIterations: 6, turnLines: true, toCall: 0, pot: 60, stack: 200,
+      opponents: [{ name: 'V', tally: {}, committed: 25, actions: { pre: 'raise', flop: 'bet', turn: 'check' }, pfAggressor: true }] }),
     // Flop solver: facing a bet, first to act, river bets (flopRiverBet), all-ins on the flop
     // (short stack), and against the field with and without river bets.
     ...[

@@ -266,12 +266,29 @@ function playBlock(cfg, block) {
             }
           };
         }
+        // Env TRUTHDUMP=<file>: every hero decision after the flop with every seat's real cards, for calibrating the reads'
+        // equities against the bots' real hands (test/sim/truth.js). One JSON line per decision.
+        const tdump = process.env.TRUTHDUMP && hero.tracker ? [] : null;
+        if (tdump) {
+          const prevT = hero.onDecision;
+          hero.onDecision = (vw, input, res) => {
+            if (prevT) prevT(vw, input, res);
+            if (vw.street < 3) return;
+            tdump.push({ v: v.name, d, rot, st: vw.street, toCall: input.toCall, pot: input.pot, bb: cfg.bb, stack: input.stack, ip: input.inPosition,
+              opps: input.opponents.map((o) => ({ name: o.name, actions: o.actions, committed: o.committed, stack: o.stack })),
+              best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev }, solver: res.solver ? res.solver.kind : null,
+              eq: res.equity ? res.equity.share : null, ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, foldP: o.foldP, ans: o.ans, ansRiver: o.ansRiver })),
+              sc: (res.scenarios || []).map((s) => ({ kind: s.kind, amount: s.amount, ev: s.ev, fold: s.foldPct, eqc: s.equityWhenCalled, rr: s.reraisedPct })),
+              hands: dl.hands, names: NAMES.slice(0, n), board: dl.boardAll.slice(0, vw.street), boardAll: dl.boardAll });
+          };
+        }
         const res = playHand(Object.assign({ n, stacks, sb: cfg.sb, bb: cfg.bb, seats: [hero].concat(botSets[vi]), hero: 0, names: NAMES, uidBase: 1000 + rot * 100,
           aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, emit: hero.onEvent ? (ev, data, snapFn) => hero.onEvent(ev, data, snapFn) : null, watchers: watchersOf(botSets[vi]) }, dl));
         if (rdump && rdump.length) {
           const hist = hero.tracker.db.history || [], last = hist[hist.length - 1];
           for (const x of rdump) { x.log = last ? last.log : null; x.board = last ? last.board : null; x.net = res.net; fs.appendFileSync(process.env.RIVERDUMP, JSON.stringify(x) + '\n'); }
         }
+        if (tdump && tdump.length) { const hist = hero.tracker.db.history || [], last = hist[hist.length - 1]; for (const x of tdump) { x.net = res.net; x.log = last ? last.log : null; fs.appendFileSync(process.env.TRUTHDUMP, JSON.stringify(x) + '\n'); } }
         r.net += res.net / rots / cfg.bb; r.adj += res.adj / rots / cfg.bb;
         r.chance += res.chance / rots / cfg.bb; r.action += res.action / rots / cfg.bb;
         // Per rotation: hero's hand (preflop-order rank), position (0 = button, 1 = next seat, ...), corrected result.
