@@ -392,11 +392,12 @@ function ENGINE() {
       // in, on target (51% vs 52%, n 509). On 2 Nov the solver bet king-high into meww (60% of his stack in, 20% needed
       // to call) reading 51% folds; with the scale about 26%.
       commitFold: -1.8,
-      // Preflop call ranges by what was called (v1.8.65, CALL_WIDTH; input.callWidth false is the v1.8.64 rule, an object
-      // replaces fields): a small blind completing with no raise in reads as the top `sbPlay` of hands (their own share of
-      // small blinds played, `sb` the table's share as the prior, k pseudo-chances), and a call of a raise to `big` big
-      // blinds or more as the top `callBig`, in place of their VPIP (less the raising band, as every call range). See
-      // computeStats and buildRange.
+      // Preflop call ranges by what was called (v1.8.65, CALL_WIDTH; off: input.callWidth true turns it on, an object turns
+      // it on and replaces fields): a small blind completing with no raise in reads as the top `sbPlay` of hands (their own
+      // share of small blinds played, `sb` the table's share as the prior, k pseudo-chances), and a call of a raise to `big`
+      // big blinds or more as the top `callBig`, in place of their VPIP (less the raising band, as every call range). See
+      // computeStats and buildRange. Off on the v18r simulator (-7.3 +- 5.2 bb/100 over four tables, -1.4 SE, where the logs'
+      // shows fit it +24 nats); sbPlay is still read for the hand log.
       callWidth: { sb: 0.83, k: 10, big: 8 },
       // Raises after the flop follow preflop aggression (v1.8.65, RAISE_LINK; input.raiseLink false is the v1.8.64 rule, a
       // number sets pfr): the raise family's prior moves by pfr x the player's PFR offset. Every friend's answer to a bet
@@ -758,10 +759,11 @@ function ENGINE() {
     const cbPrior = clamp(R.callBig[0] * Math.sqrt(vpip / Math.max(0.05, prior.vpip.mu.all)), 0.18, 0.6);
     stats.callBig = betaRate(t.pfBigCall, t.pfBigOpp, cbPrior, R.callBig[1]);
     stats.raw.callBig = t.pfBigOpp ? t.pfBigCall / t.pfBigOpp : null;
-    // Preflop call ranges by what was called (CALL_WIDTH, the prior's callWidth; ctx.callWidth false is the v1.8.64 rule,
-    // an object replaces fields). sbPlay: the share of their small blinds they play (complete or raise) with no raise in,
-    // shrunk by k chances to the table's share (the pool's counts less theirs, behind POOL_K chances at cfg.sb), moved by
+    // Preflop call ranges by what was called (CALL_WIDTH, the prior's callWidth; off: ctx.callWidth true or an object, which
+    // also replaces fields, turns it on). sbPlay: the share of their small blinds they play (complete or raise) with no raise
+    // in, shrunk by k chances to the table's share (the pool's counts less theirs, behind POOL_K chances at cfg.sb), moved by
     // how loose they are (their VPIP's log-odds offset). The read's VPIP for the blinds mixes the big blind, which checks.
+    // sbPlay is read either way (advice reads carry it; false skips it), and ranges use it only with stats.callWidth.
     const cwOpt = ctx && ctx.callWidth;
     if (prior.callWidth && cwOpt !== false) {
       const cw = Object.assign({}, prior.callWidth, cwOpt && typeof cwOpt === 'object' ? cwOpt : {});
@@ -770,7 +772,7 @@ function ENGINE() {
       const p0 = sigmoid(logit(clamp(table, 0.02, 0.98)) + fam.vpip.u);
       stats.sbPlay = clamp(betaRate((t.sbCall || 0) + (t.sbRaise || 0), t.sbOpp, p0, cw.k), 0.05, 0.99);
       stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
-      stats.callWidth = cw;
+      if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
     }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
     // so this is much lower than their overall fold rate.
@@ -6476,7 +6478,7 @@ function ENGINE() {
         hitTrust: input.trustShows === false ? TRUST_HIT : typeof input.trustShows === 'number' ? input.trustShows : undefined,
         // How hard a player's learned range tilts are pulled to the population's (TILT_FIT; false is the v1.8.52 rule).
         tiltFit: tiltFitScale(input.tiltFit),
-        // Preflop call ranges by what was called (CALL_WIDTH; false is the v1.8.64 rule, an object replaces fields).
+        // Preflop call ranges by what was called (CALL_WIDTH; off: true turns it on, an object turns it on and replaces fields).
         callWidth: input.callWidth,
         // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
         raiseLink: input.raiseLink,

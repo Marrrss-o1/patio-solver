@@ -4166,11 +4166,12 @@ test('CALL_WIDTH (v1.8.65): the small blind\'s play is counted (the same from st
   assert.strictEqual(up.db.players.V.tally.sbOpp, 0);
 });
 
-test('CALL_WIDTH (v1.8.65): small-blind completes read at the player\'s own share of small blinds played, 8bb+ calls at callBig', () => {
+test('CALL_WIDTH (v1.8.65, off): small-blind completes read at the player\'s own share of small blinds played, 8bb+ calls at callBig', () => {
   const base = Object.assign(T.blankTally(), { pfFold: 60, pfCall: 45, pfRaise: 15, pfBigOpp: 20, pfBigCall: 4 });
   const loose = Object.assign({}, base, { sbOpp: 40, sbCall: 32, sbRaise: 4 });
   const tight = Object.assign({}, base, { sbOpp: 40, sbCall: 8, sbRaise: 2 });
-  const sL = E.computeStats(loose, 'typical'), sT = E.computeStats(tight, 'typical'), s0 = E.computeStats(base, 'typical');
+  const ON = { callWidth: true };
+  const sL = E.computeStats(loose, 'typical', undefined, ON), sT = E.computeStats(tight, 'typical', undefined, ON), s0 = E.computeStats(base, 'typical', undefined, ON);
   assert.ok(sL.sbPlay > 0.8 && sT.sbPlay < 0.45 && s0.sbPlay > 0.7, `${sL.sbPlay} ${sT.sbPlay} ${s0.sbPlay}`);
   // A new player sits near the table's share, moved by how loose the pool says they are.
   const pool = Object.assign(T.blankTally(), { sbOpp: 300, sbCall: 120, sbRaise: 30 });
@@ -4184,20 +4185,28 @@ test('CALL_WIDTH (v1.8.65): small-blind completes read at the player\'s own shar
   const off = E.computeStats(loose, 'typical', undefined, { callWidth: false });
   assert.strictEqual(off.sbPlay, undefined);
   assert.deepStrictEqual(Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], { preSb: 1 }, false, 'blinds')), Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], {}, false, 'blinds')));
+  // Off by default: the read still carries sbPlay (for the hand log) and the ranges are the v1.8.64 ones; an object turns it
+  // on and replaces fields.
+  const dflt = E.computeStats(loose, 'typical');
+  assert.strictEqual(dflt.sbPlay, sL.sbPlay);
+  assert.strictEqual(dflt.callWidth, undefined);
+  assert.deepStrictEqual(Array.from(E.buildRange(dflt, { pre: 'call' }, strengths, [], { preSb: 1, preCallTo: 10 }, false, 'blinds')), Array.from(E.buildRange(off, { pre: 'call' }, strengths, [], {}, false, 'blinds')));
+  assert.strictEqual(E.computeStats(loose, 'typical', undefined, { callWidth: { big: 12 } }).callWidth.big, 12);
   // Completed, then called a raise: the VPIP read; a call of a raise to 8bb+ the callBig read.
   assert.strictEqual(mass(sL, { preSb: 1, preCallTo: 4 }), mass(sL, {}));
   assert.ok(mass(sL, { preCallTo: 10 }) < mass(sL, {}) * 0.8, 'big call narrower: callBig ' + sL.callBig + ' vpip ' + sL.byPos.blinds.vpip);
   assert.strictEqual(mass(sL, { preCallTo: 7.5 }), mass(sL, {}));
   // Only calls; hero's own range (the solid style) is unchanged.
   assert.strictEqual(mass(sL, { preSb: 1 }, { pre: 'raise' }), mass(sL, {}, { pre: 'raise' }));
-  const hero = E.computeStats({}, 'solid');
+  const hero = E.computeStats({}, 'solid', undefined, ON);
   assert.strictEqual(hero.callWidth, undefined);
-  // Through the engine: input.callWidth false is the old rule (the same as no sizes).
+  // Through the engine: by default and with input.callWidth false the old rule (the same as no sizes); true turns it on.
   const spot = (sizes, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 4, toCall: 0, stack: 198, bigBlind: 2, inPosition: false, mix: false, seed: 3, iterations: 3000,
     opponents: [{ name: 'V', tally: loose, actions: { pre: 'call', flop: '' }, sizes, position: 'blinds', committed: 2, bet: 0, stack: 198 }] }, extra));
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, Math.round(x.ev * 1000) / 1000]);
   assert.deepStrictEqual(evs(spot({ preSb: 1 }, { callWidth: false })), evs(spot({})));
-  assert.notDeepStrictEqual(evs(spot({ preSb: 1 })), evs(spot({})));
+  assert.deepStrictEqual(evs(spot({ preSb: 1 })), evs(spot({})));
+  assert.notDeepStrictEqual(evs(spot({ preSb: 1 }, ON)), evs(spot({})));
 });
 
 test('RAISE_LINK (v1.8.65): a player\'s raises after the flop start from their preflop aggression', () => {

@@ -381,14 +381,14 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 - Preflop ranges are soft (`topClassWeights` uses a sigmoid edge, plus a small floor for every hand). Hard top-X%
   cut-offs gave zero weight to hands people really play (KQo raises at 8% PFR), which made reads predict shown
   hands worse than a random guess in the simulator and led to bad turn/river calls.
-- Preflop call ranges by what was called (v1.8.65, `CALL_WIDTH`: READ_PRIORS.home.callWidth {sb 0.83, k 10, big 8};
-  `input.callWidth: false` is the v1.8.64 rule, an object replaces fields): a call range is the top VPIP of hands less
-  the raising band (the trap rule below), whatever the call was. Now a small blind that completed with no raise in and
-  called nothing after (`sizes.preSb`) reads as the top `stats.sbPlay`, their own share of small blinds played (call or
-  raise; tally `sbOpp`/`sbCall`/`sbRaise`, shrunk by k 10 pseudo-chances to the table's share moved by their looseness,
-  the VPIP family's offset), and a call of a raise to 8bb or more (`sizes.preCallTo`, the biggest raise-to they called)
-  as the top `callBig`. Advice reads carry `sbPlay`. Stored hands fill the counts in once (`tagSbPlay`, `db.sbTagged`,
-  both panels; the same as the live counts).
+- Preflop call ranges by what was called (v1.8.65, `CALL_WIDTH`: READ_PRIORS.home.callWidth {sb 0.83, k 10, big 8}; off
+  (the simulator below): `input.callWidth: true` turns it on, an object turns it on and replaces fields): a call range is
+  the top VPIP of hands less the raising band (the trap rule below), whatever the call was. On, a small blind that
+  completed with no raise in and called nothing after (`sizes.preSb`) reads as the top `stats.sbPlay`, their own share of
+  small blinds played (call or raise; tally `sbOpp`/`sbCall`/`sbRaise`, shrunk by k 10 pseudo-chances to the table's share
+  moved by their looseness, the VPIP family's offset), and a call of a raise to 8bb or more (`sizes.preCallTo`, the
+  biggest raise-to they called) as the top `callBig`. Advice reads carry `sbPlay` either way (`callWidth: false` skips
+  it). Stored hands fill the counts in once (`tagSbPlay`, `db.sbTagged`, both panels; the same as the live counts).
   - Why (10 Dec, scripts/2026-12-10-trap/ README.md): the 10 Dec evening review's lead was the trap rule (`trap = 0.15 +
     0.35 x (1 - PFR/VPIP)` of the raising band stays in a call range, the same for everyone). Every shown call in the
     logs (1,358), scored with the whole line at the read and shows from earlier hands: passive players (PFR/VPIP under
@@ -415,7 +415,16 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     players -10.4 ± 4.4 (watch). Friends who completed fold to hero's flop bets heads-up 0.25 where read 0.36 (n 63),
     as do big blinds who checked (0.27 against 0.42, n 30): limped pots are stickier than the read on the flop, with or
     without this (foldsb.js).
-  - Simulator: pending (v17r, whose bots have the friends' small-blind play and 8bb+ calls).
+  - Simulator (v18r with `--stack-mix real`, live budget, 12 cloud chunks on fresh seeds, B on vs A `{"callWidth":false}`;
+    rule set before the runs: on unless the four tables pool below -1 SE): heads-up +1.6 ± 7.5 (1,800 deals), 3-handed
+    -24.0 ± 12.5, 4-handed -20.6 ± 13.5, 5-handed -4.5 ± 11.4 (1,200 each); pooled -7.3 ± 5.2 (-1.4 SE, 5,400 deals; by
+    hands -11.5 ± 6.0), so it is off. The v18r bots have the habit (in the small blind with no raise in each plays its own
+    top share of hands, bots.js `sbPlay`), so the test is fair: the read is closer and the play built on it is not. Split
+    by the first decision where A and B differ, the loss is spread over the spots it touches (flop opening the betting
+    -4.1 ± 4.1, preflop facing a raise -3.9 ± 2.2, the big blind's option -1.3 ± 1.4). The stopped v17r run (8 chunks,
+    heads-up and 3-handed) had +8.7 ± 9.8. Next: the 8bb+ half alone (the replay's results backed it, the completes'
+    didn't), and limped flops with 3+ players. Files: /mnt/project-files/patio-solver/sims/2026-12-10-callwidth/ (v18r/
+    RESULTS.md, CHUNKS.md; the v17r chunks in chunks/).
 - Reads model (`computeStats` in engine.js): hierarchical Bayesian. VPIP, PFR (share of VPIP), bet, fold and raise
   (share of continues) are logistic random-effects fits (`fitFamily`): rate = sigmoid(mu_context + u + v_context),
   player effect u with a Student-t(3) prior (scale `tau`), per-context effects v (`tauC`). Contexts: position, street,
@@ -1412,7 +1421,12 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     in kind (13 checks become bets, 8 of them flop bets into 3+ players, 4 with under 0.3 equity into passive players;
     7 bets become checks; 5 call/fold/raise swaps), 32 bet sizes; all near ties (by its own EVs +0.12 ± 0.05bb each, by
     the old -0.10 ± 0.04). What came back can't tell them apart.
-  - Simulator: pending (v17r, whose bots have the regulars' per-street raise rates).
+  - Simulator (v18r with `--stack-mix real`, live budget, 12 cloud chunks on fresh seeds, B on vs A `{"raiseLink":false}`;
+    rule set before the runs: on unless the four tables pool below -1 SE): heads-up +4.1 ± 7.3 (1,800 deals), 3-handed
+    +5.1 ± 16.9, 4-handed with no warm-up (young reads, where the link matters most) +13.3 ± 16.8, 5-handed -3.2 ± 10.7
+    (1,200 each); pooled +3.3 ± 5.4 (+0.6 SE, 5,400 deals; by hands +4.3 ± 6.8): no loss and no win of its own, so it is on
+    for the reads (merge bar's exception). No first-difference spot outside 2 SE. The stopped v17r run had one heads-up
+    chunk, -29.0 ± 20.7. Files: /mnt/project-files/patio-solver/sims/2026-12-10-callwidth/v18r/ (RESULTS.md).
 - Answers to hero's raises after the flop (v1.8.44, `COLD_RAISE` {odds 2, rr 0.25, tau 0.5} and `RAISED_RR` {mult 0.7,
   fitMult 0.6, tau 0.5}; `input.coldRaise: false` / `input.raisedRR: false` are the v1.8.43 rules, a number sets the
   table's odds / mult). All logs to 21 Nov (1,584 hands; every logged decision re-solved on main from frozen captures,
