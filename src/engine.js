@@ -1377,28 +1377,6 @@
     return tot > 0 ? got / tot : 0.5;
   }
 
-  // rangeShare on the turn over every river card: hero's showdown equity against the range W (holes that use the river
-  // card are left out on that card). `runouts` from makeRunouts(board).
-  function turnRangeShare(heroCombo, W, board, runouts) {
-    const h1 = COMBO_HI[heroCombo], h2 = COMBO_LO[heroCombo];
-    let tot = 0, got = 0;
-    for (let r = 0; r < 52; r++) {
-      if (r === h1 || r === h2 || board.includes(r)) continue;
-      const R = runouts.river(r, -1), me = R[heroCombo];
-      for (let k = 0; k < NUM_COMBOS; k++) {
-        const w = W[k];
-        if (!(w > 0)) continue;
-        const a = COMBO_HI[k], c = COMBO_LO[k];
-        if (a === h1 || a === h2 || c === h1 || c === h2) continue;
-        const v = R[k];
-        if (v < 0) continue;
-        tot += w;
-        if (v < me) got += w; else if (v === me) got += w / 2;
-      }
-    }
-    return tot > 0 ? got / tot : 0.5;
-  }
-
   function sigmoid(x) {
     return 1 / (1 + Math.exp(-x));
   }
@@ -1670,36 +1648,6 @@
   // `mult` replaces 2, moved per player by a log-odds offset on their own answers as bettors (tally.vsRaise role b)
   // against predictAction's raise share times `fitMult`, sd `tau`. input.raisedRR: false is the old 2x (reraiseAgg).
   const RAISED_RR = { mult: 0.7, fitMult: 0.6, tau: 0.5, max: 40 };
-  // A bettor facing hero's raise after the flop answers it like a bet of the raise's price (RAISED_FOLD, v1.8.64;
-  // input.raisedFold: false is the v1.8.63 rule, an object replaces fields): they fold their fold-to-bet curve at the price
-  // (foldAtSize at price / pot before it, without the hand's chips-in, credibility or multiway-bet shifts) with fold odds x
-  // `odds` heads-up and x `mw` with 2+ opponents, moved per player by a log-odds offset u fitted on their own answers to
-  // hero's raises as the bettor (tally.vsRaise role b, h 1), normal prior sd `tau`. Before, continueRule had them fold
-  // 0.55 x that curve and continue at least valueShare - 0.1, so a betting range kept about three quarters of itself
-  // against any raise; the river, turn and flop solvers folded 0.9 x (1 - valueShare) of it.
-  // - All logs to 10 Dec (reads rebuilt in order with the panel's links, every bettor's first answer to a raise after the
-  //   flop, scored with the read just before it; scripts/2026-12-10-research/rfold/): to hero's raises they folded 0.479
-  //   where continueRule said 0.261 (n 169; fold odds x2.66, log 0.98 +- 0.16; flop x2.99, turn x1.91, river x2.61; to
-  //   20 Nov x1.89, since 21 Nov x3.13), and the solvers' 0.9 x (1 - valueShare) 0.264 (x2.69). Their curve at the price
-  //   read 0.454 (x1.12; heads-up 0.464 against 0.443 done, x0.92; multiway 0.405 against 0.655, x2.95, n 29).
-  // - It is hero's raises: to their friends' raises the same bettors folded 0.325 where continueRule said 0.242 (x1.54,
-  //   n 255; heads-up x1.19). Mark x3.23 against hero, x1.82 against friends; Jagger x2.95 and x1.09.
-  // - In time order (each answer from the player's earlier ones): +20.4 nats over continueRule (n 169; since 21 Nov
-  //   +17.5 of 114); continueRule with a table x2.5 +18.8, per player sd 0.8 from x1 +15.6.
-  // - One way (Marwin 3 Dec: no bluffs): it only takes raises away. In the Monte Carlo each raise is also played with the
-  //   v1.8.63 answers on the same deals (a shadow) and valued at the lower of its two EVs, so the extra folds never pay for
-  //   a raise (`oneWay`; false plays the new answers alone). The heads-up river and turn solvers use it only with hero's
-  //   equity against the bettor's range at `guard` or more (rangeShare; on the turn over every river card), and when a
-  //   solve then raises (10%+) with a hand that beats under `guard` of the hands that continue against that raise, the
-  //   spot is also solved on the old answers, which are the advice if the new solve raises more (`leans`).
-  // Monte Carlo (every table size), the heads-up river and turn solvers at hero's raise now (their root); raises inside the
-  // solvers' trees, the flop solver and the multiway solvers' fields keep the old rule.
-  const RAISED_FOLD = { odds: 1, mw: 2, tau: 0.5, max: 40, guard: 0.5, oneWay: true };
-  // The bettor's fold to hero's raise under RAISED_FOLD: their curve at the price, shifts that belong to the hand left out.
-  function raisedFoldAt(stats, f, n, odds) {
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0, coldOdds: null, fieldOf: null });
-    return clamp(oddsScale(foldAtSize(base, f, n), odds), 0.03, 0.97);
-  }
   // Log-odds offset u for a player's answers: obs [{ l: log-odds as read, y }], table offset b0, normal prior sd tau.
   function fitOffset(obs, b0, tau) {
     if (!(tau > 0) || !obs.length) return 0;
@@ -1714,22 +1662,12 @@
   }
   // A player's own cold-fold odds and bettor re-raise multiplier from tally.vsRaise ({ y: 'f'|'c'|'r', f: price as a
   // share of the pot before it, n: street, role: 'b' bet or raised the street | 'k' checked | 'c' called | 'u' had not
-  // acted, ck: first action on the street a check, h: hero made the raise }). Returns { odds, nCold, mult, nBet } and,
-  // with `rf` (RAISED_FOLD), fold / nFold: the bettor's fold odds against hero's raises over their curve at the price.
-  function vsRaiseReads(stats, cold, rrc, list, rf) {
+  // acted, ck: first action on the street a check }). Returns { odds, nCold, mult, nBet }.
+  function vsRaiseReads(stats, cold, rrc, list) {
     const out = { odds: cold ? cold.odds : 1, nCold: 0, mult: rrc ? rrc.mult : null, nBet: 0 };
-    if (rf) { out.fold = rf.odds; out.nFold = 0; }
     if (!Array.isArray(list) || !list.length) return out;
     const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0, coldOdds: null });
-    const oc = [], ob = [], of = [];
-    if (rf) {
-      for (const a of list.slice(-(rf.max || 40))) {
-        if (!a || a.role !== 'b' || !a.h || !(a.n >= 3 && a.n <= 5) || !(a.f > 0)) continue;
-        const p = raisedFoldAt(base, a.f, a.n, 1);
-        of.push({ l: Math.log(p / (1 - p)), y: a.y === 'f' ? 1 : 0 });
-      }
-      if (of.length) { out.nFold = of.length; out.fold = rf.odds * Math.exp(fitOffset(of, Math.log(rf.odds), rf.tau)); }
-    }
+    const oc = [], ob = [];
     for (const a of list.slice(-Math.max(cold ? cold.max || 40 : 0, rrc ? rrc.max || 40 : 0))) {
       if (!a || !(a.n >= 3 && a.n <= 5) || !(a.f > 0)) continue;
       if (a.role === 'x') continue;
@@ -3903,8 +3841,6 @@
       // fold-to-bet curve is not a betting range's answer to a full raise.
       const raiseCut = facingFrac != null && facingFrac < 0.25 && vsRaise && cfg.raisePrice !== false ? (cfg.aggScale || 1) * foldAtSize(oppStats, facingFrac, 5) : null;
       const raiseQ = 1 - clamp(st5.raiseFreq, 0.02, 0.3);
-      // Hero's raise of their bet now (RAISED_FOLD): they fold their curve at the price, not only the bluffs.
-      const raisedCut = vsRaise && toCall > 0 && facingFrac != null && cfg.raisedFold > 0 ? raisedFoldAt(oppStats, facingFrac, 5, cfg.raisedFold) : null;
       const kinds = acts.map((a) => a.kind);
       // Facing a bet, the action after the fold is the call (kind 'allin' when it takes their stack) and the one after it
       // the raise, also when that raise is all-in (kind 'allin'). Until v1.8.52 only kind 'raise' counted as one
@@ -3929,7 +3865,7 @@
           if (vsRaise && toCall > 0) {
             // Their range here is their betting range: fold the weakest (1 - valueShare) of it, and at least
             // cfg.raiseFold of it against a pot-size raise (RIVER_RAISE_FOLD), less for a smaller (all-in) raise.
-            pCont = sigmoid((q - Math.max(raisedCut != null ? raisedCut : 0.9 * (1 - vrB), (cfg.raiseFold || 0) * Math.min(1, facingFrac))) / 0.04);
+            pCont = sigmoid((q - Math.max(0.9 * (1 - vrB), (cfg.raiseFold || 0) * Math.min(1, facingFrac))) / 0.04);
           } else if (vsRaise) {
             // They bet inside the tree: value hands continue, bluffs mostly fold.
             pCont = q >= 1 - bf * vrB ? 1 : q < bf * (1 - vrB) ? 0.1 : 0.5;
@@ -4491,8 +4427,6 @@
       const hasRaise = facingFrac != null && acts.some((a) => !a.isCall && a.kind !== 'fold');
       const foldQ = facingFrac == null ? 0 : aggS * foldAtSize(oppStats, facingFrac, n5);
       const rq = 1 - clamp(st.raiseFreq, 0.02, 0.3);
-      // Hero's raise of their bet now (RAISED_FOLD): they fold their curve at the price, not only the bluffs.
-      const rootCut = rootRaise && facingFrac != null && cfg.raisedFold > 0 ? raisedFoldAt(oppStats, facingFrac, n5, cfg.raisedFold) : 0.9 * (1 - vr);
       for (let i = 0; i < N; i++) {
         let qi = q[i];
         if (facingFrac == null) {
@@ -4502,7 +4436,7 @@
           for (let j = 0; j < nA; j++) pr[j] = acts[j].kind === 'check' ? 1 - pBet : pBet / nBets;
         } else {
           let pCont;
-          if (rootRaise) pCont = sigmoid((qi - rootCut) / 0.04);
+          if (rootRaise) pCont = sigmoid((qi - 0.9 * (1 - vr)) / 0.04);
           else if (vsRaise) pCont = qi >= 1 - bf * vr ? 1 : qi < bf * (1 - vr) ? 0.1 : 0.5;
           else {
             // Facing hero's turn bet: by answer strength (qr, RESP_DRAW).
@@ -5187,8 +5121,6 @@
       const hasRaise = facingFrac != null && acts.some((a) => !a.isCall && a.kind !== 'fold');
       const foldQ = facingFrac == null ? 0 : aggS * foldAtSize(oppStats, facingFrac, n5);
       const rq = 1 - clamp(st.raiseFreq, 0.02, 0.3);
-      // Hero's raise of their bet now (RAISED_FOLD): they fold their curve at the price, not only the bluffs.
-      const rootCut = rootRaise && facingFrac != null && cfg.raisedFold > 0 ? raisedFoldAt(oppStats, facingFrac, n5, cfg.raisedFold) : 0.9 * (1 - vr);
       for (let i = 0; i < N; i++) {
         let qi = q[i];
         if (facingFrac == null) {
@@ -5198,7 +5130,7 @@
           for (let j = 0; j < nA; j++) pr[j] = acts[j].kind === 'check' ? 1 - pBet : pBet / nBets;
         } else {
           let pCont;
-          if (rootRaise) pCont = sigmoid((qi - rootCut) / 0.04);
+          if (rootRaise) pCont = sigmoid((qi - 0.9 * (1 - vr)) / 0.04);
           else if (vsRaise) pCont = qi >= 1 - bf * vr ? 1 : qi < bf * (1 - vr) ? 0.1 : 0.5;
           else { if (qr) qi = qr[i]; pCont = sigmoid((qi - foldQ) / 0.04); }
           // A short raise (an all-in a chip over the call) folds no more of the range than a bet of that price.
@@ -6444,8 +6376,6 @@
     // the table's mult, an object replaces fields).
     const CR = street >= 3 && toCall > 0 && input.coldRaise !== false ? Object.assign({}, COLD_RAISE, typeof input.coldRaise === 'number' ? { odds: input.coldRaise } : input.coldRaise && typeof input.coldRaise === 'object' ? input.coldRaise : {}) : null;
     const RRR = street >= 3 && toCall > 0 && input.raisedRR !== false ? Object.assign({}, RAISED_RR, typeof input.raisedRR === 'number' ? { mult: input.raisedRR } : input.raisedRR && typeof input.raisedRR === 'object' ? input.raisedRR : {}) : null;
-    // RAISED_FOLD (see there): input.raisedFold false is the v1.8.63 rule, an object replaces fields.
-    const RF = street >= 3 && toCall > 0 && input.raisedFold !== false ? Object.assign({}, RAISED_FOLD, input.raisedFold && typeof input.raisedFold === 'object' ? input.raisedFold : {}) : null;
     const BRon = input.betRecent === true || (!!input.betRecent && typeof input.betRecent === 'object');
     const BRC = input.betRecent === false ? null : Object.assign({}, BET_RECENT, input.betRecent && typeof input.betRecent === 'object' ? input.betRecent : {});
     // Mark mode (MARK_MODE): null unless an opponent carries the Mark tag and input.markMode isn't false.
@@ -6642,10 +6572,6 @@
       const aggressor = street === 0
         ? PRE_RAISED.test(actions.pre || '')
         : STREET_ACTION_MAP[currentAction] === 'bet' || STREET_ACTION_MAP[currentAction] === 'raise';
-      const vsR = CR || RRR || RF ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise, RF)) : null;
-      // RAISED_FOLD: the player bet this street, so hero's raise meets a bettor (one way: see shadows below).
-      const raisedFold = RF && aggressor && STREET_ACTION_MAP[currentAction] === 'bet' && vsR && vsR.fold != null
-        ? { odds: vsR.fold * (input.opponents.length >= 2 ? RF.mw : 1), on: true } : null;
       return {
         name: o.name, stats, statsHU, type: classifyPlayer(stats), actions, pending, aggressor,
         // Raised on this street (after the flop): hero's raise now is a re-raise of a raise.
@@ -6656,8 +6582,7 @@
         // Whether the plans and solvers fold them at foldAfterAgg (see AGGRO_FOLD).
         aggroFold: AGGRO_FOLD === 'none' ? false : street > 0 && ['flop', 'turn', 'river'].some((n) => /bet|raise/.test(actions[n] || '')) && !(AGGRO_FOLD === 'unacted' && now === 'check'),
         W, sampler: buildSampler(W), qCont, grid: rangeGrid(displayW, dead),
-        vsRaise: vsR,
-        raisedFold,
+        vsRaise: CR || RRR ? (stats.vsRaiseRead = vsRaiseReads(stats, CR, RRR, o.tally && o.tally.vsRaise)) : null,
       };
     });
 
@@ -6761,12 +6686,6 @@
       const cont = clamp(1 - oddsScale(1 - rule.cont, o.vsRaise.odds), 0.03, 0.97);
       return Object.assign({}, rule, { cont, reraise: Math.min((rule.reraise || 0) * CR.rr, cont), cold: true });
     };
-    // RAISED_FOLD on hero's raise: the bettor answers it like a bet of the raise's price (statsUsed: the read that answers).
-    const raisedAdjust = (o, rule, mdf, statsUsed, sc) => {
-      if (!RF || (sc && sc.shadow) || !o.raisedFold || !o.raisedFold.on || !o.aggressor || o.raiser || !(toCall > 0)) return rule;
-      const cont = clamp(1 - raisedFoldAt(statsUsed, 1 / Math.max(0.05, mdf) - 1, street, o.raisedFold.odds), 0.03, 0.97);
-      return Object.assign({}, rule, { cont, reraise: Math.min(rule.reraise || 0, cont) });
-    };
     // The street already has a raise (an opponent raised it): when hero only calls, the players still to act are cold too.
     const coldCall = !!CR && CR.call !== false && opps.some((o) => o.raiser);
     // Short raises (SHORT_RAISE; input.shortRaise: false is the v1.8.47 rule, a number sets frac): when hero's raise costs
@@ -6783,13 +6702,7 @@
       if (1 - fold > rule.cont) rule.cont = 1 - fold;
       rule.reraise = c >= oppLeft[i] - 1e-9 ? 0 : Math.min(rule.reraise || 0, rule.cont);
     };
-    // RAISED_FOLD only takes raises away (one way, Marwin 3 Dec: no bluffs): each raise is also played with the v1.8.63
-    // answers on the same deals (a shadow, never shown), and result() values it at the lower of the two (raisedGuard).
-    const shadows = RF && RF.oneWay !== false && street >= 3 && toCall > 0 && opps.some((o) => o.raisedFold && o.raisedFold.on)
-      ? scenarios.filter((s) => s.kind !== 'fold' && s.amount > toCall + 1e-9).map((s) => Object.assign({}, s, { shadow: true, twin: s }))
-      : [];
-    const allSc = shadows.length ? scenarios.concat(shadows) : scenarios;
-    for (const sc of allSc) {
+    for (const sc of scenarios) {
       sc.opp = opps.map((o, i) => {
         const stay = { cont: 1, nut: 0, add: 0 };
         // A player who is already all-in can't fold or re-raise: their chips go to showdown.
@@ -6821,7 +6734,7 @@
           rule = { cont, nut: 0.965, reraise: clamp(o.stats.pfr * 0.4, 0.02, 0.12) / Math.max(cont, 0.05), add: sc.amount - bigBlind };
         } else {
           const mdf = unmatched(i) ? pot / (pot + sc.amount) : (pot + toCall) / (pot + sc.amount);
-          rule = raisedAdjust(o, vsRaiseAdjust(o, continueRule(o, rrCtx(o), mdf, { amount: sc.amount, raiseOverAggressor: toCall > 0 && o.aggressor, raiseOverRaiser: street > 0 && toCall > 0 && o.raiser, openTo })), mdf, o.stats, sc);
+          rule = vsRaiseAdjust(o, continueRule(o, rrCtx(o), mdf, { amount: sc.amount, raiseOverAggressor: toCall > 0 && o.aggressor, raiseOverRaiser: street > 0 && toCall > 0 && o.raiser, openTo }));
           rule.add = unmatched(i) ? sc.amount : sc.amount - toCall;
           if (!(street === 0 && o.pending)) rule.reraise = Math.min(rule.reraise, rule.cont);
         }
@@ -6853,13 +6766,13 @@
     for (let i = 0; i < opps.length; i++) if (opps[i].pending) respOrder.push(i);
     for (let i = 0; i < opps.length; i++) if (!opps[i].pending) respOrder.push(i);
     if (street >= 3 && opps.length >= 2) {
-      for (const sc of allSc) {
+      for (const sc of scenarios) {
         if (!(sc.amount > toCall + 1e-9)) continue;
         sc.oppHU = opps.map((o, i) => {
           const r = sc.opp[i];
           if (r.cont >= 0.999 || !o.statsHU) return r;
           const mdf = unmatched(i) ? pot / (pot + sc.amount) : (pot + toCall) / (pot + sc.amount);
-          const hu = raisedAdjust(o, vsRaiseAdjust(o, continueRule(Object.assign({}, o, { stats: o.statsHU }), rrCtx(o), mdf, { amount: sc.amount, raiseOverAggressor: toCall > 0 && o.aggressor, raiseOverRaiser: street > 0 && toCall > 0 && o.raiser })), mdf, o.statsHU, sc);
+          const hu = vsRaiseAdjust(o, continueRule(Object.assign({}, o, { stats: o.statsHU }), rrCtx(o), mdf, { amount: sc.amount, raiseOverAggressor: toCall > 0 && o.aggressor, raiseOverRaiser: street > 0 && toCall > 0 && o.raiser }));
           hu.reraise = sc.amount >= stack ? 0 : Math.min(hu.reraise, hu.cont);
           hu.add = r.add;
           if (SR) shortRaise(o.statsHU, i, sc, hu);
@@ -6915,7 +6828,7 @@
     realize = clamp(realize, 0.6, 1);
 
     const seed = (input.seed >>> 0) || 0x9e3779b9;
-    const runnable = allSc.filter((s) => s.kind !== 'fold');
+    const runnable = scenarios.filter((s) => s.kind !== 'fold');
     let target = input.iterations || 30000;
     const cards = new Int32Array(7);
     const used = new Uint8Array(52);
@@ -7464,39 +7377,6 @@
     if (typeof input.inspect === 'function') input.inspect({ opps, strengths, board, potWin, aggScaleOf, rangeQuantiles, COMBO_HI, COMBO_LO });
     let solved = mergeSolved(input.solvedMerge);
     if (solved) target = Math.min(target, 6000);
-    // RAISED_FOLD in the heads-up solvers: the bettor's fold odds at hero's raise now (0: the old rule), only with hero's
-    // equity against their range at RF.guard or more (the solvers have no shadows; on the river that is rangeShare, on the
-    // turn the same over every river card).
-    const rfOdds = (o, W) => {
-      if (!(RF && o && o.raisedFold && o.raisedFold.on && toCall > 0)) return 0;
-      const eq = RF.guard > 0 ? (street === 5 ? rangeShare(heroCombo, W, board, strengths[5].hs) : turnRangeShare(heroCombo, W, board, runouts || makeRunouts(board))) : 1;
-      o.raisedFold.eq = Math.round(eq * 1000) / 1000;
-      o.raisedFold.on = eq >= RF.guard;
-      return o.raisedFold.on ? o.raisedFold.odds : 0;
-    };
-    // After a heads-up river or turn solve with RAISED_FOLD on: a raise it plays 10%+ of the time with a hand that beats
-    // under RF.guard of the hands that continue against it (hero's share of their range above their fold cut at that
-    // raise's price) is one the extra folds may be paying for. Then the spot is also solved on the v1.8.63 answers, and
-    // where the new solve raises more than that one (by frequency, or by chips: freq x raise summed), the old solve is the
-    // advice (`leans`; Marwin 3 Dec: no bluffs). So the solvers, like the Monte Carlo's shadows, only take raises away.
-    const rfRaiseCheck = (o, res, again) => {
-      if (!res || !o.raisedFold || !o.raisedFold.on || o.raisedFold.eq == null) return res;
-      const S = o.raisedFold.eq, st = Object.assign({}, o.stats, { foldShift: 0 });
-      const up = (a) => a.kind === 'raise' || (a.kind === 'allin' && a.amount > toCall + 1e-9);
-      const leans = res.actions.some((a) => {
-        if (!(a.freq >= 0.1) || !up(a)) return false;
-        const cut = raisedFoldAt(st, (a.amount - toCall) / Math.max(1e-9, potWin + toCall), street, o.raisedFold.odds);
-        return (S - cut) / Math.max(1e-9, 1 - cut) < RF.guard;
-      });
-      if (!leans) return res;
-      const old = again();
-      if (!old) return res;
-      const freq = (r) => r.actions.reduce((t, a) => t + (up(a) ? a.freq : 0), 0);
-      const chips = (r) => r.actions.reduce((t, a) => t + (up(a) ? a.freq * (a.amount - toCall) : 0), 0);
-      if (freq(res) <= freq(old) + 0.05 && chips(res) <= chips(old) * 1.05 + 0.01 * bigBlind) return res;
-      o.raisedFold.on = false; o.raisedFold.leans = true;
-      return old;
-    };
     if (!solved && street === 5 && opps.length === 1 && input.riverSolver !== false && stack > 0) {
       const o = opps[0], oi = input.opponents[0];
       const heroStats = computeStats({}, HERO_STYLE);
@@ -7507,52 +7387,46 @@
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW,
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC, raisedFold: rfOdds(o, oppW),
+        aggScale: o.aggroFold ? aggScaleOf(o.stats) : 1, raiseFold: RRF, madeCall: RMC,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending,
         // Hero checks first: the player's own check-bet tilt shapes their bets after the check (CHECK_BET_TILT.tree, off).
         checkBet: cbt && cbt.tree && toCall <= 0 && o.pending ? checkBetLearned(oi.tally && oi.tally.shows, cbt).tilt : 0,
         iterations: input.riverIterations,
       };
-      const riverPick = (rcfg) => {
-        let solved = null;
-        // Mark mode's river answers (MARK_MODE.parts.riverAnswer): no made-hand floor for him, under the no-bluff guard.
-        if (MM && MM.parts.riverAnswer && oi.profile === 'mark' && toCall <= 0 && RMC > 0) {
-          solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 }));
-          const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
-          const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
-          if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
-          if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
-        } else if (markUse.riverBets) {
-          // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
-          // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
-          // read's range, so the part folds bluff-catchers and never turns one into a bluff raise.
-          // Folds only (v1.8.60, MARK_RIVER_BETS.folds; `{ folds: false }` is the v1.8.59 rule): where the solve against
-          // the read's range raises (10%+ of the time), the advice is that solve unless the reweighted one folds at least
-          // half the time. A stronger betting range also made thin value raises look worse, and in the simulator the
-          // raises it turned into calls lost 12.7 +- 2.4bb each (49 hands; sims/2026-12-09-markbets/), as his folds to
-          // river raises say they would (part 4). So the part turns calls and raises into folds, and nothing else.
-          const cfgB = Object.assign({}, MARK_RIVER_BETS, typeof MM.parts.riverBets === 'object' ? MM.parts.riverBets : {});
-          const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
-          const freqOf = (S, f) => (S ? S.actions.reduce((t, a) => t + (f(a) ? a.freq : 0), 0) : 0);
-          const own = riverSolve(rcfg);
-          const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
-          const aggr = own && own.actions.some((a) => a.freq >= 0.1 && isUp(a));
-          const guarded = !!(own && aggr && eq < MARK_RIVER.guard);
-          let plain = null;
-          if (own && (guarded || cfgB.folds !== false)) {
-            const W0 = buildRange(Object.assign({}, o.stats, { weakBet: null }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
-            plain = riverSolve(Object.assign({}, rcfg, { oppW: W0 }));
-          }
-          solved = own;
-          if (guarded) { solved = plain; markUse.riverBets.guard = true; }
-          else if (plain && cfgB.folds !== false && plain.actions.some((a) => a.freq >= 0.1 && isUp(a)) && freqOf(own, (a) => a.kind === 'fold') < 0.5) { solved = plain; markUse.riverBets.kept = true; }
-          markUse.eq = Math.round(eq * 1000) / 1000;
-        } else solved = riverSolve(rcfg);
-        return solved;
-      };
-      solved = rfRaiseCheck(o, riverPick(rcfg), () => riverPick(Object.assign({}, rcfg, { raisedFold: 0 })));
-      if (solved && o.raisedFold) solved.raisedFold = { on: o.raisedFold.on, eq: o.raisedFold.eq, leans: o.raisedFold.leans ? 1 : 0 };
+      // Mark mode's river answers (MARK_MODE.parts.riverAnswer): no made-hand floor for him, under the no-bluff guard.
+      if (MM && MM.parts.riverAnswer && oi.profile === 'mark' && toCall <= 0 && RMC > 0) {
+        solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 }));
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
+        if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
+        if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else if (markUse.riverBets) {
+        // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
+        // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
+        // read's range, so the part folds bluff-catchers and never turns one into a bluff raise.
+        // Folds only (v1.8.60, MARK_RIVER_BETS.folds; `{ folds: false }` is the v1.8.59 rule): where the solve against
+        // the read's range raises (10%+ of the time), the advice is that solve unless the reweighted one folds at least
+        // half the time. A stronger betting range also made thin value raises look worse, and in the simulator the
+        // raises it turned into calls lost 12.7 +- 2.4bb each (49 hands; sims/2026-12-09-markbets/), as his folds to
+        // river raises say they would (part 4). So the part turns calls and raises into folds, and nothing else.
+        const cfgB = Object.assign({}, MARK_RIVER_BETS, typeof MM.parts.riverBets === 'object' ? MM.parts.riverBets : {});
+        const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
+        const freqOf = (S, f) => (S ? S.actions.reduce((t, a) => t + (f(a) ? a.freq : 0), 0) : 0);
+        const own = riverSolve(rcfg);
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        const aggr = own && own.actions.some((a) => a.freq >= 0.1 && isUp(a));
+        const guarded = !!(own && aggr && eq < MARK_RIVER.guard);
+        let plain = null;
+        if (own && (guarded || cfgB.folds !== false)) {
+          const W0 = buildRange(Object.assign({}, o.stats, { weakBet: null }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+          plain = riverSolve(Object.assign({}, rcfg, { oppW: W0 }));
+        }
+        solved = own;
+        if (guarded) { solved = plain; markUse.riverBets.guard = true; }
+        else if (plain && cfgB.folds !== false && plain.actions.some((a) => a.freq >= 0.1 && isUp(a)) && freqOf(own, (a) => a.kind === 'fold') < 0.5) { solved = plain; markUse.riverBets.kept = true; }
+        markUse.eq = Math.round(eq * 1000) / 1000;
+      } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
     }
@@ -7562,24 +7436,18 @@
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call' }, input.heroActions || {});
       const aggS = aggScaleOf(o.stats);
-      const oppW = buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
-      const tcfg = { raisePrice: input.raisePrice !== false,
+      const ts = turnSolve({ raisePrice: input.raisePrice !== false,
         board, heroCombo, strengths4: strengths[4], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
-        oppW,
+        oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, respDraw: RD, raisedFold: rfOdds(o, oppW),
+        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, respDraw: RD,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
         turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
-      };
-      const ts = turnSolve(tcfg);
-      const tsF = rfRaiseCheck(o, ts, () => turnSolve(Object.assign({}, tcfg, { raisedFold: 0 })));
-      if (tsF) {
-        solved = Object.assign(tsF, { kind: 'turn' }, o.raisedFold ? { raisedFold: { on: o.raisedFold.on, eq: o.raisedFold.eq, leans: o.raisedFold.leans ? 1 : 0 } } : {});
-        target = Math.min(target, 6000);
-      }
+      });
+      if (ts) { solved = Object.assign(ts, { kind: 'turn' }); target = Math.min(target, 6000); }
     }
     // Computer mode, multiway turn (2-4 opponents, no side pots): the turn solver against the
     // field as one opponent whose hand is the live hand with the most turn equity, sampled
@@ -7875,31 +7743,7 @@
     }
 
     function result() {
-      scenarioEVs(allSc);
-      raisedGuard = shadows.length ? raisedGuardCheck() : null;
-      const ranked = scenarios.slice().sort((a, b) => b.ev - a.ev);
-      return resultRanked(ranked);
-    }
-    // RAISED_FOLD's one-way rule (shadows, above): each raise is valued at the lower of its two EVs, the new answers' and
-    // the v1.8.63 answers' on the same deals (the shadow's numbers replace it where they are lower). Checks, calls and folds
-    // are the same under both, so a raise can only lose ground: the extra folds never pay for a raise the old rule wouldn't
-    // make, and they still take value away from raises that get folded more.
-    let raisedGuard = null;
-    function raisedGuardCheck() {
-      const KEYS = ['n', 'gainSum', 'gainSq', 'foldAll', 'showdowns', 'shareSum', 'wins', 'ties', 'reraised', 'looked', 'rrN', 'rrCall', 'rrCallSq',
-        'vsWins', 'vsTies', 'vsCount', 'oppFolds', 'varSum', 'rrVarN', 'rrVarCall', 'opp', 'oppHU', 'stress',
-        'ev', 'evRead', 'evWorst', 'se', 'callsReraise', 'foldPct', 'reraisedPct', 'lookedPct', 'equityWhenCalled'];
-      let capped = 0;
-      for (const h of shadows) {
-        if (!(h.ev < h.twin.ev)) continue;
-        for (const k of KEYS) if (k in h) h.twin[k] = h[k];
-        capped++;
-      }
-      return { capped, of: shadows.length };
-    }
-    function aggressiveSc(sc) { return sc.kind === 'bet' || sc.kind === 'raise' || (sc.kind === 'allin' && sc.amount > toCall); }
-    function scenarioEVs(list) {
-      for (const sc of list) {
+      for (const sc of scenarios) {
         if (sc.kind === 'fold') { sc.ev = sc.evRead = sc.evWorst = 0; sc.se = 0; continue; }
         const n = Math.max(1, sc.n);
         // Re-raised deals: call the re-raise if that beats folding over them.
@@ -7923,9 +7767,8 @@
         sc.lookedPct = sc.looked / n;
         sc.equityWhenCalled = sc.showdowns ? sc.shareSum / sc.showdowns : null;
       }
-    }
-    function resultRanked(ranked) {
-      const aggressive = aggressiveSc;
+      const ranked = scenarios.slice().sort((a, b) => b.ev - a.ev);
+      const aggressive = (sc) => sc.kind === 'bet' || sc.kind === 'raise' || (sc.kind === 'allin' && sc.amount > toCall);
       // input.mwRaiseEq (simulator option, off by default): no raise against a bet after the flop with two or more
       // opponents in when hero's showdown share against them is under this. The raises go to the end of the list.
       raiseGated = mwRaiseGate();
@@ -8083,21 +7926,6 @@
         scenarios, ranked, best, runnerUp, margin, close, mix, robustWeight, allinTie, allinTieKept,
         credibility, blueprint: bpOut ? bpOut.info : null,
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
-        // RAISED_FOLD at this decision: the bettor's fold odds against hero's raise; where a heads-up solver decided, hero's
-        // share of their range (eq) and whether it applied (on), with `leans` where a raise needed the extra folds and the
-        // spot was solved again on the old answers; where the Monte Carlo decided, how many raises its one-way rule valued
-        // at the old answers (capped). Other solvers (multiway, flop) keep the old answers (on false).
-        raisedFold: (() => {
-          const o = opps.find((x) => x.raisedFold);
-          if (!o) return null;
-          const sr = solved && solved.raisedFold;
-          const r = { odds: Math.round(o.raisedFold.odds * 100) / 100, on: solved ? !!(sr && sr.on) : o.raisedFold.on };
-          const eq = sr ? sr.eq : o.raisedFold.eq;
-          if (eq != null) r.eq = eq;
-          if (sr ? sr.leans : o.raisedFold.leans) r.leans = sr ? sr.leans : 1;
-          if (raisedGuard && !solved) r.capped = raisedGuard.capped;
-          return r;
-        })(),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8119,9 +7947,8 @@
     const ACC = ['n', 'gainSum', 'gainSq', 'foldAll', 'showdowns', 'shareSum', 'wins', 'ties', 'reraised', 'looked', 'rrN', 'rrCall', 'rrCallSq'];
     const ARR = ['vsWins', 'vsTies', 'vsCount', 'oppFolds', 'varSum', 'rrVarN', 'rrVarCall'];
     function partial() {
-      return allSc.map((sc) => {
+      return scenarios.map((sc) => {
         const o = { kind: sc.kind, amount: sc.amount };
-        if (sc.shadow) o.shadow = true;
         for (const k of ACC) o[k] = sc[k] || 0;
         for (const k of ARR) o[k] = sc[k] ? Array.from(sc[k]) : [];
         return o;
@@ -8130,7 +7957,7 @@
     if (Array.isArray(input.merge)) {
       for (const part of input.merge) {
         for (const ps of part) {
-          const sc = allSc.find((x) => x.kind === ps.kind && Math.abs(x.amount - ps.amount) < 1e-9 && !x.shadow === !ps.shadow);
+          const sc = scenarios.find((x) => x.kind === ps.kind && Math.abs(x.amount - ps.amount) < 1e-9);
           if (!sc || sc.kind === 'fold') continue;
           for (const k of ACC) sc[k] += ps[k] || 0;
           for (const k of ARR) if (sc[k]) for (let i = 0; i < sc[k].length && i < ps[k].length; i++) sc[k][i] += ps[k][i];
@@ -8140,8 +7967,7 @@
       target = 0;
     }
 
-    const solvedOut = () => (solved ? Object.assign({ kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) },
-      solved.raisedFold ? { raisedFold: Object.assign({}, solved.raisedFold) } : {}) : null);
+    const solvedOut = () => (solved ? { kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) } : null);
     return { step, result, partial, solvedOut, target, scenarios };
   }
 
@@ -8157,12 +7983,7 @@
       n++; its += g.iterations || 0;
     }
     acts.forEach((a) => { a.freq /= n; a.ev /= n; });
-    const out = { kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts };
-    // RAISED_FOLD: the workers' solves share hero's equity against the range; `leans` counts the ones solved again on the
-    // old answers.
-    const rf = got.filter((g) => g.raisedFold);
-    if (rf.length) out.raisedFold = { on: rf.every((g) => g.raisedFold.on), eq: rf[0].raisedFold.eq, leans: rf.reduce((t, g) => t + (g.raisedFold.leans || 0), 0) };
-    return out;
+    return { kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts };
   }
 
   // Which solver will decide this spot (keep in step with createAnalysis): 'preflop', 'flop' and
@@ -8255,7 +8076,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, RAISED_FOLD, raisedFoldAt, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
