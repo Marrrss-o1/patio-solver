@@ -6,7 +6,7 @@ for measuring changes (those two still work and are left as they were).
 
 ```
 node test/sim/run.js --hands 2000 --players 4 --bots friends                  # solver vs bots fitted to Marwin's friends
-BOTPROFILES=test/sim/profiles-v16r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
+BOTPROFILES=test/sim/profiles-v17r.json node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
      --a-ref main --b-ref my-branch                                           # the main check: the regulars, live budget
 node test/sim/run.js --hands 1000 --players 4 --bots friends --budget live \
      --a-ref main --b-ref my-branch                                           # the same, with the budget Marwin plays
@@ -399,9 +399,78 @@ bots, seed and block size), so a third arm can be added later without replaying 
   size rows, bets on the turn after calling the flop (friends bet under 45% of the pot 0.44, the bots 0.62, n 48) and
   the heads-up flop, turn and river rows, which have 4-15 real bets each (Mark's habits more than the bots'; see the
   lineup note above).
-  v16r is the main check for solver changes from 11 Nov, and v15r is the second look. Files:
+  v16r was the main check for solver changes from 11 Nov to 10 Dec (v17r since), with v15r as the second look. Files:
   /mnt/project-files/patio-solver/sims/2026-11-11-tablecheck/v16r/ (live-v15r-*.txt and live-v16r-*.txt: the same
   seeds on both sets).
+* v17r (10 Dec; `BOTPROFILES=test/sim/profiles-v17r.json`): refitted on the regulars Marwin plays now. The table check
+  of v16r against the hands since 21 Nov (1,873 hands with Marwin dealt in: 378 / 684 / 475 / 336 at 2 / 3 / 4 / 5+
+  handed; default budget, seeds 17102-17105) had 21 / 61 / 43 / 57 rows off by 2 SE or more by table size, 72 pooled.
+  v17r has one bot per regular with 120+ hands since 21 Nov (f1-f10, 1,580 down to 124 hands each; most hands first;
+  names in /mnt/project-files/patio-solver/sim-profile-names-v17r.json, not in this repo), and `pool` (everyone else).
+  How it was built (scripts in /mnt/project-files/patio-solver/scripts/2026-12-10-research/v17/):
+  1. `calibrate.js` on those hands (`--rounds 8`, `--fixed-by` each regular's small blind play and preflop trapping
+     below; `callBig`, `val` and `raise` have wider bounds since v17r, since several regulars sat at the old ones).
+  2. Lineups (run.js): each profile carries `seatWeight` { '2' | '3' | '4' | '5': hands at that table size }, and a
+     block's lineup is a weighted draw from it, so each regular sits about as often as at the real tables (without
+     seatWeight every profile is equally likely, as before). `pool` has none, so it doesn't sit in `--bots friends`
+     lineups; it is still the base of `home` and of the red-team presets.
+  3. Group fits (fit-v14.js main, `--by-size`, `--first-k`) as for v14r-v16r, then each regular's own answers with
+     `fit-v14.js --mark --group-who <all regulars>` (tag = profile id): every cell (answers to Marwin's and the others'
+     first bets after the flop by size, heads-up or multiway; his river bets by big blinds; answers to his first preflop
+     raise and re-raises of it; betting when checked to; answers to his raises after betting) is shrunk by 10 answers
+     toward the group's real share, and a cell the regular met fewer than 8 times takes the group's (the per-player rule's
+     fallback). `--profile '*'` with `--tag '*'` fits the pooled cells onto every bot (used for `pool`).
+  4. Three passes of dumps and fits (fold-cal.js with `BOT_DUMP`, 4,000 / 3,000 / 2,400 / 2,100 hands at 2 / 3 / 4 / 5
+     handed on cloud workers), each fitting what the last left.
+  New knobs (bots.js, all off by default and bit-identical off):
+  - `sbPlay` { hu | mw: [play, raise] }: the small blind in unraised pots plays and raises its own shares of hands. The
+    friends play 0.87 of their small blinds 3+ handed (complete 0.66, raise 0.21) and 0.80 heads-up, where the bots
+    played their VPIP (about 0.6). Fitted per regular.
+  - `pfRaiseW`, `pfTrap`: a softer line between raising and calling preflop, and a share of raises drawn from the whole
+    playing range (strong hands limp and call some of the time, weaker ones raise), with the raise shares unchanged.
+    Fitted on the shows since 21 Nov per regular (the group's best: an edge of 0.06 and t 0.5, -701.9 nats over 1,432
+    shown choices against -1,255 for the old rule).
+  - `raiseSz` { hu | mw: [under 45%, 45-85%, 85%+ pot] }: the raise share over a street's first bet by its size. The
+    friends raise bets of under 45% of the pot 0.14 of the time and bets of 85%+ 0.04-0.07; the bots' raises didn't
+    depend on the size (about 0.09 each).
+  - `openShift.fa` / `fl` / `fn`: first to act after the flop, by who had the initiative on the street before (this
+    bot, someone else, nobody), on top of `openShift.first`. Heads-up the friends bet the flop 0.61 after their own raise,
+    0.37 into the raiser and 0.30 in limped pots, where the bots bet 0.57 / 0.18 / 0.43; per regular it differs far more
+    (into the raiser one bets 0.62, another 0 of 40). Fitted with `fit-v14.js --open-role` (dumps carry `ro`).
+  - `pfOthers` { open | limp: [5 raise-to buckets], rr: [5] }: answers to anyone else's first preflop raise (as
+    `pfContShift` and `heroRR` are for Marwin's). The friends re-raise each other's 3.5-5bb opens 0.085 and raises over
+    limpers 0.049, about as they re-raise Marwin's, where the bots re-raised them 0.15 and 0.14. Fitted with `--pf-others`.
+  - `othersRaiseCut` [flop, turn, river]: a bettor raised by someone other than Marwin continues more. The friends folded
+    0.27 there (n 142), the bots about 0.5. Fitted with `--others-raise` (dumps carry those answers since v17r).
+  Also changed from v16r: `reRaise` x0.7 (the friends re-raise a raise after the flop about 0.05 of the time, the bots
+  0.07), `sizeSt` [0.42, 0.23, 0.55] (flop bets were a little small), `riverAbsShift` re-fitted on Marwin's river bets
+  by size (the bots folded 0.80 to his heads-up river bets of 85%+ of the pot where the friends folded 0.55, n 38).
+  Table check against the hands since 21 Nov, rows off by 2 SE or more, v16r -> v17r (default budget, fold-cal.js dumps,
+  4,000 / 3,000 / 2,400 / 2,100 hands; v16r seeds 17102-17105, v17r fresh seeds 17702-17705, which no fit saw): heads-up
+  21 -> 12, 3-handed 61 -> 31, 4-handed 43 -> 34, 5+ handed 57 -> 43, pooled (`--match-seats`) 72 -> 28; counting only
+  rows with 20+ real answers 16 -> 4, 46 -> 22, 33 -> 19, 35 -> 25 and 72 -> 24. The small blind's rows, the limpers'
+  and openers' answers to Marwin's raises, the re-raises of each other's opens, first-to-act betting and the bettors'
+  answers to each other's raises are on target now; v16r was off on most of them.
+  Still off on v17r (pooled):
+  - Hero's spots still look better against the bots than against the friends: the advised EV at hero's first decision
+    0.96 bb a hand against 0.65 at the table (v16r 0.97), the TD of hero's preflop raises (the EV at his next decision
+    minus the raise's) +4.72bb against +2.98, hero's result 2.26 bb a hand against 0.85 ± 0.60 (v16r 1.95). The answers
+    to his raises are on target, so the gap is in the flop spots those raises lead to.
+  - Shown strength by chips in: the friends show weaker hands in small pots (under 7bb 0.43 of all hands against the
+    bots' 0.48) and stronger ones in big pots (50bb+ 0.76 against 0.71), as on every bot set so far (they can't be made
+    to trap; see v7).
+  - Hero's turn checks come back -2.83bb at the table against -0.90 in the simulator (n 278).
+  - Re-raises over a raise after the flop: the friends nearly never re-raise (0 of 46 bettors raised by another friend
+    on a multiway flop, 0 of 27 players facing hero's multiway flop raise cold), the bots 3-7% of the time.
+  - Everyone folding to hero's 2.5-3.5bb opens: 0.35 in the simulator, 0.16 at the table (n 50); each player's own
+    answer to them is on target, so it is who defends (the big blind more often at the table).
+  - The last pass refit hero's river bets by size for the group (`riverAbsShift`) and left each regular's river answers
+    by big blinds alone, so the heads-up table calls hero's 85%+ river bets 0.33 where the regulars there called 0.09 (n
+    11); pooled over table sizes it is on target (fold 0.55 at the table).
+  Default budget only: hero's own rows at the live budget weren't checked.
+  v17r is the main check for solver changes from 10 Dec; v16r is the second look. Files:
+  /mnt/project-files/patio-solver/sims/2026-12-10-v17r/ (tc/: the table checks of v16r and the last two passes; the
+  profiles of each pass; each regular's fit rows in tc/d/), scripts above.
 * Mark bot, v16r-mark (9 Dec, Mark mode; `BOTPROFILES=test/sim/profiles-v16r-mark.json`, `--bots home:mark` or
   `home:mark,friends`, with `--mark mark`): v16r without f4 (the regular fitted on all of Mark's hands) plus `mark`,
   fitted on Mark's own hands since 21 Nov only (his game changed then: analysis/2026-12-08-mark.md), every account of

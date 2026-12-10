@@ -100,11 +100,18 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # rows 25 -> 16; heads-up opens folded 0.58 -> 0.46, the friends 0.38. The main check on
                          # 11 Nov until v16r.
                          # profiles-v16r.json (11 Nov): v15r with river bets at the friends' size (`sizeSt`
-                         # [0, 0, 0.55]: the bots bet a median 33% of the pot on the river, the friends 68%). THE MAIN
-                         # CHECK since 11 Nov (live table check pooled: rows off 32 -> 26, bet-size rows 9 -> 2; hero's
-                         # sim result 2.24 -> 2.02 bb a hand, the table 0.82); v15r is the second look. Rows v16r
-                         # still misses (turn TD: bots raise and call hero's turn bets with stronger hands than read;
-                         # turn bets after a call too small): test/sim/README.md, v15r and v16r.
+                         # [0, 0, 0.55]: the bots bet a median 33% of the pot on the river, the friends 68%). The main
+                         # check 11 Nov - 10 Dec (live table check pooled: rows off 32 -> 26, bet-size rows 9 -> 2;
+                         # hero's sim result 2.24 -> 2.02 bb a hand, the table 0.82); the second look since v17r.
+                         # profiles-v17r.json (10 Dec): refitted on the regulars since 21 Nov (one bot per regular with
+                         # 120+ hands, f1-f10, seated as often as each played at that table size: `seatWeight`), each
+                         # regular's answers fitted on their own hands with the group's as the fallback, plus the small
+                         # blind's play, preflop trapping, raises by bet size, first-to-act bets by initiative and the
+                         # answers to each other's raises (bots.js v17r knobs). THE MAIN CHECK since 10 Dec. Table check
+                         # against the hands since 21 Nov (default budget): rows off v16r -> v17r 21 -> 12 heads-up,
+                         # 61 -> 31 3-handed, 43 -> 34 4-handed, 57 -> 43 5+ handed, 72 -> 28 pooled. Still off: hero's
+                         # spots look better against the bots (advised EV 0.96 vs 0.65 bb a hand), shown strength by
+                         # chips in, hero's turn checks: test/sim/README.md, v17r.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
                          # the rows a bot set must match (answers to bets and raises, preflop raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
@@ -137,7 +144,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Known gaps / ideas
 
-- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v16r since 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
+- Merge bar (Marwin, 5 Nov): a change goes in switched on when it wins in the simulator (the regulars: v17r since 10 Dec, v16r from 11 Nov, v15r and v14r earlier that day, v12r before) with npm test
   passing. A fix the simulator can't judge (the bots don't have the habit it reads) is decided on the logs and how the
   group plays: on if the log evidence is clear and the simulator shows no real loss (checkBetTilt, bigRaiseRange;
   mwBetFold until its later hands disagreed, v1.8.42; its replacement MW_BET_SLOPE won on bots given the habit, v1.8.52).
