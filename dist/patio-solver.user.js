@@ -2861,7 +2861,10 @@ function ENGINE() {
   // river/): folded 0.44, read 0.32 with the floor and 0.40 without; +6.8 +- 4.4 nats without (Mark +5.0, n 78; the
   // rest +1.8, n 66; from 21 Nov +9.2, n 75). Each player's own answers on top (a floor weight or a cut shift of their
   // own, from earlier days) scored no better out of time (+6.0 to +6.6), so the player's read is what moves it.
-  const RIVER_VALUE = { on: false, guard: 0.5 };
+  // `turn` (off; { turn: true }) does the same in the heads-up turn solver's river subgames: on each river card where
+  // hero's own hand beats `guard` or more of the opponent's reach at hero's river bet, that answer is read without the
+  // floor, so the turn values the river as the river solver will play it.
+  const RIVER_VALUE = { on: false, guard: 0.5, turn: false };
   function riverValueOf(input) {
     const v = input.riverValue;
     if (v === false || (v == null && !RIVER_VALUE.on)) return null;
@@ -4455,6 +4458,24 @@ function ENGINE() {
       }
       return (absCache[c] = out);
     }
+    // Value only (cfg.madeCallGuard, RIVER_VALUE.turn): hero's own hand beats that share or more of the opponent's reach r
+    // on river card c (rangeShare's count), so their answer to hero's bet there is read without the made-hand floor.
+    function heroAhead(r, c) {
+      const g = cfg.madeCallGuard;
+      if (!(g > 0)) return false;
+      const RH = H.R[c];
+      if (!RH.valid[h0]) return false;
+      const me = RH.score[h0], a = H.hi[h0], b = H.lo[h0], RO = O.R[c];
+      let tot = 0, got = 0;
+      for (let i = 0; i < O.n; i++) {
+        const w = r[i];
+        if (!(w > 0) || !RO.valid[i] || O.hi[i] === a || O.hi[i] === b || O.lo[i] === a || O.lo[i] === b) continue;
+        tot += w;
+        const v = RO.score[i];
+        if (v < me) got += w; else if (v === me) got += w / 2;
+      }
+      return tot > 0 && got / tot >= g;
+    }
     // River cards that make the board a straight or better: the opponent's hands that only play
     // the board call any bet (boardPlayers).
     const tieCache = new Array(52);
@@ -4572,7 +4593,7 @@ function ENGINE() {
         // (after the opponent's own river check), as the river solver does.
         const rmq = cfg.riverModel && cfg.riverModel.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
         n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, rootRaise, rmq, n5, aggS, n5 === 5 ? riverTies(card) : null,
-          n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise ? riverAbs(card) : null,
+          n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
           n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null);
         if (cfg.riverModel && !(facing > 0) && (n5 === 5 || cfg.riverModel.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
         // Reach under the read's strategy, so river subgames know the read's range there.
@@ -7680,7 +7701,7 @@ function ENGINE() {
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
+        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,

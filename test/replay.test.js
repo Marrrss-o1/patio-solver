@@ -3823,6 +3823,25 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
   assert.deepStrictEqual(t.hand.advice[0].riverValue, { eq: kq.riverValue.eq });
 });
 
+test('riverValue turn: the turn solver\'s river subgames read the answer without the floor on cards where hero\'s hand is ahead', () => {
+  const spot = (h, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false, pot: 40, stack: 120,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'call', turn: '' } }], heroActions: { pre: 'call', flop: 'bet' } }, x)));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  assert.strictEqual(E.RIVER_VALUE.turn, false);
+  for (const h of ['Th Td', 'Ad Kd']) {
+    const m = spot(h), t = spot(h, { riverValue: { turn: true } });
+    assert.strictEqual(m.solver.kind, 'turn');
+    // The river part alone and a guard nobody reaches leave the turn as it was.
+    assert.deepStrictEqual(evs(spot(h, { riverValue: true })), evs(m), h);
+    assert.deepStrictEqual(evs(spot(h, { riverValue: { turn: true, guard: 1.01 } })), evs(m), h);
+    // Ahead on most rivers: made hands no longer pay off every bet, so each bet is worth less.
+    for (const [k, a, ev] of evs(t)) if (k === 'bet') assert.ok(ev < m.ranked.find((x) => x.kind === k && x.amount === a).ev, `${h} bet ${a}`);
+  }
+  // Without the floor everywhere (turnMadeCall false) ace-high's river bluffs would pay; value only they don't.
+  const ak = spot('Ad Kd', { riverValue: { turn: true } }), nf = spot('Ad Kd', { turnMadeCall: false });
+  assert.ok(nf.ranked[0].ev > ak.ranked[0].ev + 1, `${nf.ranked[0].ev} vs ${ak.ranked[0].ev}`);
+});
+
 test('Mark mode part 2 (checkedTo): the tracker keeps each player\'s chances to bet after hero\'s check heads-up, the same from stored hands', () => {
   // Random two- and three-handed hands through one tracker; the list against the hand log read on its own.
   const r = F.rng32(20261209);
