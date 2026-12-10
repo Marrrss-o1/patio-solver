@@ -137,6 +137,77 @@ test('hands saved by another tab are kept, exported and pruned with the rest', a
   assert.strictEqual(area.hands().length, 50);
 });
 
+test('two panels on one table (10 Dec): copies left out of the reads, found near a hand, kept in files', async () => {
+  const area = fakeArea();
+  const a = HL.create(area, DB), b = HL.create(area, DB);
+  const dbA = (await a.load(MEM, RAW)).db, dbB = (await b.load(MEM, RAW)).db;
+  let id = 7284279000;
+  const dealt = () => ({ t: 1881, ev: 'game:cards_dealt_to_player', d: [0, 1, 2, 3].map((i) => ({ playerPos: 's' + i, cardData: { uniqueID: id++ }, delay: 225 })) });
+  for (let i = 0; i < 6; i++) {
+    const e = logHand(dbA);
+    e.raw.push(dealt());
+    e.advice = [{ text: 'Bet $9' }];
+    await a.save(dbA);
+    // The second panel opens at the fourth hand: its copy starts 1-3 ms later, with its own advice.
+    if (i >= 3) {
+      const c = JSON.parse(JSON.stringify(e));
+      c.t += 2; c.advice = [{ text: 'Bet $6' }];
+      dbB.history.push(c);
+      await b.save(dbB);
+    }
+  }
+  assert.strictEqual(area.hands().length, 9);
+  // Rebuilds and tags read each hand once, the first copy.
+  const all = await a.exportAll(dbA);
+  assert.deepStrictEqual(all.map((e) => e.t), dbA.history.map((e) => e.t));
+  assert.ok(all.every((e) => e.advice[0].text === 'Bet $9'));
+  assert.deepStrictEqual((await b.exportAll(dbB)).map((e) => e.t), dbA.history.map((e) => e.t));
+  // Files keep both (the export mark counts every stored time); the log tools drop the copy.
+  assert.strictEqual((await a.exportRange(dbA, -Infinity, Infinity)).length, 9);
+  // Either panel finds the other's copy of its newest hand, reading only the keys near it.
+  area.log.gets = [];
+  assert.strictEqual(await a.copiesOf(dbA.history.slice(-1)), 1);
+  assert.deepStrictEqual(area.log.gets, [1]);
+  assert.strictEqual(await b.copiesOf(dbB.history.slice(-1)), 1);
+  assert.strictEqual(await a.copiesOf(dbA.history.slice(-3)), 3);
+  // A hand only one panel logged, or one with no raw events, has none (and reads nothing).
+  area.log.gets = [];
+  assert.strictEqual(await a.copiesOf(dbA.history.slice(1, 2)), 0);
+  assert.strictEqual(await a.copiesOf([{ t: dbA.history[5].t }]), 0);
+  assert.deepStrictEqual(area.log.gets, []);
+  // Without getKeys (Chrome before 130) it doesn't read every hand to look: null.
+  const old = fakeArea({ noKeys: true });
+  for (const [k, v] of area.m) old.m.set(k, v);
+  assert.strictEqual(await HL.create(old, DB).copiesOf(dbA.history.slice(-1)), null);
+  // dropCopies: the first in list order stays; the same ids 5 s or more apart, hands without them, other ids all stay.
+  const h = dbA.history[5], copy = dbB.history[2];
+  assert.strictEqual(HL.copyKey(h), HL.copyKey(copy));
+  assert.notStrictEqual(HL.copyKey(h), HL.copyKey(dbA.history[4]));
+  assert.strictEqual(HL.copyKey({ t: 1, raw: [] }), null);
+  const info = {};
+  assert.deepStrictEqual(HL.dropCopies([copy, h], info), [copy]);
+  assert.strictEqual(info.copies, 1);
+  const late = Object.assign({}, copy, { t: h.t + HL.COPY_MS });
+  assert.strictEqual(HL.dropCopies([h, late]).length, 2);
+  const bare = { t: h.t + 1 };
+  assert.strictEqual(HL.dropCopies([h, bare, dbA.history[4]]).length, 3);
+  // Import: a file holding both copies adds the first only, and a copy of a stored hand counts as already here.
+  const stored = dbA.history.slice(0, 4);
+  const keep = new Set(HL.dropCopies(stored.concat([dbA.history[4], dbB.history[1], dbB.history[0]])));
+  assert.deepStrictEqual([dbA.history[4], dbB.history[1], dbB.history[0]].filter((e) => keep.has(e)), [dbA.history[4]]);
+  // The log tools (test/merge-logs.js loadHands) drop them too, unless asked to keep them.
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const M = require('./merge-logs.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'patio-copies-'));
+  const file = path.join(dir, 'two-panels.json');
+  fs.writeFileSync(file, HL.toFile(await a.exportRange(dbA, -Infinity, Infinity)));
+  const linfo = {};
+  assert.deepStrictEqual(M.loadHands([file], { info: linfo }).map((e) => e.t), dbA.history.map((e) => e.t));
+  assert.strictEqual(linfo.copies, 3);
+  assert.strictEqual(M.loadHands([file], { keepCopies: true }).length, 9);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('the default keeps 1,000 hands', async () => {
   const area = fakeArea();
   const hl = HL.create(area, DB);
@@ -525,7 +596,7 @@ test('merge-logs: files and folders, each hand once, the fuller copy kept', () =
   assert.deepStrictEqual(got[2].net, { A: 4 }, 'the copy with the result wins');
   assert.deepStrictEqual(got[3].net, { A: -1 });
   assert.strictEqual(got[4].raw.length, 3, 'then the copy with more raw events');
-  assert.deepStrictEqual(info, { files: 3, read: 8, dupes: 3, excluded: 0 });
+  assert.deepStrictEqual(info, { files: 3, read: 8, dupes: 3, excluded: 0, copies: 0 });
   // Hands in test/exclude-hands.json (a deliberate chip dump) are left out unless keepExcluded.
   const dump = { t: 1794318883077, hero: ['2s', '2d'], board: [] };
   fs.writeFileSync(path.join(dir, 'e-dump.json'), HL.toFile([dump]));

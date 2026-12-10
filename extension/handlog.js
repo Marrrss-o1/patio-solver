@@ -116,9 +116,10 @@
       return [...byKey.values()].sort((a, b) => (a.t || 0) - (b.t || 0));
     }
 
-    // Every stored hand, oldest first.
+    // Every stored hand, oldest first. Copies from a second panel are left out (dropCopies): every caller rebuilds or
+    // tags the reads from these.
     async function exportAll(db) {
-      return withMemory((await area.get(null)) || {}, db, () => true);
+      return dropCopies(withMemory((await area.get(null)) || {}, db, () => true));
     }
 
     // The hands with from < t <= to, oldest first. Only those keys are read (the key holds the
@@ -169,7 +170,54 @@
       return Object.assign({ added: keys.length - drop.filter((k) => items[k]).length }, r2);
     }
 
-    return { load, save, exportAll, exportRange, times, addHands, count: () => stored.length };
+    // How many hands stored under another key are copies of `entries` (copyKey): a second panel logging the same table.
+    // Only the keys within COPY_MS of each hand are read. null if storage couldn't be read or can't list its keys
+    // without reading every hand (chrome.storage.local.getKeys came in Chrome 130).
+    async function copiesOf(entries) {
+      const want = (entries || []).map((e) => ({ e, k: copyKey(e) })).filter((x) => x.k && x.e.t != null);
+      if (!want.length) return 0;
+      if (!area.keys) return null;
+      const keys = await area.keys();
+      if (!keys) return null;
+      const own = new Set(want.map((x) => keyOf.get(x.e) || baseKey(x.e)));
+      const near = keys.filter((k) => isHand(k) && !own.has(k) && want.some((x) => Math.abs(keyTime(k) - x.e.t) < COPY_MS));
+      if (!near.length) return 0;
+      const got = await area.get(near);
+      if (!got) return null;
+      const ks = new Set(want.map((x) => x.k));
+      return near.filter((k) => got[k] && ks.has(copyKey(got[k]))).length;
+    }
+
+    return { load, save, exportAll, exportRange, times, addHands, copiesOf, count: () => stored.length };
+  }
+
+  // ---------- copies from a second panel ----------
+  // Two panels open on one table (10 Dec from 22:08, most likely two tabs) each log every hand, with their own advice,
+  // under start times 1-3 ms apart. Rebuilding the reads from such a log counts those hands twice. A copy has the same
+  // dealt cards' ids (game:cards_dealt_to_player's uniqueIDs, which the game draws fresh each hand) within COPY_MS; the
+  // start time + hero's cards key the log tools and Import use misses it, since the start times differ.
+  const COPY_MS = 5000;
+  function copyKey(e) {
+    const raw = e && Array.isArray(e.raw) ? e.raw : null;
+    const r = raw && raw.find((x) => x && x.ev === 'game:cards_dealt_to_player');
+    const ids = r && Array.isArray(r.d) ? r.d.map((c) => c && c.cardData && c.cardData.uniqueID) : null;
+    return ids && ids.length && ids.every((x) => x != null) ? JSON.stringify(ids) : null;
+  }
+  // The hands without the copies: of each set of copies the first in list order is kept (in a list sorted by time, the
+  // earliest). Hands with no dealt cards' ids (no raw events) are all kept. `info.copies` counts what was dropped.
+  function dropCopies(list, info) {
+    const seen = new Map();
+    const out = [];
+    let dropped = 0;
+    for (const e of list || []) {
+      const k = copyKey(e);
+      const prev = k ? seen.get(k) : null;
+      if (prev && prev.some((t) => Math.abs((e.t || 0) - t) < COPY_MS)) { dropped++; continue; }
+      if (k) { if (prev) prev.push(e.t || 0); else seen.set(k, [e.t || 0]); }
+      out.push(e);
+    }
+    if (info) info.copies = (info.copies || 0) + dropped;
+    return out;
   }
 
   // ---------- exports of new hands ----------
@@ -231,7 +279,7 @@
     return `patio-hand-log-${day(a)}-${hm(a)}-to-${day(a) === day(b) ? '' : day(b) + '-'}${hm(b)}.json`;
   }
 
-  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, nextMark, sessions, toFile, fileName };
+  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, COPY_MS, copyKey, dropCopies, nextMark, sessions, toFile, fileName };
   g.PatioHandLog = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -11,10 +11,15 @@
 // plays), hands in its `ranges` (sessions not played for real) and hands an export marks `excluded` (sessions left out
 // of the reads on the panel, v1.8.47) are left out unless opts.keepExcluded (info.excluded counts them).
 //
+// A hand logged by two panels on one table (10 Dec from 22:08, two tabs) is two hands to the key above, since their
+// start times differ by a few ms: the later copy (same dealt cards' ids within 5 s, extension/handlog.js dropCopies) is
+// left out unless opts.keepCopies (info.copies counts them).
+//
 //   const { loadHands } = require('./merge-logs.js'); loadHands(['logs/'])  // or a list of files
 //   node test/merge-logs.js <out.json> <exports or folders...> [--keep-excluded]  // writes one merged file
 const fs = require('fs');
 const path = require('path');
+const { dropCopies } = require('../extension/handlog.js');
 
 const keyOf = (h) => h.t + ':' + (h.hero || []).join('');
 
@@ -50,12 +55,12 @@ function files(paths, skip) {
 }
 
 // opts.quiet: no warning for files in a folder that aren't hand logs. opts.skip: a resolved path
-// to leave out (the merged file itself). opts.info: filled in with { files, read, dupes, excluded } counts.
-// opts.keepExcluded: keep the hands in test/exclude-hands.json.
+// to leave out (the merged file itself). opts.info: filled in with { files, read, dupes, excluded, copies } counts.
+// opts.keepExcluded: keep the hands in test/exclude-hands.json. opts.keepCopies: keep a second panel's copies.
 function loadHands(paths, opts = {}) {
   const byKey = new Map();
   const info = opts.info || {};
-  info.files = 0; info.read = 0; info.dupes = 0; info.excluded = 0;
+  info.files = 0; info.read = 0; info.dupes = 0; info.excluded = 0; info.copies = 0;
   const drop = opts.keepExcluded ? () => false : excluder();
   for (const { file, inDir } of files(paths, opts.skip)) {
     let list = null;
@@ -76,7 +81,8 @@ function loadHands(paths, opts = {}) {
       if (!was || fuller(h, was) >= 0) byKey.set(k, h);
     }
   }
-  return [...byKey.values()].sort((a, b) => a.t - b.t);
+  const all = [...byKey.values()].sort((a, b) => a.t - b.t);
+  return opts.keepCopies ? all : dropCopies(all, info);
 }
 
 // The export format: one hand per line (extension/handlog.js toFile).
@@ -98,6 +104,7 @@ if (require.main === module) {
   fs.writeFileSync(out, toFile(hands));
   const day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
   console.log(`${hands.length} hands from ${info.files} files (${info.dupes} copies of the same hand dropped` +
-    (info.excluded ? `, ${info.excluded} in test/exclude-hands.json left out` : '') + ')' +
+    (info.excluded ? `, ${info.excluded} in test/exclude-hands.json left out` : '') +
+    (info.copies ? `, ${info.copies} logged twice by a second panel` : '') + ')' +
     (hands.length ? `, ${day(hands[0].t)} to ${day(hands[hands.length - 1].t)} UTC` : '') + ` -> ${out}`);
 }

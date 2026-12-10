@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57; markMode.checkedTo in v1.8.58; its guard and markMode.riverBets in v1.8.59; both on in v1.8.61). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57; markMode.checkedTo in v1.8.58; its guard and markMode.riverBets in v1.8.59; both on in v1.8.61; allinTieRisk in v1.8.62). Update a row
 when its switch changes.
 
 Columns:
@@ -37,6 +37,7 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | `shoveRange` | on | v1.8.17 | logs: 5 shown all-in re-raises, +1.8 nats | |
 | `deepShove` (`low` 20) | on, per player | v1.8.27 (low v1.8.30) | logs: Mark's 7 shown deep jams all top 14%; sim with a tight shover about +28 ± 6, plain regulars -3.3 ± 2.3 | |
 | `allinTie` | 1bb | v1.8.25 | Marwin's ask; sim +11.7 ± 3.0 | |
+| `allinTieRisk` (for `allinTie`, an all-in risking under the margin keeps its pick) | on | v1.8.62 | logs: all 9 such swaps to 10 Dec gave up 1.86bb by the EVs (10 Dec #62 folded the last chip, +0.45bb to call); sim: identical at normal depths, heads-up 1.5bb +12.3 ± 0.9 (sims/2026-12-10-night) | |
 | `allinTieLeft` (for `allinTie`, a call or raise leaving under a quarter of the pot behind counts as all-in) | 0.25 | v1.8.49 | logs: 27 Nov #66 (a 4-bet leaving 28 into 302) and #68 (a call leaving 4 into 72); 3 of 2,095 preflop and 8 of 2,575 postflop picks change, all toward the all-in; sim (no-loss rule): +0.7 ± 8.3 (sims/2026-11-27-rrread) | |
 | `pfCommit` | off | v1.8.10 | sim -24.5 ± 14.2 and -18.8 ± 18.0 | |
 | `pfImplied` | unset | sim only | 0.5: -55.3 ± 18.0 | |

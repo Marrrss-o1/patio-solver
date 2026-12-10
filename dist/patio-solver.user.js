@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.61
+// @version      1.8.62
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -2800,6 +2800,11 @@ function ENGINE() {
   // the share): 27 Nov #66 swapped K9o's shove (+5.5) for a 4-bet leaving 28 chips behind into 302 (+5.4), and #68's
   // flop shove (+8.2) for a call leaving 4 chips into 72 (+7.5); both stack off just the same.
   const ALLIN_TIE_LEFT = 0.25;
+  // ... but only for an all-in that puts at least the margin at risk (v1.8.62, input.allinTieRisk; false is the v1.8.61
+  // rule): with less than the margin left to lose (a last chip or two), the fold or check was always within the margin, so
+  // every such all-in was given up. All logs to 10 Dec: 9 times, 1.86bb in all (10 Dec #62: calling the last chip was
+  // +0.45bb, the advice folded; #57 checked a 2-chip shove worth 0.31bb more). At risk = the chips the all-in adds, up to
+  // what the deepest player still in can match.
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
   // continueRule's committed-player rule (pfCommitCall) ramps in between these shares of the stack already in.
@@ -7822,6 +7827,17 @@ function ENGINE() {
       return input.opponents.length > 0 && input.opponents.every((x) => x.stack != null && isFinite(+x.stack) && hb + o.amount - (+x.bet || 0) >= +x.stack - 1e-9);
     }
 
+    // The chips an all-in option can lose: what it adds, up to what the deepest player still in can match.
+    function allInRisk(o) {
+      const hb = +input.heroBet || 0;
+      let cover = -Infinity;
+      for (const x of input.opponents) {
+        if (x.stack == null || !isFinite(+x.stack)) return +o.amount || 0;
+        cover = Math.max(cover, (+x.bet || 0) + +x.stack);
+      }
+      return Math.max(0, Math.min(+o.amount || 0, cover - hb));
+    }
+
     // A call, bet or raise that leaves under `share` of the pot it makes behind, once the deepest player still in calls it.
     function leavesLittle(o, share) {
       if (!o || (o.kind !== 'bet' && o.kind !== 'raise' && o.kind !== 'call')) return false;
@@ -7898,11 +7914,12 @@ function ENGINE() {
       if (tieBB > 0 && best && isAllInOption(best)) {
         const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
           .sort((a, b) => b.ev - a.ev);
-        const safe = near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
+        const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
+        const safe = small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
         if (safe) {
           allinTie = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - safe.ev };
           runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
-        } else if (near.length) allinTieKept = { kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev };
+        } else if (near.length) allinTieKept = Object.assign({ kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev }, small ? { small: true } : {});
       }
       const passive = scenarios.find((s) => s.kind === 'check' || s.kind === 'call');
       const base = scenarios.find((s) => s.kind !== 'fold');
@@ -10595,9 +10612,10 @@ ENGINE();
       return [...byKey.values()].sort((a, b) => (a.t || 0) - (b.t || 0));
     }
 
-    // Every stored hand, oldest first.
+    // Every stored hand, oldest first. Copies from a second panel are left out (dropCopies): every caller rebuilds or
+    // tags the reads from these.
     async function exportAll(db) {
-      return withMemory((await area.get(null)) || {}, db, () => true);
+      return dropCopies(withMemory((await area.get(null)) || {}, db, () => true));
     }
 
     // The hands with from < t <= to, oldest first. Only those keys are read (the key holds the
@@ -10648,7 +10666,54 @@ ENGINE();
       return Object.assign({ added: keys.length - drop.filter((k) => items[k]).length }, r2);
     }
 
-    return { load, save, exportAll, exportRange, times, addHands, count: () => stored.length };
+    // How many hands stored under another key are copies of `entries` (copyKey): a second panel logging the same table.
+    // Only the keys within COPY_MS of each hand are read. null if storage couldn't be read or can't list its keys
+    // without reading every hand (chrome.storage.local.getKeys came in Chrome 130).
+    async function copiesOf(entries) {
+      const want = (entries || []).map((e) => ({ e, k: copyKey(e) })).filter((x) => x.k && x.e.t != null);
+      if (!want.length) return 0;
+      if (!area.keys) return null;
+      const keys = await area.keys();
+      if (!keys) return null;
+      const own = new Set(want.map((x) => keyOf.get(x.e) || baseKey(x.e)));
+      const near = keys.filter((k) => isHand(k) && !own.has(k) && want.some((x) => Math.abs(keyTime(k) - x.e.t) < COPY_MS));
+      if (!near.length) return 0;
+      const got = await area.get(near);
+      if (!got) return null;
+      const ks = new Set(want.map((x) => x.k));
+      return near.filter((k) => got[k] && ks.has(copyKey(got[k]))).length;
+    }
+
+    return { load, save, exportAll, exportRange, times, addHands, copiesOf, count: () => stored.length };
+  }
+
+  // ---------- copies from a second panel ----------
+  // Two panels open on one table (10 Dec from 22:08, most likely two tabs) each log every hand, with their own advice,
+  // under start times 1-3 ms apart. Rebuilding the reads from such a log counts those hands twice. A copy has the same
+  // dealt cards' ids (game:cards_dealt_to_player's uniqueIDs, which the game draws fresh each hand) within COPY_MS; the
+  // start time + hero's cards key the log tools and Import use misses it, since the start times differ.
+  const COPY_MS = 5000;
+  function copyKey(e) {
+    const raw = e && Array.isArray(e.raw) ? e.raw : null;
+    const r = raw && raw.find((x) => x && x.ev === 'game:cards_dealt_to_player');
+    const ids = r && Array.isArray(r.d) ? r.d.map((c) => c && c.cardData && c.cardData.uniqueID) : null;
+    return ids && ids.length && ids.every((x) => x != null) ? JSON.stringify(ids) : null;
+  }
+  // The hands without the copies: of each set of copies the first in list order is kept (in a list sorted by time, the
+  // earliest). Hands with no dealt cards' ids (no raw events) are all kept. `info.copies` counts what was dropped.
+  function dropCopies(list, info) {
+    const seen = new Map();
+    const out = [];
+    let dropped = 0;
+    for (const e of list || []) {
+      const k = copyKey(e);
+      const prev = k ? seen.get(k) : null;
+      if (prev && prev.some((t) => Math.abs((e.t || 0) - t) < COPY_MS)) { dropped++; continue; }
+      if (k) { if (prev) prev.push(e.t || 0); else seen.set(k, [e.t || 0]); }
+      out.push(e);
+    }
+    if (info) info.copies = (info.copies || 0) + dropped;
+    return out;
   }
 
   // ---------- exports of new hands ----------
@@ -10710,13 +10775,13 @@ ENGINE();
     return `patio-hand-log-${day(a)}-${hm(a)}-to-${day(a) === day(b) ? '' : day(b) + '-'}${hm(b)}.json`;
   }
 
-  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, nextMark, sessions, toFile, fileName };
+  const api = { create, PREFIX, KEEP, REWRITE, SETTLE_MS, SESSION_GAP, COPY_MS, copyKey, dropCopies, nextMark, sessions, toFile, fileName };
   g.PatioHandLog = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.61";
+var PATIO_VERSION = "1.8.62";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -10868,6 +10933,19 @@ function slim(r) {
     return p;
   }
   function flush() { if (saveTimer) saveDb(true); }
+  // Two panels on one table (two tabs) each solve every decision on this phone and log every hand twice (as on the
+  // computer's panel, 10 Dec). A few seconds after a hand ends (the save waits 1.5 s), a copy of it in storage from the
+  // other tab says so (handlog.js copiesOf); the next hand without one takes the note away.
+  var twoPanels = false, COPY_CHECK_MS = 4000;
+  function checkCopies() {
+    if (!tracker || !handLog) return;
+    var h = tracker.db.history || [];
+    handLog.copiesOf(h.slice(-1)).then(function (n) {
+      if (n == null || (n > 0) === twoPanels) return;
+      twoPanels = n > 0;
+      render();
+    }).catch(function () { return null; });
+  }
   W.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flush(); });
   // Hands logged since the last "Hand log" export (the export mark). From LOG_REMIND on (50 with page storage, which
@@ -11401,7 +11479,7 @@ function slim(r) {
     var logDue = unexported() >= (legacy ? 50 : LOG_REMIND);
     var asking = tracker.linkAsks && Object.keys(tracker.linkAsks).length;
     var askingWho = !asking && tracker.whoAsks && Object.keys(tracker.whoAsks).length;
-    var logBadge = !fresh && !thinking ? (asking ? '<span class="badge">same player?</span>' : askingWho ? '<span class="badge">who is this?</span>' : '') + (logDue ? '<span class="badge">export log</span>' : '') : '';
+    var logBadge = !fresh && !thinking ? (asking ? '<span class="badge">same player?</span>' : askingWho ? '<span class="badge">who is this?</span>' : '') + (logDue ? '<span class="badge">export log</span>' : '') + (twoPanels ? '<span class="badge">2 tabs open</span>' : '') : '';
     dot.className = 'dot' + (blocked ? '' : hookProblem ? ' bad' : (fresh || thinking) ? ' turn' : tracker.snap ? ' live' : '');
     chev.textContent = ui.expanded ? '▴' : '▾';
     panel.classList.toggle('stale', !!(advice && advice.stale));
@@ -11423,6 +11501,7 @@ function slim(r) {
 
     var h = tracker.hand, html = '';
     if (hookProblem && HOOK_MSG[hookProblem]) html += '<div class="status neg">' + esc(HOOK_MSG[hookProblem]) + '</div>';
+    if (twoPanels) html += '<div class="status neg">Patio Solver is running in another tab on this table too. Close one: both solve every decision on this phone, and every hand is logged twice.</div>';
     var heroCards = h ? h.heroUids.map(function (u) { return h.heroCards[u]; }).filter(Boolean) : [];
     if (heroCards.length || (h && h.board.length)) {
       html += '<div class="hand">' + heroCards.map(cardHtml).join('') + (h.board.length ? '<span class="muted">&nbsp;board</span>' + h.board.map(cardHtml).join('') : '') + '</div>';
@@ -11712,8 +11791,11 @@ function slim(r) {
     if (!handLog) throw new Error('this browser can\'t store the full hand log, so only a reads file can be imported here');
     var key = function (e) { return e.t + ':' + (e.hero || []).join(''); };
     return handLog.exportAll(tracker.db).then(function (stored) {
-      var have = new Set(stored.map(key)), fresh = [];
-      list.forEach(function (e) { if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); fresh.push(e); } });
+      var have = new Set(stored.map(key)), unseen = [];
+      list.forEach(function (e) { if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); unseen.push(e); } });
+      // Copies from a second panel count as already here: the reads would count those hands twice (dropCopies).
+      var keep = new Set(PatioHandLog.dropCopies(stored.concat(unseen)));
+      var fresh = unseen.filter(function (e) { return keep.has(e); });
       return handLog.addHands(fresh).then(function (add) {
         if (!add.ok) throw new Error(add.error || 'storage write failed');
         // Names in logs without account ids map to the ids the reads here already use.
@@ -11863,6 +11945,7 @@ function slim(r) {
       if (type === 'save') saveDb();
       else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       else if (type === 'handEnd') {
+        setTimeout(checkCopies, COPY_CHECK_MS);
         cancelRunning(); if (advice) advice.stale = true; thinking = false; reqId++; lastTurn = null; status = 'Hand over. Waiting for the next one…';
         if (ui.showLog) refreshLog(); else render();
       } else if (type === 'turn') {

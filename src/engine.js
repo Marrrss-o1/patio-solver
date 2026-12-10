@@ -2784,6 +2784,11 @@
   // the share): 27 Nov #66 swapped K9o's shove (+5.5) for a 4-bet leaving 28 chips behind into 302 (+5.4), and #68's
   // flop shove (+8.2) for a call leaving 4 chips into 72 (+7.5); both stack off just the same.
   const ALLIN_TIE_LEFT = 0.25;
+  // ... but only for an all-in that puts at least the margin at risk (v1.8.62, input.allinTieRisk; false is the v1.8.61
+  // rule): with less than the margin left to lose (a last chip or two), the fold or check was always within the margin, so
+  // every such all-in was given up. All logs to 10 Dec: 9 times, 1.86bb in all (10 Dec #62: calling the last chip was
+  // +0.45bb, the advice folded; #57 checked a 2-chip shove worth 0.31bb more). At risk = the chips the all-in adds, up to
+  // what the deepest player still in can match.
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
   // continueRule's committed-player rule (pfCommitCall) ramps in between these shares of the stack already in.
@@ -7806,6 +7811,17 @@
       return input.opponents.length > 0 && input.opponents.every((x) => x.stack != null && isFinite(+x.stack) && hb + o.amount - (+x.bet || 0) >= +x.stack - 1e-9);
     }
 
+    // The chips an all-in option can lose: what it adds, up to what the deepest player still in can match.
+    function allInRisk(o) {
+      const hb = +input.heroBet || 0;
+      let cover = -Infinity;
+      for (const x of input.opponents) {
+        if (x.stack == null || !isFinite(+x.stack)) return +o.amount || 0;
+        cover = Math.max(cover, (+x.bet || 0) + +x.stack);
+      }
+      return Math.max(0, Math.min(+o.amount || 0, cover - hb));
+    }
+
     // A call, bet or raise that leaves under `share` of the pot it makes behind, once the deepest player still in calls it.
     function leavesLittle(o, share) {
       if (!o || (o.kind !== 'bet' && o.kind !== 'raise' && o.kind !== 'call')) return false;
@@ -7882,11 +7898,12 @@
       if (tieBB > 0 && best && isAllInOption(best)) {
         const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
           .sort((a, b) => b.ev - a.ev);
-        const safe = near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
+        const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
+        const safe = small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
         if (safe) {
           allinTie = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - safe.ev };
           runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
-        } else if (near.length) allinTieKept = { kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev };
+        } else if (near.length) allinTieKept = Object.assign({ kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev }, small ? { small: true } : {});
       }
       const passive = scenarios.find((s) => s.kind === 'check' || s.kind === 'call');
       const base = scenarios.find((s) => s.kind !== 'fold');

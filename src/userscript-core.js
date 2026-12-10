@@ -148,6 +148,19 @@ function slim(r) {
     return p;
   }
   function flush() { if (saveTimer) saveDb(true); }
+  // Two panels on one table (two tabs) each solve every decision on this phone and log every hand twice (as on the
+  // computer's panel, 10 Dec). A few seconds after a hand ends (the save waits 1.5 s), a copy of it in storage from the
+  // other tab says so (handlog.js copiesOf); the next hand without one takes the note away.
+  var twoPanels = false, COPY_CHECK_MS = 4000;
+  function checkCopies() {
+    if (!tracker || !handLog) return;
+    var h = tracker.db.history || [];
+    handLog.copiesOf(h.slice(-1)).then(function (n) {
+      if (n == null || (n > 0) === twoPanels) return;
+      twoPanels = n > 0;
+      render();
+    }).catch(function () { return null; });
+  }
   W.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') flush(); });
   // Hands logged since the last "Hand log" export (the export mark). From LOG_REMIND on (50 with page storage, which
@@ -681,7 +694,7 @@ function slim(r) {
     var logDue = unexported() >= (legacy ? 50 : LOG_REMIND);
     var asking = tracker.linkAsks && Object.keys(tracker.linkAsks).length;
     var askingWho = !asking && tracker.whoAsks && Object.keys(tracker.whoAsks).length;
-    var logBadge = !fresh && !thinking ? (asking ? '<span class="badge">same player?</span>' : askingWho ? '<span class="badge">who is this?</span>' : '') + (logDue ? '<span class="badge">export log</span>' : '') : '';
+    var logBadge = !fresh && !thinking ? (asking ? '<span class="badge">same player?</span>' : askingWho ? '<span class="badge">who is this?</span>' : '') + (logDue ? '<span class="badge">export log</span>' : '') + (twoPanels ? '<span class="badge">2 tabs open</span>' : '') : '';
     dot.className = 'dot' + (blocked ? '' : hookProblem ? ' bad' : (fresh || thinking) ? ' turn' : tracker.snap ? ' live' : '');
     chev.textContent = ui.expanded ? '▴' : '▾';
     panel.classList.toggle('stale', !!(advice && advice.stale));
@@ -703,6 +716,7 @@ function slim(r) {
 
     var h = tracker.hand, html = '';
     if (hookProblem && HOOK_MSG[hookProblem]) html += '<div class="status neg">' + esc(HOOK_MSG[hookProblem]) + '</div>';
+    if (twoPanels) html += '<div class="status neg">Patio Solver is running in another tab on this table too. Close one: both solve every decision on this phone, and every hand is logged twice.</div>';
     var heroCards = h ? h.heroUids.map(function (u) { return h.heroCards[u]; }).filter(Boolean) : [];
     if (heroCards.length || (h && h.board.length)) {
       html += '<div class="hand">' + heroCards.map(cardHtml).join('') + (h.board.length ? '<span class="muted">&nbsp;board</span>' + h.board.map(cardHtml).join('') : '') + '</div>';
@@ -992,8 +1006,11 @@ function slim(r) {
     if (!handLog) throw new Error('this browser can\'t store the full hand log, so only a reads file can be imported here');
     var key = function (e) { return e.t + ':' + (e.hero || []).join(''); };
     return handLog.exportAll(tracker.db).then(function (stored) {
-      var have = new Set(stored.map(key)), fresh = [];
-      list.forEach(function (e) { if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); fresh.push(e); } });
+      var have = new Set(stored.map(key)), unseen = [];
+      list.forEach(function (e) { if (e && e.t != null && !have.has(key(e))) { have.add(key(e)); unseen.push(e); } });
+      // Copies from a second panel count as already here: the reads would count those hands twice (dropCopies).
+      var keep = new Set(PatioHandLog.dropCopies(stored.concat(unseen)));
+      var fresh = unseen.filter(function (e) { return keep.has(e); });
       return handLog.addHands(fresh).then(function (add) {
         if (!add.ok) throw new Error(add.error || 'storage write failed');
         // Names in logs without account ids map to the ids the reads here already use.
@@ -1143,6 +1160,7 @@ function slim(r) {
       if (type === 'save') saveDb();
       else if (type === 'hand') { cancelRunning(); advice = null; thinking = false; reqId++; lastTurn = null; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       else if (type === 'handEnd') {
+        setTimeout(checkCopies, COPY_CHECK_MS);
         cancelRunning(); if (advice) advice.stale = true; thinking = false; reqId++; lastTurn = null; status = 'Hand over. Waiting for the next one…';
         if (ui.showLog) refreshLog(); else render();
       } else if (type === 'turn') {

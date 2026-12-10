@@ -25,10 +25,21 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
   await page.addScriptTag({ content: us });
   await page.waitForTimeout(800);
   if (shots.includes(-1)) await page.screenshot({ path: path.join(out, 'mobile_start.png') });
+  // TWO=1 (v1.8.62): a second tab on the same table. Both panels get every event; a few seconds after the hand ends each
+  // says another tab is running; then the second tab closes, the hand is played again, and the note goes.
+  let page2 = null;
+  if (process.env.TWO) {
+    page2 = await ctx.newPage();
+    page2.on('pageerror', e => errs.push('tab 2: ' + e)); page2.on('console', m => { if (m.type() === 'error') errs.push('tab 2: ' + m.text()); });
+    await page2.goto('https://pokerpatio.com/mp?game=test');
+    await page2.addScriptTag({ content: us });
+    await page2.waitForTimeout(800);
+  }
   for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i];
     if (m.ev === 'hook:attached') continue;
     await page.evaluate(m => { GameManager.state.players = m.snap.players; __L.forEach(f => f(m.ev, m.data)); }, m);
+    if (page2) await page2.evaluate(m => { GameManager.state.players = m.snap.players; __L.forEach(f => f(m.ev, m.data)); }, m);
     await page.waitForTimeout(m.ev === 'game:player_turn_started' ? 300 : 30);
     // The full solve runs on Web Workers for up to about 10 s (v1.8.51): wait for it on hero's turns.
     if (m.ev === 'game:player_turn_started') {
@@ -154,6 +165,31 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     await click('[data-a="markOff"]');
     await page.waitForTimeout(200);
     console.log(/Mark mode off:/.test(await text()) && !(await badge('.opp .badge')) ? 'MARK OFF' : 'MARK NOT OFF\n' + await text());
+  }
+  if (page2) {
+    // On the bar (the panel is usually closed on the phone), and in the open panel.
+    const text = (p) => p.evaluate(() => document.getElementById('patio-solver-host').shadowRoot.querySelector('.panel').innerText);
+    const noted = (t) => /2 tabs open/.test(t);
+    await page.waitForTimeout(6500);
+    const a = await text(page), b = await text(page2);
+    const open = async (p) => { await p.evaluate(() => { const r = document.getElementById('patio-solver-host').shadowRoot; if (r.querySelector('.bd').style.display === 'none') r.querySelector('[data-a="toggle"]').click(); }); await p.waitForTimeout(200); return text(p); };
+    const inPanel = /running in another tab on this table too/.test(await open(page2));
+    console.log(noted(a) && noted(b) && inPanel ? 'TWO TABS NOTED IN BOTH' : 'TWO TABS NOT NOTED\n' + a + '\n---\n' + b);
+    if (!(noted(a) && noted(b) && inPanel)) errs.push('two tabs not noted');
+    await page2.close();
+    for (const m of msgs) {
+      if (m.ev === 'hook:attached') continue;
+      await page.evaluate(m => { GameManager.state.players = m.snap.players; __L.forEach(f => f(m.ev, m.data)); }, m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? 300 : 30);
+      if (m.ev === 'game:player_turn_started') {
+        const t0 = Date.now();
+        while (Date.now() - t0 < 25000 && await page.evaluate(() => /Thinking/.test(document.getElementById('patio-solver-host').shadowRoot.querySelector('.bar').innerText))) await page.waitForTimeout(100);
+      }
+    }
+    await page.waitForTimeout(6500);
+    const c = await text(page);
+    console.log(noted(c) ? 'NOTE STAYED WITH ONE TAB' : 'NOTE GONE WITH ONE TAB');
+    if (noted(c)) errs.push('note stayed');
   }
   // FILES=1 (v1.8.51): Export reads and the hand log as files, Import a reads file from "the computer" (Replace), the
   // reads and log kept in IndexedDB over a reload, and an older version's reads moved over from localStorage.
