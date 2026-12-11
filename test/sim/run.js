@@ -37,6 +37,17 @@
 //   --fork-check       --fork, and every hand also proves the copy of B's agent that replays use (sum.fork.bad = 0)
 //   --fork-rollouts K  --fork, and each side of a forked hand is played K times from the fork (the hand as dealt and
 //                      K - 1 other futures: board cards to come and the bots' later draws), their average the hand's result
+//   --oracle [RATES]   the option map (playBlockOracle below; test/sim/README.md): one solver plays; at a sample of its
+//                      decisions every one of its top options is played out from a copy of the agent as it stood there,
+//                      over the same futures, so each option gets a value against the bots' real play and cards.
+//                      RATES: the share of decisions sampled by street, e.g. pre=0.02,flop=0.12,turn=0.2,river=0.3
+//                      (the default); raised=0.1 gives preflop decisions facing a raise their own rate. One solver
+//                      variant, no solver opponents. Rows go to the blocks file (`oracle`); node test/sim/oracle.js
+//                      reads them.
+//   --oracle-rollouts K  futures per option (default 6: the hand as dealt and 5 others), --oracle-opts N options a
+//                      decision (default 5: the solver's top N by EV, its pick always among them)
+//   --oracle-check     --oracle, and every replay is proved (sum.oracle.bad = 0): the pick replayed on the hand as dealt
+//                      is A's hand to the chip, and a fold is worth the same in every future
 // Noise
 //   --dup 1|0          duplicate: play every deal once per seat, with the cards and position rotating (default 1)
 //   --aivat MODE       call (default) | refund | best | off: value function for the luck correction
@@ -160,7 +171,21 @@ function buildConfig(args) {
     mark: args.mark ? String(args.mark) : null,
     // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
     fork: !!(args.fork || args['fork-check'] || args['fork-rollouts']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
+    // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
+    oracle: args.oracle || args['oracle-check'] ? oracleRates(args.oracle || true) : null,
+    oracleRollouts: Math.max(1, Math.round(+(args['oracle-rollouts'] || 6))), oracleOpts: Math.max(2, Math.round(+(args['oracle-opts'] || 5))),
+    oracleCheck: !!args['oracle-check'],
   };
+}
+// --oracle's rates: { pre, flop, turn, river }, each the share of hero's decisions on that street that get the option map.
+function oracleRates(spec) {
+  const r = { pre: 0.02, flop: 0.12, turn: 0.2, river: 0.3 };
+  if (spec !== true) for (const part of String(spec).split(',')) {
+    const m = /^(pre|raised|flop|turn|river)=([0-9.]+)$/.exec(part.trim());
+    if (!m) throw new Error('--oracle: bad rate ' + part + ' (pre=0.02,raised=0.1,flop=0.12,turn=0.2,river=0.3)');
+    r[m[1]] = Math.min(1, +m[2]);
+  }
+  return r;
 }
 
 // --stack-mix: { hero: [41 quantiles], others: [...] } for this table size (5+ handed tables share the 5 row).
@@ -318,6 +343,7 @@ function blockSetup(cfg, block, heroOpts, tick) {
 // Plays one block of deals for every variant. Deterministic in (seed, block).
 function playBlock(cfg, block) {
   if (cfg.fork) return playBlockFork(cfg, block);
+  if (cfg.oracle) return playBlockOracle(cfg, block);
   const { n, rots, specs, onHand, botSets, watchersOf, heroes, stacksFor, deal, start, end } = blockSetup(cfg, block);
   const out = [];
   for (let d = start; d < end; d++) {
@@ -553,6 +579,149 @@ function playBlockFork(cfg, block) {
   return { block, lineup: specs, deals: out, stats: [A.stats, extra], oppStats: [{ decisions: 0, errors: 0 }, { decisions: 0, errors: 0 }], fork: fk };
 }
 
+// --oracle: the option map. One solver (A) plays every hand as in a plain run. At a sample of its decisions (a keyed
+// draw by street, cfg.oracle) each of its top options (the solver's ranked list, its pick always among them,
+// cfg.oracleOpts) is played out from that decision: a copy of the agent as it stood there (the same copy --fork uses),
+// A's actions up to it, the option, then the copy's solver for the rest of the hand. Each option is played over the
+// same cfg.oracleRollouts futures (the hand as dealt, then board cards to come dealt anew from the cards nobody holds and
+// the bots' later draws from another seed, as --fork-rollouts does), so an option's value is its luck-corrected result
+// averaged over those futures, and options compare pair by pair on the same futures.
+//
+// What it gives: for every sampled decision, what each option was worth against the bots' real play and cards, next to
+// the EV the solver gave it. A fixed alternative (the runner-up, the next smaller bet, a check for a bet, ...) that
+// beats the pick over many decisions of a kind is a leak with a size, found with no drift and no guess about its cause.
+// It is a map of where to look, not a test: a change built on it still needs its own A/B.
+// A fold's value does not depend on the future, so it is played once.
+const ORACLE_VERSION = 1;
+function playBlockOracle(cfg, block) {
+  if (cfg.variants.length !== 1 || cfg.variants[0].agent !== 'solver') throw new Error('--oracle takes one solver variant (no --b-* option)');
+  if (cfg.solverBots && Object.keys(cfg.solverBots).length) throw new Error('--oracle does not take solver opponents');
+  const clk = { t: 1.7e12 };
+  const { n, rots, specs, onHand, botSets, heroes, stacksFor, deal, start, end } = blockSetup(cfg, block, { clock: () => clk.t }, () => { clk.t += 60000; });
+  const A = heroes[0], seats = botSets[0];
+  const K = cfg.oracleRollouts, N = cfg.oracleOpts;
+  // Preflop decisions facing a raise (more than a big blind to call) have their own rate (`raised`, else `pre`'s).
+  const rateOf = (v) => (v.street >= 5 ? cfg.oracle.river : v.street === 4 ? cfg.oracle.turn : v.street === 3 ? cfg.oracle.flop
+    : v.toCall > cfg.bb && cfg.oracle.raised != null ? cfg.oracle.raised : cfg.oracle.pre) || 0;
+  // The copies' solver work, kept apart from A's own counts.
+  const extra = { decisions: 0, errors: 0, ms: 0, solved: {} };
+  const addStats = (st) => { extra.decisions += st.decisions; extra.errors += st.errors; extra.ms += st.ms; for (const [k, c] of Object.entries(st.solved)) extra.solved[k] = (extra.solved[k] || 0) + c; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const spot = (v) => [v.nAct, v.street, v.pot, v.toCall, v.stack];
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const actOf = (v, o) => (o.kind === 'fold' ? { t: 'fold' } : o.kind === 'check' ? { t: 'check' } : o.kind === 'call' ? { t: 'call' } : { t: 'raise', to: v.myBet + o.amount });
+  const out = [], rows = [];
+  const chk = { checked: 0, bad: 0, badAt: [] };
+  let hands = 0;
+  for (let d = start; d < end; d++) {
+    const rec = { d };
+    const rA = { net: 0, adj: 0, chance: 0, action: 0, rots: [] };
+    for (let rot = 0; rot < rots; rot++) {
+      const dl = deal(d, rot, 1);
+      onHand(cfg.warm + (d - start) * rots + rot);
+      clk.t += 60000;
+      const base = { n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, hero: 0, names: NAMES, uidBase: 1000 + rot * 100, aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, watchers: [] };
+      const diag = [], prefix = [], marks = [];
+      let k = 0, last = null;
+      A.onDecision = (vw, input, res) => { diag.push(diagRow(cfg, vw, input, res)); last = { input, res }; };
+      const seatA = { act(v) {
+        last = null;
+        const a = A.act(v);
+        // A sampled decision the solver made itself (not a fallback): its options as actions, one of each, the pick first
+        // found by what the table would do with it.
+        const rate = rateOf(v);
+        if (last && keyed(dl.seed, k, 60013) < rate) {
+          const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
+          const na = normalizeWith(st, a), opts = [];
+          for (const o of last.res.ranked || []) {
+            const act = actOf(v, o), nb = normalizeWith(st, act);
+            if (opts.some((x) => x.n.t === nb.t && x.n.add === nb.add)) continue;
+            opts.push({ act, n: nb, kind: o.kind, amt: r3((o.amount || 0) / cfg.bb), ev: r3((o.ev || 0) / cfg.bb), pick: nb.t === na.t && nb.add === na.add });
+          }
+          let pick = opts.findIndex((x) => x.pick);
+          if (pick >= 0 && opts.length >= 2) {
+            // The top N by the solver's order, the pick kept (in place of the last one if it sat lower).
+            let list = opts.slice(0, N);
+            if (pick >= N) { list[N - 1] = opts[pick]; pick = N - 1; }
+            marks.push({ k, snap: A.snapshot(), spot: spot(v), street: v.street, nAct: v.nAct, opts: list, pick,
+              row: { d, rot, k, w: Math.round(1000 / rate) / 1000, st: v.street, toCall: r3(last.input.toCall / cfg.bb), pot: r3(v.pot / cfg.bb), put: r3(v.put / cfg.bb), stack: r3(v.stack / cfg.bb), nOpp: v.nOpp,
+                ip: last.input.inPosition ? 1 : 0, eq: last.res.equity ? r3(last.res.equity.share) : null, solver: last.res.solver ? last.res.solver.kind || 'river' : '',
+                cls: classRank(dl.hands[0]), pos: (n - dl.btn) % n } });
+          }
+        }
+        prefix.push(a); k++;
+        return a;
+      } };
+      const resA = playHand(Object.assign({}, base, { seats: [seatA].concat(seats), emit: (ev, data, snapFn) => A.onEvent(ev, data, snapFn) }, dl));
+      A.onDecision = null;
+      hands++;
+      // The hand again from decision m.k on a copy of A as it stood there: A's actions before it, the option, then the
+      // copy's solver. fut: another future from that decision on ({ boardAll, reseed }), null for the hand as dealt.
+      const replay = (m, first, fut) => {
+        const C = A.fromSnapshot(m.snap);
+        let j = 0, muted = true;
+        const seat = { act(v) {
+          if (j < m.k) return prefix[j++];
+          if (j === m.k) {
+            if (!same(spot(v), m.spot)) throw new Error('--oracle: the replay of deal ' + d + ' rotation ' + rot + ' did not reach the same decision (' + JSON.stringify(spot(v)) + ' vs ' + JSON.stringify(m.spot) + ')');
+            muted = false; j++;
+            return first;
+          }
+          j++;
+          return C.act(v);
+        } };
+        const res = playHand(Object.assign({}, base, { warm: true, seats: [seat].concat(seats), emit: (ev, data, snapFn) => { if (!muted) C.onEvent(ev, data, snapFn); } }, dl, fut || {}));
+        addStats(C.stats);
+        return res;
+      };
+      for (const m of marks) {
+        const vals = m.opts.map(() => []);
+        let foldRes = null;
+        // On the river an option that ends the hand's betting (a call or a check with nobody left to act: res.acts is
+        // the hand's number of actions) leaves nothing to chance, so it is played once.
+        const done = m.opts.map(() => null);
+        for (let r = 0; r < K; r++) {
+          let fut = null;
+          if (r > 0) {
+            const seedR = (Math.floor(keyed(dl.seed, r, 4099) * 4294967296)) >>> 0;
+            const kept = dl.boardAll.slice(0, m.street), dead = new Set(dl.hands.flat().concat(kept));
+            fut = { boardAll: kept.concat(shuffled(seedR).filter((c) => !dead.has(c)).slice(0, 5 - m.street)), reseed: { at: m.nAct + 1, seed: seedR } };
+          }
+          m.opts.forEach((o, oi) => {
+            let res;
+            if (o.n.t === 'fold' && !cfg.oracleCheck) res = foldRes || (foldRes = oi === m.pick ? resA : replay(m, o.act, null));
+            else if (done[oi] && !cfg.oracleCheck) res = done[oi];
+            else if (r === 0 && oi === m.pick && !cfg.oracleCheck) res = resA;
+            else res = replay(m, o.act, fut);
+            if (m.street >= 5 && res.acts === m.nAct + 1) {
+              if (cfg.oracleCheck && done[oi] && !(done[oi].net === res.net && done[oi].adj === res.adj)) { chk.bad++; if (chk.badAt.length < 5) chk.badAt.push({ d, rot, k: m.k, closed: [done[oi].adj, res.adj] }); }
+              done[oi] = done[oi] || res;
+            }
+            // --oracle-check: the pick replayed on the hand as dealt must be A's hand to the chip, and a fold must be
+            // worth the same in every future.
+            if (cfg.oracleCheck) {
+              chk.checked++;
+              if (r === 0 && oi === m.pick && !(res.net === resA.net && res.adj === resA.adj)) { chk.bad++; if (chk.badAt.length < 5) chk.badAt.push({ d, rot, k: m.k, net: [res.net, resA.net], adj: [res.adj, resA.adj] }); }
+              if (o.n.t === 'fold') { if (foldRes && !(foldRes.net === res.net && foldRes.adj === res.adj)) { chk.bad++; if (chk.badAt.length < 5) chk.badAt.push({ d, rot, k: m.k, fold: [foldRes.adj, res.adj] }); } foldRes = foldRes || res; }
+            }
+            vals[oi].push(Math.round(res.adj / cfg.bb * 100) / 100);
+          });
+        }
+        rows.push(Object.assign(m.row, { pick: m.pick, opts: m.opts.map((o, oi) => ({ kind: o.kind, amt: o.amt, ev: o.ev, v: vals[oi] })) }));
+      }
+      rA.net += resA.net / rots / cfg.bb; rA.adj += resA.adj / rots / cfg.bb;
+      rA.chance += resA.chance / rots / cfg.bb; rA.action += resA.action / rots / cfg.bb;
+      const rot3 = [classRank(dl.hands[0]), (n - dl.btn) % n, Math.round(resA.adj / cfg.bb * 1000) / 1000, Math.round(resA.net / cfg.bb * 1000) / 1000];
+      if (cfg.diag) rot3.push(diag);
+      rA.rots.push(rot3);
+    }
+    for (const key of ['net', 'adj', 'chance', 'action']) rA[key] = Math.round(rA[key] * 1000) / 1000;
+    rec.A = rA;
+    out.push(rec);
+  }
+  return { block, lineup: specs, deals: out, stats: [A.stats], oppStats: [{ decisions: 0, errors: 0 }], oracle: Object.assign({ hands, rates: cfg.oracle, rollouts: K, rows, copies: extra }, cfg.oracleCheck ? { check: chk } : {}) };
+}
+
 function meanSe(xs) {
   const n = xs.length;
   if (!n) return { mean: 0, se: 0 };
@@ -602,6 +771,20 @@ function summarize(cfg, results, sec) {
     }
     sum.fork = f;
   }
+  // --oracle: how many decisions got the option map (the rows are in the blocks file; node test/sim/oracle.js).
+  if (cfg.oracle) {
+    const rows = results.flatMap((b) => (b.oracle ? b.oracle.rows : []));
+    const by = {}; for (const r of rows) { const k = r.st >= 5 ? 'river' : r.st === 4 ? 'turn' : r.st === 3 ? 'flop' : 'pre'; by[k] = (by[k] || 0) + 1; }
+    sum.oracle = { rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, hands: results.reduce((a, b) => a + (b.oracle ? b.oracle.hands : 0), 0), decisions: rows.length, byStreet: by,
+      copyDecisions: results.reduce((a, b) => a + (b.oracle ? b.oracle.copies.decisions : 0), 0) };
+    // --oracle-check: replays proved (the pick on the hand as dealt is A's hand; a fold is worth the same in every future).
+    if (cfg.oracleCheck) {
+      sum.oracle.checked = results.reduce((a, b) => a + (b.oracle && b.oracle.check ? b.oracle.check.checked : 0), 0);
+      sum.oracle.bad = results.reduce((a, b) => a + (b.oracle && b.oracle.check ? b.oracle.check.bad : 0), 0);
+      const at = results.flatMap((b) => (b.oracle && b.oracle.check ? b.oracle.check.badAt : [])).slice(0, 5);
+      if (at.length) sum.oracle.badAt = at;
+    }
+  }
   return { sum, deals };
 }
 
@@ -620,6 +803,7 @@ function blockKey(cfg) {
   if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
   if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
+  if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));
   return crypto.createHash('sha1').update(JSON.stringify(k)).digest('hex').slice(0, 16);

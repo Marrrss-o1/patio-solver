@@ -152,6 +152,15 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # playing differently needs the classic run. --fork-check proves every copy (sum.fork.bad must be
                          # 0; selftest.js runs it). Two solver variants only. A same-reads run needs its own rule set
                          # before it, like any other.
+node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
+                         # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
+                         # its top options is played out from a copy of the agent there over the same K futures
+                         # (`--oracle-rollouts` 6, `--oracle-opts` 5), luck-corrected. `node test/sim/oracle.js <blocks>`
+                         # then says where a fixed alternative (the runner-up, the passive or aggressive option, the next
+                         # size up or down) beat the pick, in bb a decision and bb/100, next to what the solver's EVs said,
+                         # and facing a bet how calls and raises came back against their EVs with the fold as the anchor.
+                         # A map of where to look against the bots, not a test: a lead needs its own rule and A/B.
+                         # `--oracle-check` proves the copies (selftest.js). About 3-5 times a plain run at the default rates.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
                          # the rows a bot set must match (answers to bets and raises, preflop raises and re-raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
