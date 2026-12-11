@@ -155,10 +155,12 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
-                         # (`--oracle-rollouts` 6, `--oracle-opts` 5), luck-corrected. `node test/sim/oracle.js <blocks>`
+                         # (`--oracle-rollouts` 6, `--oracle-opts` 5; the fold rides along as one more when it is not
+                         # among them; a rate of 0 leaves a street out), luck-corrected. `node test/sim/oracle.js <blocks>`
                          # then says where a fixed alternative (the runner-up, the passive or aggressive option, the next
                          # size up or down) beat the pick, in bb a decision and bb/100, next to what the solver's EVs said,
-                         # and facing a bet how calls and raises came back against their EVs with the fold as the anchor.
+                         # and facing a bet how calls and raises came back against their EVs with the fold as the anchor
+                         # (SEs clustered by hand; `--by` takes hand, pos, pot, who and init too).
                          # A map of where to look against the bots, not a test: a lead needs its own rule and A/B.
                          # `--oracle-check` proves the copies (selftest.js). About 3-5 times a plain run at the default rates.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
@@ -507,6 +509,73 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     heads-up and 3-handed) had +8.7 ± 9.8. Next: the 8bb+ half alone (the replay's results backed it, the completes'
     didn't), and limped flops with 3+ players. Files: /mnt/project-files/patio-solver/sims/2026-12-10-callwidth/ (v18r/
     RESULTS.md, CHUNKS.md; the v17r chunks in chunks/).
+- Preflop raises as a mix (v1.8.74, `RAISE_MIX`: READ_PRIORS.home.raiseMix {m 0.4, rr 0.3, from 5, to 8, sd 0.15};
+  `input.raiseMix: false` is the v1.8.69 rule, an object replaces fields): the read took a player's first raise as the top
+  PFR of their hands and a first re-raise as the top threeBet. Now a share m of a first raise (rr of a first re-raise that
+  is not all-in) comes from everything they play (the top VPIP), mixed as hand distributions (preflopRange `mix`). Raises
+  to more than 5bb fade to the old read at 8bb (an input without `sizes.preTo` gets the full share); all-in re-raises keep
+  SHOVE_RANGE and DEEP_SHOVE; 4-bets, calls and hero's own range (the solid prior) are unchanged.
+  - Per player (`raiseMixOwn`): scoreShow keeps each shown raise's log-likelihood at the shares of `RAISE_MIXES`
+    (`fit.ml`), and a player's own m and rr move from the group's by their showdown raises (normal prior sd 0.15; shows
+    after everyone folded don't count). Advice reads carry `rm` {m, rr, n, nrr, on} (`stats.raiseMixOwn`; both panels'
+    slim pass it). Shows scored before v1.8.74 are scored again on the new read six a hand, the players at the table
+    first (tracker `fillRaiseMl`; only raise and re-raise lines, and a show keeps its old fit until its turn, so no
+    learned read goes blank as a FIT_VERSION bump would make it).
+  - Why (11 Dec, thread "Find new solver improvement ideas"; scripts/2026-12-11-raisemix/ README.md): every shown hand
+    whose preflop line was a raise or a first re-raise (584, 31 Oct - 10 Dec), scored at show time with reads and shows
+    from earlier hands. First raises (414): +82.3 ± 15.9 nats over the read at a share of 0.4 (showdowns 315:
+    +69.7 ± 14.0; to 20 Nov +27.7 ± 7.6, from 21 Nov +42.0 ± 11.7; the gain is flat from 0.3 to 0.5). By size: to 3bb
+    +21.3 ± 7.2 (n 95), 3-4bb +41.4 ± 10.0 (114), 4-5bb +6.6 ± 4.2 (39), 5-8bb about +2 (29), 8bb and more 0 or worse
+    (38), hence the fade. Players read as raising under 15% of hands gain most (+32.6 ± 7.3, n 58), those read at 30%+
+    nothing (+5.3 ± 6.5, n 104): the top-PFR read is far too tight for a tight raiser. First re-raises with chips behind
+    (105): +24.1 ± 7.7 at 0.3 (showdowns +18.4 ± 6.6). Per player the shares are not yet told apart (in time order the
+    group's share +68.4 ± 15.4, per player around it +68.4 ± 16.3), so the prior is tight; at the end Mark's own share is
+    0.5 (122 showdown raises), Mick's and Dew's 0.4.
+  - Log replay (frozen captures of the 1,744 hero decisions with a raiser or re-raiser in the hand, live budget, mix
+    off): 216 picks change, 156 in kind: preflop 114 of 910 (59 folds become calls, 25 calls become re-raises, 8 folds
+    re-raises, 15 re-raises get bigger), flop 78 of 428 (mostly sizes), turn 20, river 4. Hero's equity against a raiser
+    goes up by 0.02-0.03 on every street. What came back (luck-corrected) can't tell the reads apart: in these pots main's
+    EVs already run high and the mix lifts them 0.8bb more; nearly all of the bad slope is 21 decisions where Marwin
+    re-raised over a friend's re-raise (K9o, Q9o and J7s 4-bets into 18-43bb re-raises that lost). His calls of raises
+    come back on main's EV (+0.3 ± 1.3, n 229). Watch: 4-bets over a friend's re-raise.
+  - Simulator, first test (rm19: the classic A/B, v19r with the table's stacks, live budget, 24 cloud chunks, B on vs A
+    main; rule set before the runs: on only above +1 SE): heads-up +5.0 ± 6.6 (4,500 deals), 3-handed +6.6 ± 12.5
+    (3,000), 4-handed +6.3 ± 10.4 (2,400), 5-handed +11.2 ± 11.5 (1,800); pooled +6.5 ± 4.7 (+1.4 SE, 11,700 deals; by
+    hands +7.3 ± 5.2). The v19r bots have the habit (their raises are a mix too, `pfTrap` 0.34-0.66 by
+    regular, fitted on the friends' shows), so the simulator can judge it.
+  - Second test (rmf: the same-reads A/B, `--fork --fork-rollouts 8`, same bots, stacks and budget, 24 cloud chunks on
+    fresh seeds; rule set before the runs: it stays on only above +1 SE): heads-up +5.0 ± 2.7 (4,300 deals), 3-handed
+    +2.2 ± 5.1 (3,000), 4-handed -4.5 ± 4.6 (2,400), 5-handed +20.8 ± 5.0 (1,800); pooled +5.3 ± 2.0 (+2.7 SE, 11,500
+    deals; by hands +5.7 ± 2.2; by pfties' fixed table weights +4.4 ± 2.4), so it is on. By the decision where it
+    first left main (bb/100 of all hands): before the flop facing a bet +1.8 ± 1.2 (folds that become calls
+    +1.0 ± 0.5; calls that become re-raises -0.4 ± 0.9, rm19's watch item, flat), flop opening the betting +1.1 ± 1.0,
+    flop facing a bet +1.5 ± 1.0, turn +0.9 ± 0.7 and -0.6 ± 0.8, river +0.5 ± 0.4 and +0.6 ± 0.6. By half of the mix
+    (the forked hand's pot had a re-raiser, only a first raiser, or neither): first raises +3.0 ± 1.6 (2,118 hands),
+    re-raises +2.8 ± 1.2 (537), neither -0.1 ± 1.0.
+  - The shares on the bots' real cards (rm19's truth dumps: hero's equity as read against his real share, heads-up
+    against the raiser, real minus read): first raises main +0.020 ± 0.004, the mix -0.018 ± 0.004 (on the flop +0.007
+    and -0.032); re-raises +0.078 -> +0.039 (flop +0.062 -> +0.025); unchanged where nobody raised. So on the bots 0.4
+    widens a first raise a little too far (about 0.1-0.2 would centre it) and 0.3 a re-raise not far enough (about
+    0.5). The show likelihood asks for more width than the equities do: the bots' own shown raises, scored as the
+    friends' were, keep gaining up to a share of 0.75 (+0.41 nats a show at 0.45; the friends +0.22 at 0.4), so part of
+    what it rewards is the line after the flop. Both halves earn chips as shipped; a same-reads test of a smaller
+    first-raise share and a larger re-raise share is the follow-up.
+  - Watch: the tables disagree (5-handed +20.8 ± 5.0, 4-handed -4.5 ± 4.6; rm19 had 4-handed +6.3 ± 10.4), and one bot
+    of ten, f4, sits at -2.0 SE (rmf -3.5 ± 3.4 with it at the table, +7.6 ± 2.1 without; its raises are a mix like
+    the others', so no reading yet).
+  - What it changes in hero's play (rm19, main -> mix): the first time he faces a raise he folds 45.2 -> 39.9%, calls
+    39.1 -> 40.5% and re-raises 15.7 -> 19.7% (smaller: to 29.5 -> 27.5bb on average); heads-up folds 40.8 -> 28.8%,
+    calls 46.1 -> 53.6%, re-raises 13.2 -> 17.6%. VPIP / PFR 65.4 / 47.4 -> 66.9 / 48.4%. After the flop a raiser's
+    range holds more weak hands, so slow-playing a strong hand against a raiser and betting into one who gave up both
+    look a little better than on the old read (the unit tests' spots: top set three-way on Qh 8d 3c, the check 113.7
+    against the bet's 89.0 chips, 111.2 / 95.7 before; several tests built on the old read are pinned with
+    `raiseMix: false`).
+  - Not built: a share that falls with how often the player raises. In sample the best share is 0.8 for players read
+    under 15% PFR and 0.3 from 30% up, but in time order a PFR-dependent share adds +1.5 ± 2.0 nats over one share (274
+    showdown raises; scripts/2026-12-11-raisemix/ bypfr.js). Look again with twice the showdowns.
+  - Files: /mnt/project-files/patio-solver/scripts/2026-12-11-raisemix/, sims/2026-12-11-raisemix/ (CHUNKS.md with the
+    results, firstdiff.js, truthcal.js, pfnums.js), sims/2026-12-11-raisemix-fork/ (CHUNKS.md, bybot.js,
+    byhalf.js).
 - Reads model (`computeStats` in engine.js): hierarchical Bayesian. VPIP, PFR (share of VPIP), bet, fold and raise
   (share of continues) are logistic random-effects fits (`fitFamily`): rate = sigmoid(mu_context + u + v_context),
   player effect u with a Student-t(3) prior (scale `tau`), per-context effects v (`tauC`). Contexts: position, street,

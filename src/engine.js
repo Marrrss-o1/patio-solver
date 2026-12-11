@@ -390,6 +390,11 @@
       // with few answers gain (leballs, kaka, Ploen, tawan raised 18 times where the read said 38); players with hundreds
       // of answers barely move. A lower raise level for everyone instead: +2.2 to +4.7.
       raiseLink: { pfr: 0.3 },
+      // Preflop raises as a mix (v1.8.74, RAISE_MIX; input.raiseMix false is the v1.8.69 rule, an object replaces fields):
+      // the share m of a player's first raises and rr of their first re-raises that are not all-in is read as coming from
+      // everything they play; raises to more than `from` big blinds fade to the old read at `to`; each share moves from
+      // the group's by the player's own showdown raises (prior sd `sd`). See RAISE_MIX below, preflopRange and scoreShow.
+      raiseMix: { m: 0.4, rr: 0.3, from: 5, to: 8, sd: 0.15 },
     },
     solid: {
       vpip: { mu: { all: 0.28, early: 0.224, late: 0.35, blinds: 0.28, other: 0.28 }, tau: 0.8, tauC: 0.35 },
@@ -679,16 +684,17 @@
   const TILT_FIT = { scale: 8 };
   const tiltFitScale = (v) => (v === false ? 1 : typeof v === 'number' && v > 0 ? v : TILT_FIT.scale);
   /*
-   * Preflop raises as a mix (RAISE_MIX; off: input.raiseMix true turns it on, an object turns it on and replaces fields).
-   * A raise is read as the top PFR of hands and a re-raise as the top threeBet. The friends' shown raising hands fit far
-   * better as a mix: the share m of their first raises (rr of their first re-raises that are not all-in) comes from
-   * everything they play. Raises to more than `from` big blinds fade to the old read at `to` (big raises are as strong
-   * as read); all-in re-raises keep SHOVE_RANGE and DEEP_SHOVE.
+   * Preflop raises as a mix (v1.8.74, RAISE_MIX = the home prior's raiseMix; input.raiseMix false is the v1.8.69 rule,
+   * an object replaces fields). Before, a raise was read as the top PFR of hands and a re-raise as the top threeBet. The
+   * friends' shown raising hands fit far better as a mix: the share m of their first raises (rr of their first re-raises
+   * that are not all-in) comes from everything they play. Raises to more than `from` big blinds fade to the old read at
+   * `to` (big raises are as strong as read); all-in re-raises keep SHOVE_RANGE and DEEP_SHOVE. Hero's own range (the
+   * solid prior) keeps the old read.
    * Per player (raiseMixOwn): each share moves from the group's by the player's own shown raises that reached a
    * showdown (scoreShow's fit.ml: the shown hand's log-likelihood at each RAISE_MIXES share), with a normal prior of
    * sd `sd` on it ({ sd: 0 } is the group's share for everyone).
    */
-  const RAISE_MIX = { m: 0.4, rr: 0.3, from: 5, to: 8, sd: 0.15 };
+  const RAISE_MIX = READ_PRIORS.home.raiseMix;
   const RAISE_MIXES = [0, 0.15, 0.3, 0.45, 0.6, 0.75];
   function raiseMixOf(pre, sizes, rm, allin) {
     if (!rm) return 0;
@@ -803,11 +809,11 @@
       stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
       if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
     }
-    // Preflop raises as a mix (RAISE_MIX; off: ctx.raiseMix true or an object, which also replaces fields, turns it on),
-    // with the player's own shares from their shown raises.
+    // Preflop raises as a mix (RAISE_MIX, the prior's raiseMix; ctx.raiseMix false is the v1.8.69 rule, an object replaces
+    // fields, true turns it on for a prior without it), with the player's own shares from their shown raises.
     const rmOpt = ctx && ctx.raiseMix;
-    if (rmOpt === true || (rmOpt && typeof rmOpt === 'object')) {
-      const rm = Object.assign({}, RAISE_MIX, typeof rmOpt === 'object' ? rmOpt : {});
+    if (rmOpt !== false && (prior.raiseMix || rmOpt === true || (rmOpt && typeof rmOpt === 'object'))) {
+      const rm = Object.assign({}, RAISE_MIX, prior.raiseMix || {}, rmOpt && typeof rmOpt === 'object' ? rmOpt : {});
       stats.raiseMix = Object.assign({}, rm, raiseMixOwn(t.shows, rm));
     }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
@@ -6893,7 +6899,7 @@
         callWidth: input.callWidth,
         // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
         raiseLink: input.raiseLink,
-        // Preflop raises as a mix (RAISE_MIX; off: true turns it on, an object turns it on and replaces fields).
+        // Preflop raises as a mix (RAISE_MIX; false is the v1.8.69 rule, an object replaces fields).
         raiseMix: input.raiseMix,
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
@@ -6928,8 +6934,8 @@
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
         }
       }
-      // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, worked out and reported
-      // whether it is on or off (stats.raiseMixOwn.on), so hand logs can keep checking them. input.raiseMix false skips it.
+      // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, reported for the hand log
+      // (stats.raiseMixOwn, `on` whether the read used them). input.raiseMix false skips it.
       if (input.raiseMix !== false) {
         const own = stats.raiseMix || raiseMixOwn(o.tally && o.tally.shows, RAISE_MIX);
         if (own.n || own.nrr) {

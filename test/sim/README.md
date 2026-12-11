@@ -124,23 +124,29 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
    decision differ only by what hero did and what followed from it.
    - `--oracle [RATES]` turns it on; RATES is the share of decisions sampled, by street: `pre=0.02,flop=0.12,turn=0.2,
      river=0.3` by default, and `raised=x` gives preflop decisions with more than a big blind to call their own rate.
-     Which decisions are sampled depends only on the deal's seed and the decision's number, never on the spot.
+     Which decisions are sampled depends only on the deal's seed and the decision's number, never on the spot. A rate
+     of 0 leaves a street out (`pre=0.3,raised=0.6,flop=0,turn=0,river=0` is a preflop-only map).
      `--oracle-rollouts K` (6) futures, `--oracle-opts N` (5) options: the solver's top N by its own order, the pick
-     always one of them. A fold is played once (it is worth the same in every future), and so is a river option that
-     ends the betting.
+     always one of them, and the fold as one more when it is not among them (it anchors the EVs facing a bet, and a
+     strong hand's fold ranks below every raise size). A fold is played once (it is worth the same in every future),
+     and so is a river option that ends the betting.
    - Rows go into the blocks file (`oracle.rows`: the spot, hero's equity as read, which solver decided, each option's
      kind, size, the EV the solver gave it and its K results, and `w`, 1 / the rate, to scale a sample to all hands).
-     `node test/sim/oracle.js <blocks files or folders> [--min 40] [--by street,facing,opp,eq,ip,solver] [--alt NAME]`
+     `node test/sim/oracle.js <blocks files or folders> [--min 40] [--by street,facing,opp,eq,ip,solver,hand,pos,pot,who,init] [--alt NAME]`
      prints, for alternatives fixed before any result is seen, the alternative minus the pick in bb a decision ± SE,
      what the solver's EVs said that difference was, and its size in bb/100 hands:
        - `runner`: the solver's next-best option by its own EV;
        - `passive`: a bet or raise becomes the check or call, a call the fold;
        - `aggro`: a check becomes the smallest bet, a call the smallest raise, a fold the call;
        - `bigger` / `smaller`: the next size up or down on the menu.
-     Cells are street x facing a bet or not x heads-up or multiway x hero's equity as read. Facing a bet the fold
-     anchors the EVs, so a last table gives (option - fold) as it came back minus the option's EV: negative means the
-     solver rated calls or raises there too high. With nothing to call there is no anchor (the luck correction's terms
-     from before the decision sit in every option alike), so only differences are read.
+     Cells are street x facing a bet or not x heads-up or multiway x hero's equity as read by default; `--by` also
+     takes `ip`, `solver` (which solver decided), `hand` (the starting hand's group, as diff.js), `pos` (seats after the
+     button), `pot` (in big blinds), `who` (the bots still in) and `init` (before the flop: raised or not; after it: who
+     made the last bet or raise of the street before). Facing a bet the fold anchors the EVs, so a last table gives
+     (option - fold) as it came back minus the option's EV: negative means the solver rated calls or raises there too
+     high. With nothing to call there is no anchor (the luck correction's terms from before the decision sit in every
+     option alike), so only differences are read. Every SE is clustered by hand (two sampled decisions of one hand
+     share its cards and its futures).
    - It is a map of where to look, not a test. Many cells are read at once, the bots are not the friends, and a cell
      says "this alternative did better here", not which change to the solver brings it about. A lead from it becomes a
      candidate with its own rule and its own A/B.

@@ -45,7 +45,8 @@
 //                      variant, no solver opponents. Rows go to the blocks file (`oracle`); node test/sim/oracle.js
 //                      reads them.
 //   --oracle-rollouts K  futures per option (default 6: the hand as dealt and 5 others), --oracle-opts N options a
-//                      decision (default 5: the solver's top N by EV, its pick always among them)
+//                      decision (default 5: the solver's top N by EV, its pick always among them; the fold rides along
+//                      as one more when it is not)
 //   --oracle-check     --oracle, and every replay is proved (sum.oracle.bad = 0): the pick replayed on the hand as dealt
 //                      is A's hand to the chip, and a fold is worth the same in every future
 // Noise
@@ -592,7 +593,7 @@ function playBlockFork(cfg, block) {
 // beats the pick over many decisions of a kind is a leak with a size, found with no drift and no guess about its cause.
 // It is a map of where to look, not a test: a change built on it still needs its own A/B.
 // A fold's value does not depend on the future, so it is played once.
-const ORACLE_VERSION = 1;
+const ORACLE_VERSION = 2;   // 2: the fold rides along as an extra option when it is not among the top N
 function playBlockOracle(cfg, block) {
   if (cfg.variants.length !== 1 || cfg.variants[0].agent !== 'solver') throw new Error('--oracle takes one solver variant (no --b-* option)');
   if (cfg.solverBots && Object.keys(cfg.solverBots).length) throw new Error('--oracle does not take solver opponents');
@@ -643,10 +644,19 @@ function playBlockOracle(cfg, block) {
             // The top N by the solver's order, the pick kept (in place of the last one if it sat lower).
             let list = opts.slice(0, N);
             if (pick >= N) { list[N - 1] = opts[pick]; pick = N - 1; }
+            // The fold rides along when it is not among them: it is played once and anchors the EVs facing a bet, and
+            // without it strong hands (whose fold ranks below every raise size) would have no anchor.
+            const fo = opts.find((x) => x.n.t === 'fold');
+            if (fo && !list.includes(fo)) list = list.concat([fo]);
             marks.push({ k, snap: A.snapshot(), spot: spot(v), street: v.street, nAct: v.nAct, opts: list, pick,
               row: { d, rot, k, w: Math.round(1000 / rate) / 1000, st: v.street, toCall: r3(last.input.toCall / cfg.bb), pot: r3(v.pot / cfg.bb), put: r3(v.put / cfg.bb), stack: r3(v.stack / cfg.bb), nOpp: v.nOpp,
                 ip: last.input.inPosition ? 1 : 0, eq: last.res.equity ? r3(last.res.equity.share) : null, solver: last.res.solver ? last.res.solver.kind || 'river' : '',
-                cls: classRank(dl.hands[0]), pos: (n - dl.btn) % n } });
+                cls: classRank(dl.hands[0]), pos: (n - dl.btn) % n,
+                // Who is still in (the lineup's bots, by seat), whether hero raised last before the flop, who made the last
+                // bet or raise of the street before (1 hero, 2 someone else, 0 nobody), and how many players act after him
+                // on this street.
+                opp: (v.liveSeats || []).filter((j) => j !== 0).map((j) => String(specs[j - 1] || '').replace(/^.*home:/, '')).join(','),
+                pfa: v.pfAgg === 0 ? 1 : 0, la: v.prevAgg === 0 ? 1 : v.prevAgg > 0 ? 2 : 0, behind: v.behind } });
           }
         }
         prefix.push(a); k++;
