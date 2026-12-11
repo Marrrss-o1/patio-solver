@@ -3871,13 +3871,15 @@ test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet
   // Part 1 alone (parts 2 and 3 are on by default since v1.8.61 and have their own tests).
   const on = { markMode: { riverAnswer: true, checkedTo: false, riverBets: false } };
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
-  // On by default since v1.8.57 (MARK_MODE.parts.riverAnswer); switched off, the tag alone changes nothing.
-  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, true);
+  // On from v1.8.57, off by default since v1.8.68 (MARK_MODE.parts.riverAnswer; the v19r re-check, sims/2026-12-11-markriver-v19r/);
+  // switched off, the tag alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.riverAnswer, false);
   assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false, checkedTo: false, riverBets: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
-  // The default (every part on) is part 1 alone here: hero is in position with nothing to call, so parts 2 and 3 don't apply.
+  // The default (parts 2 and 3 on) is main's advice here: hero is in position with nothing to call, so they don't apply.
   const dflt = E.analyzeSync(spot('Ah Ad', 'mark'));
-  assert.deepStrictEqual(evs(dflt), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
-  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
+  assert.deepStrictEqual(evs(dflt), evs(E.analyzeSync(spot('Ah Ad'))));
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: true } }))), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
   // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
   const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
   assert.deepStrictEqual(evs(v), evs(vOff));
@@ -3956,8 +3958,8 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} },
       { name: 'W', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }] }));
   assert.deepStrictEqual(evs(mw({ riverValue: true })), evs(mw()));
-  // Mark mode part 1 keeps Mark's spots (its own guard on bets): the same solve here.
-  const mk = E.analyzeSync(spot('Ks Qs', { riverValue: true, opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile: 'mark' }] }));
+  // Mark mode part 1, when on (off by default since v1.8.68), keeps Mark's spots (its own guard on bets): the same solve here.
+  const mk = E.analyzeSync(spot('Ks Qs', { riverValue: true, markMode: { riverAnswer: true }, opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {}, profile: 'mark' }] }));
   assert.deepStrictEqual(evs(mk), evs(kq));
   assert.strictEqual(mk.riverValue, undefined);
   assert.strictEqual(mk.markMode.used.riverAnswer, 'on');
@@ -4047,7 +4049,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.strictEqual(E.MARK_MODE.parts.checkedTo, true);
   const off = spot('Ks Kd', L(40, 4, 0));
   assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [])));
-  assert.deepStrictEqual(off.markMode, { parts: ['riverAnswer'] });
+  assert.deepStrictEqual(off.markMode, { parts: [] });
   // On: a set checks to a player who bets the turn about half the time by the read; against one who never bets when
   // checked to, the check is worth far less and the bet is the pick.
   const never = spot('Ks Kd', L(40, 4, 0), ON);
@@ -4056,14 +4058,14 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   // The default (no markMode in the input) is that bet.
   const dflt = raw('Ks Kd', L(40, 4, 0));
   assert.deepStrictEqual(evs(dflt), evs(never));
-  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
   assert.deepStrictEqual(dflt.markMode.used, never.markMode.used);
   assert.ok(chk(never) < chk(off) - 10, `check ${chk(off)} -> ${chk(never)}`);
   // One way only: a player who bets more than the read when checked to keeps the read's rate (a higher one would add
   // weak bets, not value bets), and weak hands gain no bet from the part.
   const always = spot('Ks Kd', L(40, 4, 1), ON);
   assert.deepStrictEqual(evs(always), evs(off));
-  assert.deepStrictEqual(always.markMode, { parts: ['riverAnswer', 'checkedTo'] });
+  assert.deepStrictEqual(always.markMode, { parts: ['checkedTo'] });
   // Only with a made hand ahead of his range (v1.8.59, MARK_CHECKED.guard 0.5): behind it the advice is main's, so the
   // part can't add a bet with a weak hand. { guard: 0 } is the v1.8.58 rule, where a weak hand's check gained (he bets
   // less, so it sees more free cards) and its bets' EVs stayed.
@@ -4072,14 +4074,14 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   for (const hand of ['7s 6s', 'Qd Jc', 'Ad 2c']) {
     const g = spot(hand, L(40, 4, 0), ON);
     assert.deepStrictEqual(evs(g), evs(spot(hand, L(40, 4, 0))), hand);
-    assert.deepStrictEqual(g.markMode, { parts: ['riverAnswer', 'checkedTo'] }, hand);
+    assert.deepStrictEqual(g.markMode, { parts: ['checkedTo'] }, hand);
   }
   const air = spot('7s 6s', L(40, 4, 0), G0);
   assert.ok(chk(air) > chk(airOff), `air's check ${chk(airOff)} -> ${chk(air)}`);
   assert.deepStrictEqual(evs(air).filter((x) => x[0] !== 'check'), evs(airOff).filter((x) => x[0] !== 'check'));
   assert.strictEqual(air.markMode.used.checkedTo.ahead, undefined);
   const u = never.markMode.used.checkedTo;
-  assert.deepStrictEqual(never.markMode.parts, ['riverAnswer', 'checkedTo']);
+  assert.deepStrictEqual(never.markMode.parts, ['checkedTo']);
   assert.strictEqual(u.n, 40);
   assert.ok(u.ahead > 0.9, JSON.stringify(u));
   assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), G0)), evs(never));
@@ -4095,7 +4097,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   for (const list of [L(40, 5, 0), L(40, 3, 0), []]) {
     const r = spot('Ks Kd', list, ON);
     assert.deepStrictEqual(evs(r), evs(off));
-    assert.deepStrictEqual(r.markMode, { parts: ['riverAnswer', 'checkedTo'] });
+    assert.deepStrictEqual(r.markMode, { parts: ['checkedTo'] });
   }
   // Not for anyone else, with Mark mode off, once he has acted on the street, facing his bet, or with a third player in.
   assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), ON, { profile: undefined })), evs(spot('Ks Kd', [], null, { profile: undefined })));
@@ -4112,7 +4114,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   const t = new T({ players: {} });
   t.hand = { board: [], finished: false };
   t.noteAdvice('Bet', 60, never);
-  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer', 'checkedTo'], used: { checkedTo: u } });
+  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['checkedTo'], used: { checkedTo: u } });
 });
 
 test('Mark mode part 3 (riverBets): the tracker keeps each player\'s shown river first bets, the same from stored hands', () => {
@@ -4184,7 +4186,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   assert.strictEqual(E.MARK_MODE.parts.riverBets, true);
   const off = spot('Ah 9h', strong);
   assert.deepStrictEqual(evs(off), evs(spot('Ah 9h', [])));
-  assert.deepStrictEqual(off.markMode, { parts: ['riverAnswer'] });
+  assert.deepStrictEqual(off.markMode, { parts: [] });
   // On: ace-high calls a half-pot river bet against the read (bluffs and noise in his range); against a player whose
   // big river bets were never weak it folds.
   const on = spot('Ah 9h', strong, ON);
@@ -4194,9 +4196,9 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   // The default (no markMode in the input) is that fold.
   const dflt = raw('Ah 9h', strong);
   assert.deepStrictEqual(evs(dflt), evs(on));
-  assert.deepStrictEqual(dflt.markMode.parts, ['riverAnswer', 'checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
   assert.deepStrictEqual(dflt.markMode.used, on.markMode.used);
-  assert.deepStrictEqual(on.markMode.parts, ['riverAnswer', 'riverBets']);
+  assert.deepStrictEqual(on.markMode.parts, ['riverBets']);
   const u = on.markMode.used.riverBets;
   assert.strictEqual(u.n, 40); assert.strictEqual(u.weak, 0);
   assert.ok(u.read > 0.15 && Math.abs(u.rate - (E.MARK_RIVER_BETS.k * u.read) / (40 + E.MARK_RIVER_BETS.k)) < 2e-3, JSON.stringify(u));
@@ -4204,7 +4206,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   // One way only: a player whose big river bets were all weak keeps the read's range.
   const bluffy = spot('Ah 9h', weak, ON);
   assert.deepStrictEqual(evs(bluffy), evs(off));
-  assert.deepStrictEqual(bluffy.markMode, { parts: ['riverAnswer', 'riverBets'] });
+  assert.deepStrictEqual(bluffy.markMode, { parts: ['riverBets'] });
   // No bluff added: over a spread of hands a raise never becomes the pick with hero behind his range, and a raise's EV
   // never rises by more than noise.
   for (const hero of ['8s 7s', 'Kd Qd', '3s 3d', '9s 9d', 'Js Ts', 'Ac 4c', 'Qs Jd', '8c 6c']) {
@@ -4258,7 +4260,7 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   const t = new T({ players: {} });
   t.hand = { board: [], finished: false };
   t.noteAdvice('Fold', 0, on);
-  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverAnswer', 'riverBets'], used: on.markMode.used });
+  assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['riverBets'], used: on.markMode.used });
 });
 
 test('tracker (v1.8.64): first answers to hero\'s multiway bets record the bet in big blinds, the same from stored hands', () => {

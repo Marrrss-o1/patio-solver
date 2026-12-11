@@ -1076,13 +1076,15 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     tagged not below -1 SE) with Marwin's OK, or, where the simulator can't judge the part, on his logged hands with
     Marwin's OK (the merge bar's exception; part 3). `MARK=1 npm run test:extension` / `test:mobile` tap "This is
     Mark", check the badges, then turn it off.
-  - State (v1.8.61; Marwin, 9 Dec, with all seven parts in front of him: "Both on, merge as v1.8.61"): parts 1 to 3 are
-    on (`MARK_MODE.parts` { riverAnswer, checkedTo, riverBets } all true; `input.markMode: { checkedTo: false,
-    riverBets: false }` is the v1.8.60 default). Parts 4 to 7 were researched and not built. Watch, from his new
-    hands: his calls of big river bets with medium hands coming back (part 1 goes off); part 2 on the turn, where its
-    two simulator runs disagree and his logs have the biggest leak; his shown big river bets turning up weak again, or
-    bluff-catchers that would have won where part 3 folds (its count follows every show, one way only).
-  - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, on since v1.8.57; `input.markMode: { riverAnswer: false }` turns it off):
+  - State (v1.8.68): parts 2 and 3 are on, part 1 is off (`MARK_MODE.parts` { riverAnswer: false, checkedTo: true,
+    riverBets: true }; `input.markMode: { riverAnswer: true }` is the v1.8.61-67 default, `{ riverAnswer: true,
+    checkedTo: false, riverBets: false }` the v1.8.60 one). Parts 1 to 3 went on in v1.8.61 (Marwin, 9 Dec, with all
+    seven parts in front of him: "Both on, merge as v1.8.61"); part 1 went off in v1.8.68 on its v19r re-check (below).
+    Parts 4 to 7 were researched and not built. Watch, from his new hands: part 2 on the turn, where its two simulator
+    runs disagree and his logs have the biggest leak; his shown big river bets turning up weak again, or bluff-catchers
+    that would have won where part 3 folds (its count follows every show, one way only).
+  - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, on in v1.8.57-67, off since v1.8.68 (re-check below);
+    `input.markMode: { riverAnswer: true }` turns it on):
     at hero's heads-up river decisions with nothing to call against Mark, the river solver reads his answer to hero's
     bet without RIVER_MADE_CALL's floor (made hands no longer call whatever his read says). No-bluff guard
     (`MARK_RIVER.guard` 0.5; Marwin, 3 Dec: no more river bluffs): when that solve plays a bet or raise 10%+ of the time
@@ -1122,6 +1124,26 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         fits him again and the part goes off.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markriver/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js).
+    - Re-checked on the v19r bots (11 Dec, after riverValue, the same idea for everyone, lost on them; coordinator's ask
+      under Marwin's 24h autonomy): f1, v19r's regular fitted on his hands since 21 Nov, tagged as Mark (`--mark f1`);
+      live budget, the table's stacks, 22 cloud chunks on fresh seeds, A `{"markMode":{"riverAnswer":false}}` vs B main;
+      rule set before the runs: off if the tables pool below -1 SE, unless f1 pays value bets more than he does by z 2 on
+      his 25bb+ river folds or his callers' strength (then a second run on a bot refitted on his river answers).
+      - Table check of f1 as Mark (before any chunk reported): his heads-up folds to Marwin's 25bb+ river bets 0.667 (18),
+        f1 0.439 (41), z -1.7; his callers' strength 0.71 (23), f1 0.65 (98), z -1.2. Both lean against the part, neither
+        reaches z 2.
+      - Result: heads-up -8.5 ± 2.9 (9,000 deals), 3-handed -1.3 ± 3.5 (3,000), 4-handed +1.8 ± 5.3 (1,600); pooled
+        -4.5 ± 2.1 bb/100 (-2.2 SE, 13,600 deals; by hands -4.6 ± 2.1), so it went off. Its own spots (first difference a
+        heads-up river decision with nothing to call) -3.2 ± 1.0: value bets that became checks -2.4 ± 0.8, smaller
+        -0.9 ± 0.6.
+      - Why (truth dumps): the part reads f1 better (folds to value bets with 0.85+ equity read 0.34 / 0.53 out of / in
+        position, done 0.40 / 0.61; main 0.29 / 0.46 against 0.42 / 0.63) and its bets came back on their EV where main's
+        were 3bb under, but out-of-position checks with 0.85+ equity come back 3.8-3.9bb under their EV in both arms, so
+        each bet it turned into a check swapped one over-rated play for another and lost the bet's value. riverValue's
+        lesson again: a river fix has to move the folds, the callers' strength and the checks together.
+      - Against Mark at the table the read does over-rate value bets (Marwin's river bets against him came back 8.2 ±
+        2.6bb under their EV, n 86; against f1 3.6 ± 1.5), but nothing in his logs says the checks are any better.
+      Files: /mnt/project-files/patio-solver/sims/2026-12-11-markriver-v19r/ (RESULTS.md, CHUNKS.md, tc/).
   - Part 2, his bets when hero checks to him (`MARK_MODE.parts.checkedTo`, on since v1.8.61 with Marwin's OK, 9 Dec:
     its first simulator run fell just short of the bar and the value-only version's run passed it;
     `input.markMode: { checkedTo: false }` turns it off, an object sets `k` and `guard`): with hero first to act
@@ -2061,8 +2083,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     under their EV in both arms. So it swapped over-rated bets for over-rated checks, and the bets were still better. As
     with RAISED_FOLD: a better-predicted answer is not enough; check whether the play it switches to is over-rated too.
     A river fix has to move the folds, the callers' strength and the checks together.
-  - Watch: Mark mode part 1 is riverValue for Mark alone, on his logs. On v19r most of riverValue's loss was against f1,
-    the bot with the most hands (own river spots -6.1 ± 2.6), so part 1 is worth a re-check on a v19r-based Mark bot.
+  - Mark mode part 1 is riverValue for Mark alone. On v19r most of riverValue's loss was against f1, the regular fitted on
+    his hands (own river spots -6.1 ± 2.6); re-checked there with f1 tagged as Mark (11 Dec), part 1 lost -4.5 ± 2.1
+    bb/100 (-2.2 SE) and went off in v1.8.68 (Mark mode, part 1).
   - Files: /mnt/project-files/patio-solver/sims/2026-12-10-rivervalue-v19r/, 2026-12-10-rivervalue/,
     2026-12-10-rivervalue-turn/, 2026-12-10-turnlines/ (each RESULTS.md or CHUNKS.md; rivresp.js, rivtd2.js, firstdiff2.js),
     scripts/2026-12-10-turnriver/.

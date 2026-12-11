@@ -1783,16 +1783,23 @@
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
   // `parts`, on only once his logged hands and the simulator back it (or, where the simulator can't judge a part, his
   // logged hands alone); with every part off Mark mode changes no advice.
-  // input.markMode: false ignores the tag; an object replaces parts' switches ({ riverAnswer: false } turns part 1 off).
+  // input.markMode: false ignores the tag; an object replaces parts' switches ({ checkedTo: false } turns part 2 off,
+  // { riverAnswer: true } part 1 on).
   // The result's markMode says when it was on and which parts shaped the advice.
   // Parts (each went on once the simulator or, where it can't judge, his logged hands backed it, with Marwin's OK;
-  // input.markMode { checkedTo: false, riverBets: false } is the v1.8.60 default):
-  // - riverAnswer (part 1, on since v1.8.57): his answers to hero's heads-up river bets. RIVER_MADE_CALL's floor (a hand that
-  //   beats 55% of all hands never folds to hero's river bet) stops holding for him: by the rule 72% of his range had to
-  //   call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the river solver's fold at hero's bet is
-  //   the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays a bet or raise (10%+ of the time)
-  //   with hero's equity against his range under the guard, the advice is the solve with the floor, so the part can
-  //   remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
+  // input.markMode { riverAnswer: true } is the v1.8.61-67 default, { riverAnswer: true, checkedTo: false, riverBets: false }
+  // the v1.8.60 one):
+  // - riverAnswer (part 1, on in v1.8.57-67, off since v1.8.68): his answers to hero's heads-up river bets.
+  //   RIVER_MADE_CALL's floor (a hand that beats 55% of all hands never folds to hero's river bet) stops holding for him:
+  //   by the rule 72% of his range had to call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the
+  //   river solver's fold at hero's bet is the read's (foldAtSize). MARK_RIVER.guard: when a solve without the floor plays
+  //   a bet or raise (10%+ of the time) with hero's equity against his range under the guard, the advice is the solve with
+  //   the floor, so the part can remove or shrink river bets but never add a bluff (Marwin, 3 Dec: no more river bluffs).
+  //   Off since v1.8.68: re-checked on the v19r bots (f1, the regular fitted on his hands, tagged as Mark; rule set before
+  //   the runs) it lost -4.5 +- 2.1 bb/100 (-2.2 SE, 13,600 deals; heads-up -8.5 +- 2.9), its own spots -3.2 +- 1.0 (value
+  //   bets that became checks -2.4 +- 0.8, smaller -0.9 +- 0.6). It reads the bot's folds better (its value bets came back
+  //   on their EV, main's 3bb under), but the checks it switches to are over-rated as much (riverValue's finding:
+  //   sims/2026-12-11-markriver-v19r/).
   // - checkedTo (part 2, on since v1.8.61: the value-only version passed its simulator rule,
   //   sims/2026-12-09-markchecked2/; Marwin's OK, 9 Dec): how often he bets when hero checks to him heads-up. The read
   //   keeps one bet rate a street, and his went up with his first-to-act betting while his bets after hero's check did
@@ -1817,14 +1824,14 @@
   //   the read's share behind them, and only when that is lower than the read's. Every show counts, at a showdown or
   //   after everyone folded (`sd: true` counts showdowns only): shows after a fold are his pick and hold more bluffs (6
   //   of 34), so counting them keeps the read from talking itself into "he never bluffs" once hero stops calling.
-  //   Heads-up, where the river solver decides. One way, and under part 1's guard (MARK_RIVER.guard): a stronger
-  //   betting range folds hero's bluff-catchers, and when the solve against it raises with hero's equity under the
-  //   guard, the advice is the solve against the read's range, so the part adds no bluffs (Marwin, 3 Dec). Folds only
-  //   since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59 rule): where the solve against the read's range raises,
+  //   Heads-up, where the river solver decides. One way, and under part 1's no-bluff guard (MARK_RIVER.guard, with part 1
+  //   on or off): a stronger betting range folds hero's bluff-catchers, and when the solve against it raises with hero's
+  //   equity under the guard, the advice is the solve against the read's range, so the part adds no bluffs (Marwin, 3
+  //   Dec). Folds only since v1.8.60 (`folds`; `{ folds: false }` is the v1.8.59 rule): where the solve against the read's range raises,
   //   the advice is that solve unless the reweighted one folds at least half the time, so the part never turns a raise
   //   into a call (those lost 12.7 +- 2.4bb each in its simulator run; his folds to river raises, part 4, say the
   //   same).
-  const MARK_MODE = { parts: { riverAnswer: true, checkedTo: true, riverBets: true } };
+  const MARK_MODE = { parts: { riverAnswer: false, checkedTo: true, riverBets: true } };
   const MARK_RIVER = { guard: 0.5 };
   const MARK_CHECKED = { k: 10, guard: 0.5 };
   const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false, folds: true };
