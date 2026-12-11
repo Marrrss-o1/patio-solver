@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.71
+// @version      1.8.72
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -11627,7 +11627,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.71";
+var PATIO_VERSION = "1.8.72";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
