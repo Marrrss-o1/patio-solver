@@ -93,6 +93,9 @@ function solverAgent(opts = {}) {
       if (res.blueprint) bump(res.blueprint.used ? 'bp' : 'bp-off:' + res.blueprint.why);
       const best = res.best;
       if (agent.onDecision) agent.onDecision(v, b.input, res);
+      // Measurement only (_noteAdvice): report each piece of advice to the tracker as the panels do, so the lists that keep
+      // the advice's equity (tally.tnAns, EQ_FOLD's and TURN_RAISE's per-player reads) fill in as at the table.
+      if (extra._noteAdvice) tracker.noteAdvice('', 0, res);
       if (best.kind === 'fold') return { t: 'fold' };
       if (best.kind === 'check') return { t: 'check' };
       if (best.kind === 'call') return { t: 'call' };

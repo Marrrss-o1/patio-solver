@@ -4042,6 +4042,74 @@ test('RIVER_LINE: the tracker keeps each player\'s first answers to hero\'s head
   assert.deepStrictEqual(t3.readTally('a').rvAns.map((x) => x.t), [1, 3, 5]);
 });
 
+test('tnAns: the tracker keeps each player\'s first answers to hero\'s heads-up turn bets, the same from stored hands', () => {
+  // Random two- to four-handed hands through one tracker; the list against the hand log read on its own.
+  const r = F.rng32(20261212);
+  const live = new T({ players: {} });
+  const villain = { fold: 0.25, call: 0.8, check: 0.7 };
+  const styles = { H: { fold: 0.03, call: 0.97, check: 0.35 }, A1: villain, A2: villain, A3: villain, A4: villain };
+  // Advice for every hero decision, as the panel gives it (equity by street), so the list carries hero's equity.
+  let eqN = 0;
+  const hands = [];
+  for (let h = 0; h < 140; h++) {
+    const hand = F.randomHand(r, { players: 2 + (h % 3), styles });
+    for (const m of hand.msgs) {
+      if (m.ev === 'game:player_turn_started' && live.hand && m.data && live.hand.players[m.data.playerID] && m.data.playerID === live.heroId()) {
+        live.noteAdvice('x', 0, { pot: 1, toCall: 0, equity: { share: 0.5 + (eqN++ % 40) / 100 } });
+      }
+      live.handle(m.ev, m.data, m.snap);
+    }
+  }
+  const want = {};
+  for (const e of live.db.history) {
+    const out = new Set(), ck = new Set();
+    const adv = (e.advice || []).filter((a) => a.street === 4 && /^bet/.test(a.did || ''));
+    let open = null;
+    for (const x of e.log) {
+      if (!x.act || x.act === 'sb' || x.act === 'bb') continue;
+      if (x.st === 'turn') {
+        const left = e.players.filter((p) => !out.has(p.name));
+        if (x.hero) open = x.act === 'bet' && !(x.facing > 0) && left.length === 2 ? { who: left.find((p) => !p.hero).name, b: Math.round((x.amt / e.bigBlind) * 10) / 10, ck: ck.has(left.find((p) => !p.hero).name) ? 1 : 0, eq: adv.length ? adv[adv.length - 1].equity : null } : null;
+        else if (open && open.who === x.who && x.facing > 0 && ['fold', 'call', 'raise'].includes(x.act)) {
+          (want[x.who] || (want[x.who] = [])).push([x.act === 'fold' ? 0 : x.act === 'call' ? 1 : 2, open.b, open.ck, open.eq]);
+          open = null;
+        }
+        if (!x.hero && x.act === 'check') ck.add(x.who);
+      }
+      if (x.act === 'fold') out.add(x.who);
+    }
+  }
+  const row = (a) => [a.y, a.b, a.ck, a.eq];
+  const got = {};
+  for (const rec of Object.values(live.db.players)) if ((rec.tally.tnAns || []).length) got[rec.name] = rec.tally.tnAns.map(row);
+  const total = Object.values(want).reduce((a, l) => a + l.length, 0);
+  assert.ok(total >= 12, 'enough answers: ' + total);
+  for (const y of [0, 1]) assert.ok(Object.values(want).some((l) => l.some((a) => a[0] === y)), 'answers ' + y);
+  assert.ok(Object.values(want).some((l) => l.some((a) => a[2] === 1)) && Object.values(want).some((l) => l.some((a) => a[2] === 0)), 'checked to hero and not');
+  assert.ok(Object.values(want).every((l) => l.every((a) => a[3] >= 0.5 && a[3] < 0.9)), 'every bet had advice');
+  assert.deepStrictEqual(got, want);
+  for (const rec of Object.values(live.db.players)) for (const a of rec.tally.tnAns || []) assert.ok([0, 1, 2].includes(a.y) && a.b > 0 && a.f > 0 && a.t > 0, JSON.stringify(a));
+  // Stored hands give the same lists (tagTnAns), for reads saved before this version; the panels run it once (db.tnTagged).
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t2.db.players)) rec.tally.tnAns = [];
+  assert.strictEqual(t2.tagTnAns(live.db.history), total);
+  for (const [id, rec] of Object.entries(live.db.players)) assert.deepStrictEqual(t2.db.players[id].tally.tnAns.map(row), (rec.tally.tnAns || []).map(row), rec.name);
+  // Out of decay, part of a blank tally, capped, and merged over linked ids in time order.
+  const tl = T.blankTally();
+  assert.deepStrictEqual(tl.tnAns, []);
+  assert.deepStrictEqual(T.upgradeTally({ bet: 1 }).tnAns, []);
+  const cap = { tnAns: [] };
+  for (let i = 0; i < 130; i++) T.addTnAns(cap, i % 3, 0.5, 12.34, i % 2, i % 5 ? 0.61234 : null, i + 1);
+  assert.strictEqual(cap.tnAns.length, 120);
+  assert.deepStrictEqual(cap.tnAns[0], { y: 1, f: 0.5, b: 12.3, ck: 0, eq: null, t: 11 });
+  assert.deepStrictEqual(cap.tnAns[1], { y: 2, f: 0.5, b: 12.3, ck: 1, eq: 0.612, t: 12 });
+  const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { tnAns: [{ y: 0, t: 1 }, { y: 1, t: 5 }] }) },
+    b: { name: 'X2', tally: Object.assign({}, tl, { tnAns: [{ y: 2, t: 3 }] }) } } };
+  const t3 = new T(db);
+  t3.link('a', 'b');
+  assert.deepStrictEqual(t3.readTally('a').tnAns.map((x) => x.t), [1, 3, 5]);
+});
+
 test('RIVER_LINE: answers to hero\'s heads-up river value bets follow a line in hand strength by the bet in big blinds; behind the range nothing changes', () => {
   // riverValue's spot (bets of 6.5 / 13 / 20bb).
   const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,

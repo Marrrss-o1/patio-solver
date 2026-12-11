@@ -1223,7 +1223,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -1240,6 +1240,7 @@ function slim(r) {
       if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
       if (!d.sbTagged) { tracker.tagSbPlay(hands); d.sbTagged = 1; }
       if (!d.raTagged) { tracker.tagRvAns(hands); d.raTagged = 1; }
+      if (!d.tnTagged) { tracker.tagTnAns(hands); d.tnTagged = 1; }
       saveDb(true);
     });
   }
