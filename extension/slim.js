@@ -14,6 +14,7 @@ function slim(r) {
     allinTie: r.allinTie || null,
     markMode: r.markMode || null,
     riverValue: r.riverValue || null,
+    riverLine: r.riverLine || null,
     sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map((o) => ({
