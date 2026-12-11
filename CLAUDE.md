@@ -2089,6 +2089,53 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   - Files: /mnt/project-files/patio-solver/sims/2026-12-10-rivervalue-v19r/, 2026-12-10-rivervalue/,
     2026-12-10-rivervalue-turn/, 2026-12-10-turnlines/ (each RESULTS.md or CHUNKS.md; rivresp.js, rivtd2.js, firstdiff2.js),
     scripts/2026-12-10-turnriver/.
+- Tried and kept off (11 Dec): answers to hero's heads-up river value bets by a line in hand strength that rises with the
+  bet in big blinds (v1.8.69, `RIVER_LINE` {on false, a 0.44, b 0.1, w 0.16, bb0 8, guard 0.5, turn true, own {tau 0.2,
+  g0 -0.457, g1 0.168, max 60}}; `input.riverLine: true` turns it on, an object turns it on and replaces fields). Off, it
+  is bit-identical to main (bench: all same).
+  - What it does: facing hero's first river bet heads-up, with hero's hand beating `guard` of the opponent's range
+    (`rangeShare`), a hand beating a share s of all hands on the board continues with sigmoid((s - T) / w), T = a + b x
+    ln(bet in bb / bb0), in place of the read's cut and RIVER_MADE_CALL's floor (riverSolve's fixed strategy). Behind the
+    range the advice is main's bit for bit (no bluff added). `turn` does the same in the turn solver's river subgames on
+    the cards where hero is ahead (`lineAt`, heroAhead per card). Per player (`riverLineOwn`, `riverLineShift`): a log-odds
+    offset u on the fold from the player's own answers against the group's fold by size (sigmoid(g0 + g1 ln(b / 8))),
+    normal prior sd `tau`; T moves so the fold moves by u. The result carries `riverLine` {eq, u, n}; the hand log keeps it.
+  - What went in either way (data only): the tracker keeps every player's first answer to hero's heads-up river bet with
+    nothing to call before it (`tally.rvAns` {y 1 fold, b the bet in big blinds, t}, newest 60, out of decay, merged over
+    linked ids by time; `addRvAns`). Stored hands fill it in once (`tagRvAns`, `db.raTagged`, both panels), so a re-check
+    per player can score each friend's answers by size.
+  - Why (this thread's ask: the turn and river EVs run high, Luck-corrected log results): friends folded 0.401 of hero's
+    212 heads-up river bets where the read said 0.344, more the bigger the bet in big blinds (under 10bb read 0.378 / done
+    0.320, 10-25bb 0.363 / 0.500, 25bb+ 0.271 / 0.456). Fold log-likelihood: the read with the floor -147.1, a size curve
+    alone -141.7, the line -138.6. A per-player offset adds nothing out of sample yet (sd 0.2 / 0.4 / 1: -0.3 / -0.9 / -3.9
+    nats), so the prior is tight.
+  - Logs (frozen captures through the v1.8.69 tracker, each with the opponent's answers from earlier hands; live budget,
+    mix off; luck-corrected what came back minus the EV of Marwin's action, bb a decision): river (593) -1.59 ± 0.97 ->
+    -1.13 ± 0.97 (closer by +0.46 ± 0.11), where the EV moved (146) -3.75 -> -1.86, value bets with 0.7+ equity IP
+    -2.88 -> +1.76 and OOP -7.25 -> -5.26, checks unchanged (OOP with 0.7+ equity -6.93); 37 picks change. Turn (892)
+    -2.06 ± 0.81 -> -1.71 ± 0.81 (+0.34 ± 0.05), bets with 0.7+ equity IP -11.04 -> -9.27 and OOP -5.95 -> -4.96; 102 of
+    925 picks change. So it closes a sixth to a third of the gap, all on the bet side.
+  - Simulator (v19r with the table's stacks, live budget, 44 cloud chunks on fresh seeds; rules set before the runs: on
+    only above +1 SE; turnLines on top only if that passed and turnLines added +1 SE; off if any same-reads river check
+    became a bet with A's equity under 0.5): heads-up +0.4 ± 4.6 (9,000 deals), 3-handed +12.5 ± 9.8 (3,000), 4-handed
+    +3.8 ± 9.7 (1,600); pooled +2.8 ± 3.9 (+0.7 SE; by hands +4.3 ± 4.1), so it stays off. turnLines on top -6.1 ± 4.5
+    (-1.4 SE; its own turn spots -7.6 ± 3.6, mostly turn checks that became bets), off. Its own spots on the same reads
+    +0.8 ± 1.1 bb/100 (514 hands). 9 same-reads river checks became bets with A's equity under 0.5: 5 thin value bets at
+    0.492-0.498 where rangeShare said hero beats half the range (a next version should guard on both numbers), 4 at
+    0.01-0.22 after earlier differing hands in their blocks (main's own solve on drifted reads).
+  - Oracle on the bots (every river-solver option of 3,828 heads-up river decisions priced against the v19r bots' real
+    policy and cards): +0.053 ± 0.046 bb a decision, 334 picks change; the thin value bets it adds +0.4 to +0.5, the strong
+    hands about 0. riverValue scored -0.044 ± 0.031 there, its simulator loss.
+  - Why no win (truth dumps): the line calibrates the strong bets (OOP with 0.85+ equity -12.6 -> -1.9bb under their EV,
+    IP -4.0 -> -1.9), but the strong checks stay over-rated (OOP 0.85+ -3.5 / -3.3), and the bets it adds with 0.5-0.7
+    equity OOP (362 -> 624) come back 3.8bb under theirs, so it swaps over-rated checks for slightly over-rated bets. The
+    checks are over-rated for different reasons on the bots and at the table: the bots bet into hero's OOP river check as
+    often as read, but their check-backs are stronger than the model's checking range (hero's share 0.85 read / 0.66 real
+    at 0.5-0.7 equity, 0.99 / 0.91 at 0.7+); the friends bet into his strong checks more than read (0.70 against 0.50, n
+    33) and those bets are stronger than the tree's betting range (-16.6 ± 8.2bb after their bet, n 23), while their
+    check-backs are weaker than read (0.51 against 0.45, n 85). The check side is the next lead.
+  - Files: /mnt/project-files/patio-solver/sims/2026-12-11-riverline/ (CHUNKS.md, RESULTS.md, pool.js, firstdiff.js,
+    firstdiff2.js, rivtd2.js), sims/2026-12-11-evcal/oracle/, scripts/2026-12-11-evcal/ (README.md).
 - River raises read stronger (v1.8.19, `RIVER_RAISE_TILT` {tilt 0.3, street 5}; `input.riverRaiseTilt: false` turns it
   (since v1.8.40 replaced by the chips-in tilt below, unless `input.chipTilt: false`)
   off, a number sets the tilt): a river raise of any size (raise, check-raise, re-raise lines) adds 0.3 of strength tilt
