@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.70
+// @version      1.8.71
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -2958,7 +2958,9 @@ function ENGINE() {
   // reach on that river card, `turn`); behind it the advice is main's. Per player (`own`): a log-odds offset u on the
   // fold, fitted on the player's own answers to hero's heads-up river bets (tally.rvAns) against the group's fold by bet
   // size (sigmoid(g0 + g1 ln(bet in bb / 8))), normal prior sd tau, moves their line so its fold over their range moves by u.
-  const RIVER_LINE = { on: false, a: 0.44, b: 0.1, w: 0.16, bb0: 8, guard: 0.5, turn: true, own: { tau: 0.2, g0: -0.457, g1: 0.168, max: 60 } };
+  // `oop` (v1.8.71): only where hero is first to act on the river (out of position), and the turn part only where hero is
+  // out of position on the turn; in position the advice is main's.
+  const RIVER_LINE = { on: false, a: 0.44, b: 0.1, w: 0.16, bb0: 8, guard: 0.5, turn: true, oop: false, own: { tau: 0.2, g0: -0.457, g1: 0.168, max: 60 } };
   function riverLineOf(input) {
     const v = input.riverLine;
     if (v === false || (v == null && !RIVER_LINE.on)) return null;
@@ -7925,7 +7927,7 @@ function ENGINE() {
         // bet size in big blinds. RIVER_CHECK_LINE (hero first to act): their bet after hero's check follows its line.
         // Behind the range nothing changes (no bluff is added).
         const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
-        const lineOn = !!RLN && eq >= RLN.guard, clOn = !!RCL && rcfg.heroFirst && eq >= RCL.guard;
+        const lineOn = !!RLN && eq >= RLN.guard && (!RLN.oop || rcfg.heroFirst), clOn = !!RCL && rcfg.heroFirst && eq >= RCL.guard;
         if (lineOn || clOn) {
           const own = lineOn ? riverLineOwn(RLN, input.opponents[0].tally && input.opponents[0].tally.rvAns) : null;
           solved = riverSolve(Object.assign({}, rcfg, lineOn ? { line: Object.assign({}, RLN, { u: own.u }) } : {}, clOn ? { checkLine: RCL } : {}));
@@ -7980,7 +7982,7 @@ function ENGINE() {
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
         aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
-        line: RLN && RLN.turn ? Object.assign({}, RLN, { u: riverLineOwn(RLN, oi.tally && oi.tally.rvAns).u }) : null,
+        line: RLN && RLN.turn && (!RLN.oop || !inPosition) ? Object.assign({}, RLN, { u: riverLineOwn(RLN, oi.tally && oi.tally.rvAns).u }) : null,
         checkLine: RCL && RCL.turn ? RCL : null,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
@@ -11625,7 +11627,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.70";
+var PATIO_VERSION = "1.8.71";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.

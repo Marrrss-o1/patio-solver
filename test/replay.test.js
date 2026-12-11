@@ -4151,6 +4151,43 @@ test('RIVER_LINE turn: the turn solver\'s river subgames read the line on cards 
   }
 });
 
+test('RIVER_LINE oop: out of position only; in position the advice is main\'s, bit for bit', () => {
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
+  assert.strictEqual(E.RIVER_LINE.oop, false);
+  // River, in position (checked to hero): main's advice; with oop off the line applies as before.
+  const ip = (hero, extra) => E.analyzeSync(riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }],
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra)));
+  const mIP = ip('Ks Qs'), oIP = ip('Ks Qs', { riverLine: { oop: true } });
+  assert.deepStrictEqual(evs(oIP), evs(mIP));
+  assert.strictEqual(oIP.riverLine, undefined);
+  assert.notDeepStrictEqual(evs(ip('Ks Qs', { riverLine: true })), evs(mIP));
+  // River, out of position (hero first to act): the same as the line everywhere.
+  const oop = (hero, extra) => E.analyzeSync(riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: false,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'bet', turn: 'check', river: '' }, sizes: {} }],
+    heroActions: { pre: 'call', flop: 'call', turn: 'bet' }, riverIterations: 300 }, extra)));
+  const lO = oop('Ks Qs', { riverLine: true }), oO = oop('Ks Qs', { riverLine: { oop: true } });
+  assert.notDeepStrictEqual(evs(lO), evs(oop('Ks Qs')));
+  assert.deepStrictEqual(evs(oO), evs(lO));
+  assert.deepStrictEqual(oO.riverLine, lO.riverLine);
+  assert.ok(oO.riverLine && oO.riverLine.eq >= E.RIVER_LINE.guard);
+  // Behind the range, main's.
+  assert.deepStrictEqual(evs(oop('6d 5d', { riverLine: { oop: true } })), evs(oop('6d 5d')));
+  // Turn: in position the turn part is off; out of position it is the turn part as before.
+  const turn = (h, ipos, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: ipos, pot: 40, stack: 120,
+    opponents: [{ name: 'V', tally: {}, actions: ipos ? { pre: 'raise', flop: 'call', turn: 'check' } : { pre: 'raise', flop: 'call', turn: '' } }],
+    heroActions: { pre: 'call', flop: 'bet' } }, x)));
+  const tevs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const tO = turn('Th Td', false, { riverLine: { oop: true } });
+  assert.strictEqual(tO.solver.kind, 'turn');
+  assert.deepStrictEqual(tevs(tO), tevs(turn('Th Td', false, { riverLine: true })));
+  assert.notDeepStrictEqual(tevs(tO), tevs(turn('Th Td', false)));
+  const tI = turn('Th Td', true, { riverLine: { oop: true } });
+  assert.strictEqual(tI.solver.kind, 'turn');
+  assert.deepStrictEqual(tevs(tI), tevs(turn('Th Td', true)));
+  assert.notDeepStrictEqual(tevs(turn('Th Td', true, { riverLine: true })), tevs(turn('Th Td', true)));
+});
+
 test('RIVER_CHECK_LINE: after hero\'s out-of-position river check their bet follows a line in hand strength at the read\'s rate; behind the range nothing changes', () => {
   // Hero out of position on the river against a player who bet the flop and turn.
   const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: false,
