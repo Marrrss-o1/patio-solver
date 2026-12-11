@@ -1576,6 +1576,7 @@
     4: { aggr: 2.8, lead: 0.38, stab: 0.88, none: 0.86 },
     5: { aggr: 1.9, lead: 0.4, stab: 0.52, none: 1.22 },
   };
+  const AFTER_CALL_PLAN = { 4: { lead: 0.47 }, 5: { lead: 0.35 } };
   const AGGR_ACT = /^(bet|raise|\dbet)$/;
   // Hero's multiway bets after the flop (v1.8.28, off since v1.8.42: input.mwBetFold true turns it on, a number sets the odds): the
   // first players to answer (heads-up reads, before anyone has stayed) fold more than read to bets of about half the
@@ -4436,7 +4437,9 @@
   // heads-up, every chance scored against the read's P(bet)): leads after calling hero's turn bet 0.238 where the read
   // says 0.458 (n 101, odds 0.35; halves 0.39 / 0.31), bets after his river check 0.406 against 0.470 (n 64, odds 0.75).
   // Without it the tree's caller leads and stabs the river at their whole river rate (0.48 in the tree).
-  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5 };
+  // `guard` (0 = none): value only. Where hero's turn equity against the opponent's range (over every river card) is under
+  // it, the solve runs without AFTER_CALL_TREE (main's tree, bit for bit), so it can't add a bet with a weak hand.
+  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0 };
   function afterCallTreeOf(input) {
     const v = input.afterCallTree;
     if (!v) return null;
@@ -4552,6 +4555,24 @@
     if (!H || !O) return null;
     const h0 = H.local[heroCombo];
     if (h0 < 0) return null;
+    // AFTER_CALL_TREE with its guard: hero's equity against the opponent's range over the river cards.
+    let AC = cfg.afterCall || null;
+    if (AC && AC.guard > 0) {
+      let tot = 0, got = 0;
+      const a = H.hi[h0], b = H.lo[h0];
+      for (const c of rivers) {
+        const RH = H.R[c], RO = O.R[c];
+        if (!RH.valid[h0]) continue;
+        const me = RH.score[h0];
+        for (let i = 0; i < O.n; i++) {
+          const w = O.w[i];
+          if (!(w > 0) || !RO.valid[i] || O.hi[i] === a || O.hi[i] === b || O.lo[i] === a || O.lo[i] === b) continue;
+          tot += w; const v = RO.score[i];
+          if (v < me) got += w; else if (v === me) got += w / 2;
+        }
+      }
+      if (!(tot > 0 && got / tot >= AC.guard)) AC = null;
+    }
     let meanH = 0;
     for (let i = 0; i < H.n; i++) meanH += H.w[i];
     meanH /= H.n;
@@ -4730,8 +4751,7 @@
       // AFTER_CALL_TREE (cfg.afterCall; ac 'lead' or 'stab'): their first river action after only calling hero's turn bet
       // in the tree bets at those odds of their river rate, with `bluff` of the bluffs.
       if (ac && facingFrac == null) {
-        const A = cfg.afterCall;
-        bf = clamp(oddsScale(st.betFreq, ac === 'stab' ? A.stab : A.lead), 0.03, 0.9); vr = 1 - (1 - vr) * A.bluff;
+        bf = clamp(oddsScale(st.betFreq, ac === 'stab' ? AC.stab : AC.lead), 0.03, 0.9); vr = 1 - (1 - vr) * AC.bluff;
       }
       const N = O.n, nA = acts.length, s = new Float32Array(nA * N), pr = new Float64Array(nA);
       const hasRaise = facingFrac != null && acts.some((a) => !a.isCall && a.kind !== 'fold');
@@ -4811,7 +4831,7 @@
         const c = Math.min(facing, left);
         const [h2, o2] = after(c);
         // The opponent only called hero's turn bet (no bet or raise of theirs on the turn): AFTER_CALL_TREE's river.
-        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg, !!cfg.afterCall && n5 === 4 && player === 1 && !oppAgg && !(toCall > 0)));
+        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg, !!AC && n5 === 4 && player === 1 && !oppAgg && !(toCall > 0)));
         if (raisesLeft > 0 && left > facing + 1e-9) {
           for (const rf of (player === 0 ? raiseFracs : [1])) {
             const r = Math.min(left, round(facing + rf * (potNow + facing)));
@@ -6925,6 +6945,15 @@
     const INIT = street > 0 && input.initiative && Array.isArray(input.history)
       ? (typeof input.initiative === 'object' ? input.initiative : INITIATIVE) : null;
     const initR = INIT ? initiativeRoles(input.history) : null;
+    // AFTER_CALL_PLAN (off; input.afterCallPlan: true turns it on, an object replaces the odds): in the lookahead's later
+    // streets (makePlan), a player who only called hero's bet on the street before and acts first on the next one bets
+    // ('lead') at these odds of their bet rate; the initiative read (INIT) wins where it is on. Only the plan, never the
+    // ranges. Logs (all to 11 Dec, heads-up, each chance against the read's P(bet)): turn leads after calling hero's flop
+    // bet 0.187 where the read says 0.318 (n 235, odds 0.47, halves 0.42 / 0.51; refitted in time order +9.2 nats), river
+    // leads after calling his turn bet odds 0.35 (n 101, +9.5); bets after his check (stab) are on target on the turn
+    // (odds 0.98, n 125) and not supported out of sample on the river, so they are left as read.
+    const PAC = street > 0 && street < 5 && input.afterCallPlan
+      ? (typeof input.afterCallPlan === 'object' ? input.afterCallPlan : AFTER_CALL_PLAN) : null;
     // Multiway bet folds (MW_BET_FOLD, v1.8.28; per player since v1.8.29; off since v1.8.42): input.mwBetFold true turns
     // it on, a number sets the table's odds, an object replaces fields ({ tau: 0 }: the table's odds for everyone, as in
     // v1.8.28). On the hands after it was merged (6-11 Nov) it read the all-fold at hero's 40%+ multiway bets 0.38 where
@@ -7528,7 +7557,7 @@
         st.foldShift = (VARIANTS[v].foldShift || 0) + (opps[i].stats.foldShift || 0);
         plans[key] = makePlan({ stats: st, sampler: opps[i].sampler },
           { street, dead, current, runouts, seed: (seed ^ (0x5bd1e995 + i * 7919)) >>> 0, samples: input.planSamples, aggro: opps[i].aggroFold,
-            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, resp: respNow, initiative: INIT, heroIP: heroIPvs[i] });
+            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, resp: respNow, initiative: INIT || PAC, heroIP: heroIPvs[i] });
       }
       return plans[key];
     }
