@@ -127,4 +127,40 @@ for (const n of [2, 4]) {
   let threw = false; try { solverAgent({ budget: 'nope' }); } catch (e) { threw = true; }
   ok(threw, 'unknown budget accepted');
 }
+// 7. The same-reads A/B (--fork): a version against itself is the same to the chip with no hand replayed; against a
+//    different version, hands B plays as A did keep A's result exactly, and every copy of B's agent decides as B did
+//    (--fork-check); the classic run's A is the same A; and it refuses what it can't pair.
+{
+  const { blockKey } = require('./run.js');
+  const base = { hands: '6', players: '3', bots: 'typical', block: '6', warm: '30', iters: '300', 'river-iters': '30', seed: '5', diag: true, quiet: true };
+  const same = playBlock(buildConfig(Object.assign({ 'fork-check': true, 'b-opts': '{}' }, base)), 0);
+  ok(same.fork.hands === 18 && same.fork.forked === 0, 'a version against itself replayed a hand');
+  ok(same.fork.checked > 0 && same.fork.bad === 0, 'a copy of the agent decided differently: ' + JSON.stringify(same.fork.badAt));
+  ok(same.deals.every((x) => JSON.stringify(x.A) === JSON.stringify(x.B)), 'a version against itself differs');
+  const bOpts = '{"preflopSolver":false}';
+  const fk = playBlock(buildConfig(Object.assign({ 'fork-check': true, 'b-opts': bOpts }, base)), 0);
+  ok(fk.fork.forked > 0 && fk.fork.forked < fk.fork.hands, 'expected some hands to fork, not ' + fk.fork.forked + ' of ' + fk.fork.hands);
+  ok(fk.fork.bad === 0, 'a copy of the agent decided differently: ' + JSON.stringify(fk.fork.badAt));
+  let kept = 0, moved = 0;
+  for (const x of fk.deals) x.A.rots.forEach((a, i) => {
+    const b = x.B.rots[i], sameRows = JSON.stringify(a[4].map((r) => r.slice(2, 4))) === JSON.stringify(b[4].map((r) => r.slice(2, 4)));
+    if (sameRows) { kept++; ok(a[2] === b[2] && a[3] === b[3], 'a hand B played as A did has another result'); } else moved++;
+  });
+  ok(kept > 0 && moved > 0, 'no hands kept or none replayed');
+  const classic = playBlock(buildConfig(Object.assign({ 'b-opts': bOpts }, base)), 0);
+  ok(JSON.stringify(classic.deals.map((x) => x.A)) === JSON.stringify(fk.deals.map((x) => x.A)), "--fork changed A's play");
+  ok(blockKey(buildConfig(Object.assign({ fork: true, 'b-opts': bOpts }, base))) !== blockKey(buildConfig(Object.assign({ 'b-opts': bOpts }, base))), '--fork not in the block key');
+  let threw = false; try { playBlock(buildConfig(Object.assign({ fork: true, 'b-agent': 'baseline' }, base)), 0); } catch (e) { threw = true; }
+  ok(threw, '--fork accepted a hero that is not the solver');
+  // --fork-rollouts: the hands as dealt are the plain run's (d0 is its B - A), the same hands fork, and a hand that did
+  // not fork keeps A's result.
+  const ro = playBlock(buildConfig(Object.assign({ 'fork-rollouts': '3', 'b-opts': bOpts }, base)), 0);
+  ok(ro.fork.forked === fk.fork.forked && ro.fork.rolled > 0, 'rollouts changed which hands fork');
+  ro.deals.forEach((x, i) => {
+    const y = fk.deals[i];
+    ok(Math.abs(x.d0 - (y.B.adj - y.A.adj)) < 0.0021, 'rollouts changed the hands as dealt');
+    x.A.rots.forEach((a, j) => { if (JSON.stringify(y.A.rots[j][4].map((r) => r.slice(2, 4))) === JSON.stringify(y.B.rots[j][4].map((r) => r.slice(2, 4)))) ok(a[2] === x.B.rots[j][2] && a[2] === y.A.rots[j][2], 'rollouts touched a hand that did not fork'); });
+  });
+  console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out`);
+}
 console.log(`sim selftest: ${checks} checks passed (${path.basename(__filename)})`);

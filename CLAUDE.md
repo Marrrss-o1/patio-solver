@@ -138,6 +138,20 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # v19r 42 -> 29 (default), 22 -> 16 (live), by table size 124 -> 115. Still short: heads-up
                          # folds to 25bb+ river bets (0.48 against 0.61, z -1.5), so value bets get paid a little
                          # more than at the table. test/sim/README.md, v19r.
+node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, "Same reads in both arms"): one table history.
+                         # A plays every hand; B's tracker watches the same hands and B's solver is asked at each of A's
+                         # decisions; a hand where B picks something else is replayed for B from that decision (a copy of
+                         # B's agent as it stood there, same cards, stacks and bot random numbers). So every difference
+                         # starts at a decision the change made (no drift from reads that parted), A is the classic A to
+                         # the last digit, and the compute is the same. Same deals, default budget, v19r: a small river
+                         # change (riverLine, heads-up, 800 deals) classic +1.1 ± 13.9, same reads +3.3 ± 2.3 (3% of the
+                         # deals for the same precision); a preflop read that forks one hand in nine (raiseMix, 4-handed,
+                         # 300 deals) classic +30.0 ± 29.2, same reads +18.9 ± 23.2, with --fork-rollouts 4 (each side of
+                         # a forked hand over 4 futures) +1.8 ± 14.1. It leaves out what B's own play would have taught it
+                         # later (other showdowns, other answers to its own bets), so a change about what hero learns from
+                         # playing differently needs the classic run. --fork-check proves every copy (sum.fork.bad must be
+                         # 0; selftest.js runs it). Two solver variants only. A same-reads run needs its own rule set
+                         # before it, like any other.
 node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seats]
                          # the rows a bot set must match (answers to bets and raises, preflop raises and re-raises, shown strength
                          # by chips in, TD by street, result, others' bet sizes), real and simulated side by side
