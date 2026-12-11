@@ -2934,6 +2934,50 @@
   // read under-reads folds to value bets, but the callers are stronger than read and strong checks are over-rated too,
   // so its checks were worse than the bets (CLAUDE.md, Tried and kept off 10-11 Dec).
   const RIVER_VALUE = { on: false, guard: 0.5, turn: false };
+  // Answers to hero's river bets by a line in hand strength that rises with the bet in big blinds (RIVER_LINE, off:
+  // input.riverLine true turns it on, an object turns it on and replaces fields). Facing hero's first river bet heads-up, a
+  // hand that beats a share s of all hands on the board continues with sigmoid((s - T) / w), T = a + b ln(bet in bb / bb0),
+  // in place of the read's cut by place in the range and RIVER_MADE_CALL's floor. Value only (`guard`): it applies only
+  // where hero's hand beats that share of the opponent's range (rangeShare; in the turn solver's river subgames, of their
+  // reach on that river card, `turn`); behind it the advice is main's. Per player (`own`): a log-odds offset u on the
+  // fold, fitted on the player's own answers to hero's heads-up river bets (tally.rvAns) against the group's fold by bet
+  // size (sigmoid(g0 + g1 ln(bet in bb / 8))), normal prior sd tau, moves their line so its fold over their range moves by u.
+  const RIVER_LINE = { on: false, a: 0.44, b: 0.1, w: 0.16, bb0: 8, guard: 0.5, turn: true, own: { tau: 0.2, g0: -0.457, g1: 0.168, max: 60 } };
+  function riverLineOf(input) {
+    const v = input.riverLine;
+    if (v === false || (v == null && !RIVER_LINE.on)) return null;
+    return Object.assign({}, RIVER_LINE, v && typeof v === 'object' ? v : {});
+  }
+  // The player's own offset on the line's fold (RIVER_LINE.own): { u, n } from tally.rvAns entries { y 1 fold / 0 not, b bet
+  // in bb }.
+  function riverLineOwn(L, list) {
+    const o = L && L.own;
+    if (!o || !(o.tau > 0) || !Array.isArray(list) || !list.length) return { u: 0, n: 0 };
+    const obs = [];
+    for (const a of list.slice(-(o.max || 60))) {
+      if (!a || !(a.b > 0)) continue;
+      obs.push({ z: o.g0 + o.g1 * Math.log(Math.max(1, a.b) / 8), y: a.y ? 1 : 0 });
+    }
+    if (!obs.length) return { u: 0, n: 0 };
+    const prec = 1 / (o.tau * o.tau);
+    let u = 0;
+    for (let it = 0; it < 12; it++) {
+      let g = -u * prec, h = -prec;
+      for (const x of obs) { const q = 1 / (1 + Math.exp(-(x.z + u))); g += x.y - q; h -= q * (1 - q); }
+      u = clamp(u - g / h, -2, 2);
+    }
+    return { u, n: obs.length };
+  }
+  // The shift d of the line's centre T that moves its fold over range w (abs: each hand's share of all hands; skip: hands
+  // left out) by u in log-odds: fold(T + d) = sigmoid(logit(fold(T)) + u).
+  function riverLineShift(T, width, u, w, abs, n) {
+    if (!u) return 0;
+    const fold = (t) => { let W = 0, F = 0; for (let i = 0; i < n; i++) { const x = w[i]; if (!(x > 0)) continue; W += x; F += x * (1 - sigmoid((abs[i] - t) / width)); } return W > 0 ? F / W : 0.5; };
+    const f0 = clamp(fold(T), 1e-4, 1 - 1e-4), target = sigmoid(Math.log(f0 / (1 - f0)) + u);
+    let lo = -0.6, hi = 0.6;
+    for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (fold(T + m) < target) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  }
   function riverValueOf(input) {
     const v = input.riverValue;
     if (v === false || (v == null && !RIVER_VALUE.on)) return null;
@@ -3866,7 +3910,7 @@
     const qO = rangeQuantiles(oppW, strengths.hs);
     // Share of all hands on this board that each hand beats (cfg.madeCall, RIVER_MADE_CALL).
     let qAll = null;
-    if (cfg.madeCall > 0) {
+    if (cfg.madeCall > 0 || cfg.line) {
       const U = new Float64Array(NUM_COMBOS);
       for (const k of idx) U[k] = 1;
       qAll = rangeQuantiles(U, strengths.hs);
@@ -3937,8 +3981,24 @@
     // The read's strategy for the opponent at one of their decisions, per hand.
     // vsRaise: hero raised their bet. A player who bet keeps their value hands and gives
     // up most bluffs, whatever their general fold-to-bet rate is.
-    function fixedStrategy(acts, facingFrac, vsRaise, afterCheck) {
+    const lineShifts = new Map();
+    function fixedStrategy(acts, facingFrac, vsRaise, afterCheck, facingChips) {
       const bf = clamp(st5.betFreq, 0.05, 0.9), vrB = valueShare(oppStats, oppBetFrac);
+      // RIVER_LINE: the line their answer to hero's bet follows (by hand strength, rising with the bet in big blinds).
+      const LN = cfg.line && facingFrac != null && !vsRaise && qAll ? cfg.line : null;
+      const lineL = LN ? Math.log(Math.max(1, facingChips / Math.max(1e-9, bigBlind)) / LN.bb0) : 0;
+      let lineT = LN ? LN.a + LN.b * lineL : 0;
+      // The player's own offset (RIVER_LINE.own): their line moves so its fold over their range moves by u.
+      if (LN && LN.u) {
+        const key = Math.round(facingChips * 100);
+        if (!lineShifts.has(key)) {
+          const ab = new Float64Array(N), hc = COMBO_HI[heroCombo], lc = COMBO_LO[heroCombo];
+          const ww = new Float64Array(N);
+          for (let i = 0; i < N; i++) { ab[i] = qAll[idx[i]]; ww[i] = hi[i] === hc || hi[i] === lc || lo[i] === hc || lo[i] === lc ? 0 : wO[i]; }
+          lineShifts.set(key, riverLineShift(lineT, LN.w, LN.u, ww, ab, N));
+        }
+        lineT += lineShifts.get(key);
+      }
       const nA = acts.length, s = new Float64Array(nA * N);
       // Everything that does not depend on the hand, worked out once per decision.
       const vr = valueShare(oppStats, oppBetFrac);
@@ -3975,10 +4035,13 @@
           } else if (vsRaise) {
             // They bet inside the tree: value hands continue, bluffs mostly fold.
             pCont = q >= 1 - bf * vrB ? 1 : q < bf * (1 - vrB) ? 0.1 : 0.5;
+          } else if (LN) {
+            // RIVER_LINE: by the hand's share of all hands on the board, the line rising with the bet in big blinds.
+            pCont = sigmoid((qAll[idx[i]] - lineT) / LN.w);
           } else {
             pCont = sigmoid((q - foldCut) / 0.04);
             // Facing hero's bet, made hands call whatever the read's cut (RIVER_MADE_CALL).
-            if (qAll) pCont = 1 - (1 - pCont) * sigmoid((cfg.madeCall - qAll[idx[i]]) / 0.03);
+            if (qAll && cfg.madeCall > 0) pCont = 1 - (1 - pCont) * sigmoid((cfg.madeCall - qAll[idx[i]]) / 0.03);
           }
           // A short raise folds no more of the range than a bet of the same price would: an all-in for a chip
           // more than the call (4 Nov log, QQ facing 40 into 208 with 41 behind) was folded to like a full raise.
@@ -4043,7 +4106,7 @@
       n.reach = n.kids.map(() => new Float64Array(N));
       if (player === 1) {
         // The opponent never opens the river in this tree, so their unopened node is always after hero's check.
-        n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, facing <= 0);
+        n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, facing <= 0, facing);
         n.pFixed = n.fixed.map((x) => p * x);
       }
       n.sIter = 0;
@@ -4531,8 +4594,8 @@
     }
     // Value only (cfg.madeCallGuard, RIVER_VALUE.turn): hero's own hand beats that share or more of the opponent's reach r
     // on river card c (rangeShare's count), so their answer to hero's bet there is read without the made-hand floor.
-    function heroAhead(r, c) {
-      const g = cfg.madeCallGuard;
+    function heroAhead(r, c, guard) {
+      const g = guard != null ? guard : cfg.madeCallGuard;
       if (!(g > 0)) return false;
       const RH = H.R[c];
       if (!RH.valid[h0]) return false;
@@ -4546,6 +4609,18 @@
         if (v < me) got += w; else if (v === me) got += w / 2;
       }
       return tot > 0 && got / tot >= g;
+    }
+    // RIVER_LINE in a river subgame (cfg.line, RIVER_LINE.turn): hero's bet of `chips` on river card c, with hero's hand
+    // ahead of the opponent's reach r there; their answer follows the line (the player's own offset moves it over r).
+    function lineAt(r, c, chips) {
+      const L = cfg.line, abs = riverAbs(c), RO = O.R[c];
+      let T = L.a + L.b * Math.log(Math.max(1, chips / Math.max(1e-9, bigBlind)) / L.bb0);
+      if (L.u) {
+        const w = new Float64Array(O.n);
+        for (let i = 0; i < O.n; i++) w[i] = RO.valid[i] ? r[i] : 0;
+        T += riverLineShift(T, L.w, L.u, w, abs, O.n);
+      }
+      return { abs, T, w: L.w };
     }
     // River cards that make the board a straight or better: the opponent's hands that only play
     // the board call any bet (boardPlayers).
@@ -4562,7 +4637,7 @@
       }
       return (tieCache[c] = out);
     }
-    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr) {
+    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr, ln) {
       const st = streetStats(oppStats, n5);
       const bf = clamp(st.betFreq, 0.05, 0.9), vr = valueShare(oppStats, betFrac);
       const N = O.n, nA = acts.length, s = new Float32Array(nA * N), pr = new Float64Array(nA);
@@ -4580,6 +4655,7 @@
           let pCont;
           if (rootRaise) pCont = sigmoid((qi - 0.9 * (1 - vr)) / 0.04);
           else if (vsRaise) pCont = qi >= 1 - bf * vr ? 1 : qi < bf * (1 - vr) ? 0.1 : 0.5;
+          else if (ln) pCont = sigmoid((ln.abs[i] - ln.T) / ln.w);
           else {
             // Facing hero's turn bet: by answer strength (qr, RESP_DRAW).
             if (qr) qi = qr[i];
@@ -4663,9 +4739,10 @@
         // With the line model (cfg.riverModel.rq) an answer to hero's river bet ranks hands inside the range that reached it
         // (after the opponent's own river check), as the river solver does.
         const rmq = cfg.riverModel && cfg.riverModel.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
+        const ln = cfg.line && n5 === 5 && facing > 0 && !vsRaise && heroAhead(fr, card, cfg.line.guard) ? lineAt(fr, card, facing) : null;
         n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, rootRaise, rmq, n5, aggS, n5 === 5 ? riverTies(card) : null,
-          n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
-          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null);
+          !ln && n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
+          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln);
         if (cfg.riverModel && !(facing > 0) && (n5 === 5 || cfg.riverModel.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
         // Reach under the read's strategy, so river subgames know the read's range there.
         n.kids = kids.map((k, j) => {
@@ -6713,6 +6790,8 @@
     // Hero's river value bets without the made-hand floor (RIVER_VALUE): null unless input.riverValue turns it on.
     const RV = riverValueOf(input);
     let rvUse = null;
+    const RLN = riverLineOf(input);
+    let rlnUse = null;
     const PRon = input.pfRecent === true || (!!input.pfRecent && typeof input.pfRecent === 'object');
     const PRC = input.pfRecent === false ? null : Object.assign({}, PF_RECENT, input.pfRecent && typeof input.pfRecent === 'object' ? input.pfRecent : {});
     const opps = input.opponents.map((o) => {
@@ -7769,6 +7848,16 @@
         const aggr = solved && solved.actions.some((a) => a.freq >= 0.1 && (a.kind === 'bet' || a.kind === 'raise' || a.kind === 'allin'));
         if (solved && aggr && eq < MARK_RIVER.guard) { solved = riverSolve(rcfg); markUse.riverAnswer = 'guard'; } else if (solved) markUse.riverAnswer = 'on';
         if (markUse.riverAnswer) markUse.eq = Math.round(eq * 1000) / 1000;
+      } else if (RLN && toCall <= 0) {
+        // RIVER_LINE: with a hand ahead of their range, their answer to hero's bet follows the line by hand strength and
+        // bet size in big blinds. Behind it nothing changes (no bluff is added).
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        if (eq >= RLN.guard) {
+          const own = riverLineOwn(RLN, input.opponents[0].tally && input.opponents[0].tally.rvAns);
+          solved = riverSolve(Object.assign({}, rcfg, { line: Object.assign({}, RLN, { u: own.u }) }));
+          if (solved) rlnUse = { eq: Math.round(eq * 1000) / 1000, u: Math.round(own.u * 1000) / 1000, n: own.n };
+        }
+        if (!solved) solved = riverSolve(rcfg);
       } else if (RV && toCall <= 0 && RMC > 0) {
         // RIVER_VALUE: with a hand ahead of their range, their answer to hero's bet is their read without the floor.
         // Behind it nothing changes (no bluff is added).
@@ -7816,6 +7905,7 @@
         oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
         aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
+        line: RLN && RLN.turn ? Object.assign({}, RLN, { u: riverLineOwn(RLN, oi.tally && oi.tally.rvAns).u }) : null,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
@@ -8308,6 +8398,7 @@
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
         // RIVER_VALUE where it applied (absent otherwise, so results with it off are byte for byte as before).
         ...(rvUse ? { riverValue: rvUse } : {}),
+        ...(rlnUse ? { riverLine: rlnUse } : {}),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8458,7 +8549,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

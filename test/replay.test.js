@@ -3989,6 +3989,168 @@ test('riverValue turn: the turn solver\'s river subgames read the answer without
   assert.ok(nf.ranked[0].ev > ak.ranked[0].ev + 1, `${nf.ranked[0].ev} vs ${ak.ranked[0].ev}`);
 });
 
+test('RIVER_LINE: the tracker keeps each player\'s first answers to hero\'s heads-up river bets, the same from stored hands', () => {
+  // Random two- to four-handed hands through one tracker; the list against the hand log read on its own.
+  const r = F.rng32(20261211);
+  const live = new T({ players: {} });
+  // Under 150 hands (the log keeps the newest 150); hero bets often and the others call often, so rivers come heads-up.
+  const villain = { fold: 0.25, call: 0.9, check: 0.7 };
+  const styles = { H: { fold: 0.03, call: 0.97, check: 0.35 }, A1: villain, A2: villain, A3: villain, A4: villain };
+  for (let h = 0; h < 140; h++) { const hand = F.randomHand(r, { players: 2 + (h % 3), styles }); for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap); }
+  const want = {};
+  for (const e of live.db.history) {
+    const out = new Set();
+    let open = null;
+    for (const x of e.log) {
+      if (!x.act || x.act === 'sb' || x.act === 'bb') continue;
+      if (x.st === 'river') {
+        const left = e.players.filter((p) => !out.has(p.name));
+        if (x.hero) open = x.act === 'bet' && !(x.facing > 0) && left.length === 2 ? left.find((p) => !p.hero).name : null;
+        else if (open === x.who && x.facing > 0 && ['fold', 'call', 'raise'].includes(x.act)) {
+          (want[x.who] || (want[x.who] = [])).push([x.act === 'fold' ? 1 : 0, Math.round((x.facing / e.bigBlind) * 10) / 10]);
+          open = null;
+        }
+      }
+      if (x.act === 'fold') out.add(x.who);
+    }
+  }
+  const got = {};
+  for (const rec of Object.values(live.db.players)) if ((rec.tally.rvAns || []).length) got[rec.name] = rec.tally.rvAns.map((a) => [a.y, a.b]);
+  const total = Object.values(want).reduce((a, l) => a + l.length, 0);
+  assert.ok(total >= 12, 'enough answers: ' + total);
+  assert.ok(Object.values(want).some((l) => l.some((a) => a[0] === 1)) && Object.values(want).some((l) => l.some((a) => a[0] === 0)), 'folds and calls');
+  assert.deepStrictEqual(got, want);
+  for (const rec of Object.values(live.db.players)) for (const a of rec.tally.rvAns || []) assert.ok((a.y === 0 || a.y === 1) && a.b > 0 && a.t > 0, JSON.stringify(a));
+  // Stored hands give the same lists (tagRvAns), for reads saved before this version; a second pass would add them again,
+  // so the panels run it once (db.raTagged).
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t2.db.players)) rec.tally.rvAns = [];
+  assert.strictEqual(t2.tagRvAns(live.db.history), total);
+  for (const [id, rec] of Object.entries(live.db.players)) assert.deepStrictEqual(t2.db.players[id].tally.rvAns.map((a) => [a.y, a.b]), (rec.tally.rvAns || []).map((a) => [a.y, a.b]), rec.name);
+  // Out of decay, part of a blank tally, capped, and merged over linked ids in time order.
+  const tl = T.blankTally();
+  assert.deepStrictEqual(tl.rvAns, []);
+  assert.deepStrictEqual(T.upgradeTally({ bet: 1 }).rvAns, []);
+  const cap = { rvAns: [] };
+  for (let i = 0; i < 70; i++) T.addRvAns(cap, i % 2 === 0, 12.34, i + 1);
+  assert.strictEqual(cap.rvAns.length, 60);
+  assert.deepStrictEqual(cap.rvAns[0], { y: 1, b: 12.3, t: 11 });
+  const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { rvAns: [{ y: 1, b: 10, t: 1 }, { y: 0, b: 30, t: 5 }] }) },
+    b: { name: 'X2', tally: Object.assign({}, tl, { rvAns: [{ y: 1, b: 20, t: 3 }] }) } } };
+  const t3 = new T(db);
+  t3.link('a', 'b');
+  assert.deepStrictEqual(t3.readTally('a').rvAns.map((x) => x.t), [1, 3, 5]);
+});
+
+test('RIVER_LINE: answers to hero\'s heads-up river value bets follow a line in hand strength by the bet in big blinds; behind the range nothing changes', () => {
+  // riverValue's spot (bets of 6.5 / 13 / 20bb).
+  const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }],
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'bet' }, riverIterations: 300 }, extra));
+  const withList = (list, extra) => Object.assign({ riverLine: true, opponents: [{ name: 'V', tally: { rvAns: list }, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }] }, extra);
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
+  const bets = (r) => r.ranked.filter((x) => x.kind === 'bet').sort((a, b) => a.amount - b.amount);
+  // Off by default (RIVER_LINE.on) until the simulator has judged it; false and the default are the same.
+  assert.strictEqual(E.RIVER_LINE.on, false);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', { riverLine: false }))), evs(E.analyzeSync(spot('Ks Qs'))));
+  assert.strictEqual(E.analyzeSync(spot('Ks Qs')).riverLine, undefined);
+  // A value bet: the answers move (more folds to the small bet, which the read's floor had calling), and the result says so.
+  const m = E.analyzeSync(spot('Ks Qs')), l = E.analyzeSync(spot('Ks Qs', { riverLine: true }));
+  assert.notDeepStrictEqual(evs(l), evs(m));
+  assert.ok(bets(l)[0].foldP > bets(m)[0].foldP + 0.01, `${bets(m)[0].foldP} -> ${bets(l)[0].foldP}`);
+  assert.deepStrictEqual(l.riverLine, { eq: l.riverLine.eq, u: 0, n: 0 });
+  assert.ok(l.riverLine.eq >= E.RIVER_LINE.guard);
+  // The player's own answers move their line: one who folded every 20bb bet folds more at every size, one who called less.
+  const nF = Array.from({ length: 30 }, (_, i) => ({ y: 1, b: 20, t: i + 1 })), nC = nF.map((a) => Object.assign({}, a, { y: 0 }));
+  const lf = E.analyzeSync(spot('Ks Qs', withList(nF))), lc = E.analyzeSync(spot('Ks Qs', withList(nC)));
+  assert.ok(lf.riverLine.u > 0.2 && lf.riverLine.n === 30 && lc.riverLine.u < -0.2, JSON.stringify([lf.riverLine, lc.riverLine]));
+  for (let i = 0; i < 3; i++) {
+    assert.ok(bets(lf)[i].foldP > bets(l)[i].foldP + 0.02, 'folder ' + i);
+    assert.ok(bets(lc)[i].foldP < bets(l)[i].foldP - 0.02, 'caller ' + i);
+  }
+  // Air and bluff-catchers: behind the range the advice is main's, bit for bit, whatever the player's answers.
+  for (const h of ['Qs Js', '6d 5d']) {
+    const a = E.analyzeSync(spot(h, withList(nF))), mm = E.analyzeSync(spot(h));
+    assert.deepStrictEqual(evs(a), evs(mm), h);
+    assert.strictEqual(a.riverLine, undefined);
+  }
+  // A guard nobody reaches turns it into main everywhere; an object turns it on.
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', { riverLine: { guard: 1.01 } }))), evs(m));
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Ks Qs', { riverLine: {} }))), evs(l));
+  // Facing a bet and multiway: unchanged.
+  const facing = (extra) => E.analyzeSync(riverSpot('Ks Qs', Object.assign({ seed: 5, heroPotTilt: false,
+    opponents: [{ name: 'V', tally: { rvAns: nF }, actions: { pre: 'call', flop: 'checkcall', turn: 'check', river: 'bet' }, sizes: { river: 0.6 } }] }, extra)));
+  assert.deepStrictEqual(evs(facing({ riverLine: true })), evs(facing()));
+  const mw = (extra) => E.analyzeSync(Object.assign(spot('Ks Qs', extra), { iterations: 1500 }, {
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} },
+      { name: 'W', tally: {}, actions: { pre: 'call', flop: 'checkcall', turn: 'checkcall', river: 'check' }, sizes: {} }] }));
+  assert.deepStrictEqual(evs(mw({ riverLine: true })), evs(mw()));
+  // The hand log keeps it, through both panels' slim.
+  const fs = require('fs'), vm = require('vm');
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');
+  const i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  const logged = (res) => {
+    const t = new T({ players: {} });
+    t.hand = { board: [], finished: false };
+    t.noteAdvice('Bet', 1, res);
+    return t.hand.advice[0].riverLine;
+  };
+  assert.deepStrictEqual(logged(lf), lf.riverLine);
+  assert.deepStrictEqual(logged(extSlim(lf)), lf.riverLine, 'extension');
+  assert.deepStrictEqual(logged(usSlim(lf)), lf.riverLine, 'userscript');
+  assert.strictEqual(logged(m), undefined);
+});
+
+test('RIVER_LINE: the player\'s own offset (riverLineOwn) and the shift of the line (riverLineShift)', () => {
+  const L = E.RIVER_LINE;
+  assert.deepStrictEqual(E.riverLineOwn(L, []), { u: 0, n: 0 });
+  assert.deepStrictEqual(E.riverLineOwn(L, null), { u: 0, n: 0 });
+  assert.deepStrictEqual(E.riverLineOwn(L, [{ y: 1, b: 0 }]), { u: 0, n: 0 });
+  assert.deepStrictEqual(E.riverLineOwn(Object.assign({}, L, { own: null }), [{ y: 1, b: 10 }]), { u: 0, n: 0 });
+  // Answers at the group's fold by size give about no offset; more folds a positive one, shrunk by tau.
+  const g = (b) => 1 / (1 + Math.exp(-(L.own.g0 + L.own.g1 * Math.log(b / 8))));
+  const mk = (n, f, b) => Array.from({ length: n }, (_, i) => ({ y: i < Math.round(n * f) ? 1 : 0, b, t: i }));
+  assert.ok(Math.abs(E.riverLineOwn(L, mk(50, g(20), 20)).u) < 0.05);
+  const f8 = E.riverLineOwn(L, mk(40, 0.8, 20)), c8 = E.riverLineOwn(L, mk(40, 0.1, 20));
+  assert.ok(f8.u > 0.3 && f8.n === 40 && c8.u < -0.3, JSON.stringify([f8, c8]));
+  assert.ok(E.riverLineOwn(L, mk(4, 0.8, 20)).u < f8.u, 'few answers move it less');
+  assert.ok(E.riverLineOwn(Object.assign({}, L, { own: Object.assign({}, L.own, { tau: 1 }) }), mk(40, 0.8, 20)).u > f8.u, 'a wider prior moves it more');
+  // Only the newest `max` count.
+  assert.strictEqual(E.riverLineOwn(L, mk(100, 0.5, 20)).n, 60);
+  // The shift moves the fold over the range by u in log-odds.
+  const n = 200, abs = new Float64Array(n), w = new Float64Array(n);
+  for (let i = 0; i < n; i++) { abs[i] = i / n; w[i] = 1 + (i % 7); }
+  const fold = (t) => { let W = 0, F = 0; for (let i = 0; i < n; i++) { W += w[i]; F += w[i] * (1 - 1 / (1 + Math.exp(-(abs[i] - t) / L.w))); } return F / W; };
+  const lg = (p) => Math.log(p / (1 - p));
+  assert.strictEqual(E.riverLineShift(0.5, L.w, 0, w, abs, n), 0);
+  for (const u of [-0.8, -0.3, 0.3, 0.8]) {
+    const d = E.riverLineShift(0.5, L.w, u, w, abs, n);
+    assert.ok(Math.sign(d) === Math.sign(u), 'direction ' + u);
+    assert.ok(Math.abs(lg(fold(0.5 + d)) - lg(fold(0.5)) - u) < 1e-3, 'u ' + u);
+  }
+});
+
+test('RIVER_LINE turn: the turn solver\'s river subgames read the line on cards where hero\'s hand is ahead', () => {
+  const spot = (h, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false, pot: 40, stack: 120,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'call', turn: '' } }], heroActions: { pre: 'call', flop: 'bet' } }, x)));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  assert.strictEqual(E.RIVER_LINE.turn, true);
+  for (const h of ['Th Td', 'Ad Kd']) {
+    const m = spot(h), t = spot(h, { riverLine: true });
+    assert.strictEqual(m.solver.kind, 'turn');
+    assert.notDeepStrictEqual(evs(t), evs(m), h);
+    // Without the turn part, or with a guard nobody reaches, the turn is as it was.
+    assert.deepStrictEqual(evs(spot(h, { riverLine: { turn: false } })), evs(m), h);
+    assert.deepStrictEqual(evs(spot(h, { riverLine: { guard: 1.01 } })), evs(m), h);
+    // The player's own answers reach the turn too.
+    const list = Array.from({ length: 30 }, (_, i) => ({ y: 1, b: 40, t: i + 1 }));
+    const own = spot(h, { riverLine: true, opponents: [{ name: 'V', tally: { rvAns: list }, actions: { pre: 'raise', flop: 'call', turn: '' } }] });
+    assert.notDeepStrictEqual(evs(own), evs(t), h + ' own');
+  }
+});
+
 test('Mark mode part 2 (checkedTo): the tracker keeps each player\'s chances to bet after hero\'s check heads-up, the same from stored hands', () => {
   // Random two- and three-handed hands through one tracker; the list against the hand log read on its own.
   const r = F.rng32(20261209);
