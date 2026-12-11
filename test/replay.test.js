@@ -4571,5 +4571,59 @@ test('RAISE_LINK (v1.8.65): a player\'s raises after the flop start from their p
   assert.ok(pOn.raise < pOff.raise, `${pOn.raise} vs ${pOff.raise}`);
 });
 
+test('RAISE_MIX (off): a share of a player\'s raises and first re-raises is read as coming from everything they play, per player from their own showdowns', () => {
+  const tally = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 40, pfRaise: 15, pf3betOpp: 30, pf3bet: 3 });
+  const strengths = { 0: E.boardStrength([]) };
+  const rng = (stats, pre, sizes) => E.buildRange(stats, { pre }, strengths, [], sizes, true, 'late');
+  const share = (W, cards) => { let tot = 0; for (let k = 0; k < W.length; k++) tot += W[k]; const c = C(cards); return W[E.comboIndex(c[0], c[1])] / tot; };
+  const off = E.computeStats(tally, 'typical'), on = E.computeStats(tally, 'typical', undefined, { raiseMix: true });
+  // Off by default (and with false): no field on the read, the old ranges.
+  assert.strictEqual(off.raiseMix, undefined);
+  assert.strictEqual(E.computeStats(tally, 'typical', undefined, { raiseMix: false }).raiseMix, undefined);
+  assert.deepStrictEqual({ m: on.raiseMix.m, rr: on.raiseMix.rr, n: on.raiseMix.n, nrr: on.raiseMix.nrr }, { m: E.RAISE_MIX.m, rr: E.RAISE_MIX.rr, n: 0, nrr: 0 });
+  // On: an ordinary playing hand gets more of a 3bb raiser's range and a premium less; a raise to 8bb+ reads as before,
+  // and a 6.5bb one in between.
+  const s3 = { preTo: 3, preBehind: 100 };
+  assert.ok(share(rng(on, 'raise', s3), '9h 8h') > 2 * share(rng(off, 'raise', s3), '9h 8h'));
+  assert.ok(share(rng(on, 'raise', s3), 'Ah Ad') < 0.85 * share(rng(off, 'raise', s3), 'Ah Ad'));
+  assert.deepStrictEqual(Array.from(rng(on, 'raise', { preTo: 9, preBehind: 100 })), Array.from(rng(off, 'raise', { preTo: 9, preBehind: 100 })));
+  const mid = share(rng(on, 'raise', { preTo: 6.5, preBehind: 100 }), '9h 8h');
+  assert.ok(mid > share(rng(off, 'raise', s3), '9h 8h') && mid < share(rng(on, 'raise', s3), '9h 8h'));
+  // First re-raises with chips behind take the re-raise share; all-in re-raises, 4-bets and calls are untouched.
+  const r3 = { preTo: 11, preBehind: 100 };
+  assert.ok(share(rng(on, '3bet', r3), '9h 8h') > 1.5 * share(rng(off, '3bet', r3), '9h 8h'));
+  assert.deepStrictEqual(Array.from(rng(on, '3bet', { preTo: 40, preBehind: 0 })), Array.from(rng(off, '3bet', { preTo: 40, preBehind: 0 })));
+  for (const pre of ['4bet', 'call', 'pending']) assert.deepStrictEqual(Array.from(rng(on, pre, s3)), Array.from(rng(off, pre, s3)), pre);
+  assert.strictEqual(E.raiseMixOf('raise', s3, on.raiseMix, false), 0.4);
+  assert.strictEqual(E.raiseMixOf('3bet', r3, on.raiseMix, true), 0);
+  // An object turns it on and replaces fields.
+  assert.strictEqual(E.computeStats(tally, 'typical', undefined, { raiseMix: { m: 0.2 } }).raiseMix.m, 0.2);
+  // scoreShow keeps the shown hand's log-likelihood at each share (fit.ml), on or off: an ordinary raising hand fits
+  // better the bigger the share, a premium worse.
+  const show = (cards, sd) => ({ cards, board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre: 'raise', flop: 'check', turn: 'check', river: 'check' }, sizes: { preTo: 3, preBehind: 100 }, position: 'late', pfAggressor: true, sd });
+  const fit = (sh, ctx) => E.scoreShow(sh, tally, 'typical', undefined, ctx);
+  const weak = fit(show(['9c', '7c'], true)), strong = fit(show(['Qh', 'Qc'], true));
+  assert.strictEqual(weak.ml.length, E.RAISE_MIXES.length);
+  assert.ok(weak.ml[3] > weak.ml[0] + 0.5 && strong.ml[3] < strong.ml[0], `${weak.ml} / ${strong.ml}`);
+  assert.deepStrictEqual(fit(show(['9c', '7c'], true), { raiseMix: true }).ml, weak.ml);
+  assert.strictEqual(fit(Object.assign(show(['9c', '7c'], true), { actions: { pre: 'call', flop: 'check', turn: 'check', river: 'check' } })).ml, undefined);
+  // Per player: showdowns of ordinary raising hands move the player's share up, premiums down; shows after everyone
+  // folded don't count; { sd: 0 } is the group's share for everyone.
+  const shown = (cards, n, sd) => Array.from({ length: n }, () => { const sh = show(cards, sd); sh.fit = fit(sh); return sh; });
+  const own = (shows, x) => E.computeStats(Object.assign({}, tally, { shows }), 'typical', undefined, { raiseMix: x || true }).raiseMix;
+  const up = own(shown(['9c', '7c'], 8, true)), down = own(shown(['Qh', 'Qc'], 8, true));
+  assert.ok(up.m > 0.45 && up.n === 8 && down.m < 0.35 && down.n === 8, `${up.m} ${down.m}`);
+  assert.strictEqual(up.rr, E.RAISE_MIX.rr);
+  assert.strictEqual(own(shown(['9c', '7c'], 8, false)).m, E.RAISE_MIX.m);
+  assert.strictEqual(own(shown(['9c', '7c'], 8, true), { sd: 0 }).m, E.RAISE_MIX.m);
+  // Through the engine: off by default and with false (identical advice); true changes the read of a raiser.
+  const spot = (extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 14, toCall: 0, stack: 194, bigBlind: 2, inPosition: true, mix: false, seed: 3, iterations: 3000,
+    opponents: [{ name: 'V', tally, actions: { pre: 'raise', flop: 'check' }, sizes: { preTo: 3, preBehind: 97 }, position: 'late', pfAggressor: true, committed: 6, bet: 0, stack: 194 }] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, Math.round(x.ev * 1000) / 1000]);
+  assert.deepStrictEqual(evs(spot({ raiseMix: false })), evs(spot({})));
+  assert.notDeepStrictEqual(evs(spot({ raiseMix: true })), evs(spot({})));
+  assert.ok(spot({ raiseMix: true }).equity.share > spot({}).equity.share, 'hero\'s equity against a raiser read wider');
+});
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log('\nAll tests passed');
