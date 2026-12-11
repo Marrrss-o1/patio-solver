@@ -4151,6 +4151,97 @@ test('RIVER_LINE turn: the turn solver\'s river subgames read the line on cards 
   }
 });
 
+test('RIVER_CHECK_LINE: after hero\'s out-of-position river check their bet follows a line in hand strength at the read\'s rate; behind the range nothing changes', () => {
+  // Hero out of position on the river against a player who bet the flop and turn.
+  const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: false,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'bet', turn: 'bet', river: '' }, sizes: {} }],
+    heroActions: { pre: 'call', flop: 'call', turn: 'call' }, riverIterations: 300 }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev, x.foldP]);
+  // Off by default (RIVER_CHECK_LINE.on) until the simulator has judged it; false and the default are the same.
+  assert.strictEqual(E.RIVER_CHECK_LINE.on, false);
+  assert.deepStrictEqual(evs(E.analyzeSync(spot('Kc 8c', { riverCheckLine: false }))), evs(E.analyzeSync(spot('Kc 8c'))));
+  assert.strictEqual(E.analyzeSync(spot('Kc 8c')).checkLine, undefined);
+  // Ahead of their range: the check's value moves, and the result says so.
+  for (const h of ['Kc 8c', 'As 9s']) {
+    const m = E.analyzeSync(spot(h)), c = E.analyzeSync(spot(h, { riverCheckLine: true }));
+    const chk = (r) => r.ranked.find((x) => x.kind === 'check').ev;
+    assert.ok(Math.abs(chk(c) - chk(m)) > 0.5, `${h} ${chk(m)} -> ${chk(c)}`);
+    assert.ok(c.checkLine && c.checkLine.eq >= E.RIVER_CHECK_LINE.guard, h);
+    // A guard nobody reaches turns it into main; an object turns it on.
+    assert.deepStrictEqual(evs(E.analyzeSync(spot(h, { riverCheckLine: { guard: 1.01 } }))), evs(m), h);
+    assert.deepStrictEqual(evs(E.analyzeSync(spot(h, { riverCheckLine: {} }))), evs(c), h);
+  }
+  // Air and bluff-catchers: behind the range the advice is main's, bit for bit.
+  for (const h of ['Qs Js', '6d 5d']) {
+    const a = E.analyzeSync(spot(h, { riverCheckLine: true }));
+    assert.deepStrictEqual(evs(a), evs(E.analyzeSync(spot(h))), h);
+    assert.strictEqual(a.checkLine, undefined);
+  }
+  // In position (they checked to hero), facing a bet and multiway: unchanged.
+  const ip = (extra) => E.analyzeSync(spot('Kc 8c', Object.assign({ inPosition: true,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'bet', turn: 'bet', river: 'check' }, sizes: {} }] }, extra)));
+  assert.deepStrictEqual(evs(ip({ riverCheckLine: true })), evs(ip()));
+  const facing = (extra) => E.analyzeSync(riverSpot('Kc 8c', Object.assign({ seed: 5, heroPotTilt: false }, extra)));
+  assert.deepStrictEqual(evs(facing({ riverCheckLine: true })), evs(facing()));
+  const mw = (extra) => E.analyzeSync(Object.assign(spot('Kc 8c', extra), { iterations: 1500 }, {
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'bet', turn: 'bet', river: '' }, sizes: {} },
+      { name: 'W', tally: {}, actions: { pre: 'call', flop: 'call', turn: 'call', river: '' }, sizes: {} }] }));
+  assert.deepStrictEqual(evs(mw({ riverCheckLine: true })), evs(mw()));
+  // With the answer line too: one solve carries both.
+  const both = E.analyzeSync(spot('Kc 8c', { riverCheckLine: true, riverLine: true }));
+  assert.ok(both.checkLine && both.riverLine, JSON.stringify([both.checkLine, both.riverLine]));
+  // The hand log keeps it, through both panels' slim.
+  const c = E.analyzeSync(spot('Kc 8c', { riverCheckLine: true }));
+  const fs = require('fs'), vm = require('vm');
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');
+  const i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  const logged = (res) => {
+    const t = new T({ players: {} });
+    t.hand = { board: [], finished: false };
+    t.noteAdvice('Check', 0, res);
+    return t.hand.advice[0].checkLine;
+  };
+  assert.deepStrictEqual(logged(c), c.checkLine);
+  assert.deepStrictEqual(logged(extSlim(c)), c.checkLine, 'extension');
+  assert.deepStrictEqual(logged(usSlim(c)), c.checkLine, 'userscript');
+  assert.strictEqual(logged(E.analyzeSync(spot('Kc 8c'))), undefined);
+});
+
+test('RIVER_CHECK_LINE: the line (checkLineBet) and the shift that keeps a bet rate (checkLineShift)', () => {
+  const L = E.RIVER_CHECK_LINE;
+  // Rises with strength (soft: a strong hand checks now and then), with a small bluff part at the bottom.
+  const val = (a) => 1 / (1 + Math.exp(-(a - L.tv) / L.wv));
+  assert.ok(E.checkLineBet(L, 0.95, 0) > 0.75 && E.checkLineBet(L, 0.5, 0) < 0.3 && E.checkLineBet(L, 0.8, 0) > E.checkLineBet(L, 0.6, 0));
+  assert.ok(E.checkLineBet(L, 0.1, 0) - val(0.1) > 0.08 && E.checkLineBet(L, 0.5, 0) - val(0.5) < 0.01);
+  assert.ok(E.checkLineBet(L, 0.1, 0) <= L.bl + 0.1);
+  // A positive shift bets less at every strength.
+  for (const a of [0.2, 0.5, 0.8]) assert.ok(E.checkLineBet(L, a, 0.2) < E.checkLineBet(L, a, 0));
+  const n = 300, abs = new Float64Array(n), w = new Float64Array(n);
+  for (let i = 0; i < n; i++) { abs[i] = i / n; w[i] = (i % 5) + (i > 200 ? 3 : 0); }
+  const rate = (sh) => { let W = 0, B = 0; for (let i = 0; i < n; i++) { W += w[i]; B += w[i] * E.checkLineBet(L, abs[i], sh); } return B / W; };
+  for (const t of [0.15, 0.3, 0.45, 0.6]) assert.ok(Math.abs(rate(E.checkLineShift(L, w, abs, n, t)) - t) < 1e-6, 'target ' + t);
+});
+
+test('RIVER_CHECK_LINE turn: the turn solver\'s river subgames read the line after hero\'s river check where hero\'s hand is ahead', () => {
+  const spot = (h, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false, pot: 40, stack: 120,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'call', turn: '' } }], heroActions: { pre: 'call', flop: 'bet' } }, x)));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  assert.strictEqual(E.RIVER_CHECK_LINE.turn, true);
+  for (const h of ['Th Td', 'Ad Kd']) {
+    const m = spot(h), t = spot(h, { riverCheckLine: true });
+    assert.strictEqual(m.solver.kind, 'turn');
+    assert.notDeepStrictEqual(evs(t), evs(m), h);
+    // Without the turn part, or with a guard nobody reaches, the turn is as it was.
+    assert.deepStrictEqual(evs(spot(h, { riverCheckLine: { turn: false } })), evs(m), h);
+    assert.deepStrictEqual(evs(spot(h, { riverCheckLine: { guard: 1.01 } })), evs(m), h);
+  }
+  // In position hero never checks first on the river: unchanged.
+  const ip = (x) => E.analyzeSync(turnSpot('Th Td', Object.assign({ turnSolver: true, turnIterations: 20 }, x)));
+  assert.deepStrictEqual(evs(ip({ riverCheckLine: true })), evs(ip()));
+});
+
 test('Mark mode part 2 (checkedTo): the tracker keeps each player\'s chances to bet after hero\'s check heads-up, the same from stored hands', () => {
   // Random two- and three-handed hands through one tracker; the list against the hand log read on its own.
   const r = F.rng32(20261209);
