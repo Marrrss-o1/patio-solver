@@ -4429,6 +4429,19 @@
     }
     return { mul: clamp(TRS.mul * Math.exp(u), 0.1, 1.5), u, n: obs.length };
   }
+  // AFTER_CALL_TREE (off; input.afterCallTree: true turns it on, an object replaces fields): in the turn solver's river
+  // subgames after the opponent only called hero's turn bet (no bet of theirs on the flop or turn), their first river
+  // action bets at these odds of their river rate: `lead` when they act first (hero in position), `stab` when hero
+  // checked first, with `bluff` of the read's bluff share (READ_PRIORS.home.afterCall's bluff part). Logs (all to 11 Dec,
+  // heads-up, every chance scored against the read's P(bet)): leads after calling hero's turn bet 0.238 where the read
+  // says 0.458 (n 101, odds 0.35; halves 0.39 / 0.31), bets after his river check 0.406 against 0.470 (n 64, odds 0.75).
+  // Without it the tree's caller leads and stabs the river at their whole river rate (0.48 in the tree).
+  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5 };
+  function afterCallTreeOf(input) {
+    const v = input.afterCallTree;
+    if (!v) return null;
+    return Object.assign({}, AFTER_CALL_TREE, typeof v === 'object' ? v : {});
+  }
   function turnRaiseOf(input) { const v = input.turnRaise; if (v == null || v === false) return null; if (typeof v === 'number') return Object.assign({}, TURN_RAISE, { mul: v }); return Object.assign({}, TURN_RAISE, typeof v === 'object' ? v : {}); }
   const TURN_LINES = { on: false, line: true, lineTurn: true, retilt: true, tiltAhead: true, respDraw: 2 };
   function turnLinesOf(input) {
@@ -4711,9 +4724,15 @@
       }
       return (tieCache[c] = out);
     }
-    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr, ln, cl) {
+    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr, ln, cl, ac) {
       const st = streetStats(oppStats, n5);
-      const bf = clamp(st.betFreq, 0.05, 0.9), vr = valueShare(oppStats, betFrac);
+      let bf = clamp(st.betFreq, 0.05, 0.9), vr = valueShare(oppStats, betFrac);
+      // AFTER_CALL_TREE (cfg.afterCall; ac 'lead' or 'stab'): their first river action after only calling hero's turn bet
+      // in the tree bets at those odds of their river rate, with `bluff` of the bluffs.
+      if (ac && facingFrac == null) {
+        const A = cfg.afterCall;
+        bf = clamp(oddsScale(st.betFreq, ac === 'stab' ? A.stab : A.lead), 0.03, 0.9); vr = 1 - (1 - vr) * A.bluff;
+      }
       const N = O.n, nA = acts.length, s = new Float32Array(nA * N), pr = new Float64Array(nA);
       const hasRaise = facingFrac != null && acts.some((a) => !a.isCall && a.kind !== 'fold');
       const foldQ = facingFrac == null ? 0 : aggS * foldAtSize(oppStats, facingFrac, n5);
@@ -4773,7 +4792,7 @@
     const turnBets = (cfg.turnBets || [0.33, 0.66, 1]).slice(0, 3), riverBets = (cfg.riverBets || [0.33, 0.66, 1]).slice(0, 3);
     const raiseFracs = (cfg.raiseFracs || [1]).slice(0, 2);
     let nodes = 0;
-    function makeNode(n5, card, player, hIn, oIn, facing, raisesLeft, lastToAct, vsRaise, fr, oppAgg, q, nb = 0) {
+    function makeNode(n5, card, player, hIn, oIn, facing, raisesLeft, lastToAct, vsRaise, fr, oppAgg, q, nb = 0, acl = false) {
       nodes++;
       const potNow = P0 + hIn + oIn;
       const myIn = player === 0 ? hIn : oIn;
@@ -4782,16 +4801,17 @@
       const add = (a, k) => { if (!acts.some((x) => x.kind === a.kind && Math.abs(x.amount - a.amount) < 1e-9)) { acts.push(a); kids.push(k); } };
       const after = (amt) => (player === 0 ? [hIn + amt, oIn] : [hIn, oIn + amt]);
       // A call or check that ends the street: river cards next, or a showdown.
-      const close = (h, o, frc, agg) => {
+      const close = (h, o, frc, agg, oc) => {
         if (n5 === 5) return { term: 'show', card, hIn: h, oIn: o, nb };
         if (h >= maxIn(0) - 1e-9 || o >= maxIn(1) - 1e-9) return { term: 'allin', hIn: h, oIn: o, nb };
-        return { chance: true, hIn: h, oIn: o, fr: frc, oppAgg: agg, subs: new Array(52), nb };
+        return { chance: true, hIn: h, oIn: o, fr: frc, oppAgg: agg, subs: new Array(52), nb, acl: !!oc };
       };
       if (facing > 0) {
         add({ kind: 'fold', amount: 0 }, { term: 'fold', winner: 1 - player, hIn, oIn, card });
         const c = Math.min(facing, left);
         const [h2, o2] = after(c);
-        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg));
+        // The opponent only called hero's turn bet (no bet or raise of theirs on the turn): AFTER_CALL_TREE's river.
+        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg, !!cfg.afterCall && n5 === 4 && player === 1 && !oppAgg && !(toCall > 0)));
         if (raisesLeft > 0 && left > facing + 1e-9) {
           for (const rf of (player === 0 ? raiseFracs : [1])) {
             const r = Math.min(left, round(facing + rf * (potNow + facing)));
@@ -4801,7 +4821,7 @@
           }
         }
       } else {
-        add({ kind: 'check', amount: 0 }, (frc) => (lastToAct ? close(hIn, oIn, frc, oppAgg) : makeNode(n5, card, 1 - player, hIn, oIn, 0, raisesLeft, true, false, frc, oppAgg, q, nb)));
+        add({ kind: 'check', amount: 0 }, (frc) => (lastToAct ? close(hIn, oIn, frc, oppAgg) : makeNode(n5, card, 1 - player, hIn, oIn, 0, raisesLeft, true, false, frc, oppAgg, q, nb, acl && 'stab')));
         const fracs = player === 0 ? (n5 === 4 ? turnBets : riverBets) : [betFrac];
         for (const f of fracs) {
           const b = Math.min(left, Math.max(bigBlind, round(f * potNow))); // a bet is at least the big blind
@@ -4833,7 +4853,7 @@
         }
         n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, rootRaise, rmq, n5, aggS, n5 === 5 ? riverTies(card) : null,
           !ln && n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
-          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln, cl);
+          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln, cl, acl && n5 === 5 && !(facing > 0) ? acl : null);
         if (cfg.riverModel && !(facing > 0) && (n5 === 5 || cfg.riverModel.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
         // Reach under the read's strategy, so river subgames know the read's range there.
         n.kids = kids.map((k, j) => {
@@ -4990,7 +5010,7 @@
     }
     function riverRoot(ch, c) {
       const q = riverQuantiles(ch.fr, c);
-      return makeNode(5, c, heroIP ? 1 : 0, ch.hIn, ch.oIn, 0, 1, false, false, ch.fr, ch.oppAgg, q, ch.nb);
+      return makeNode(5, c, heroIP ? 1 : 0, ch.hIn, ch.oIn, 0, 1, false, false, ch.fr, ch.oppAgg, q, ch.nb, ch.acl && 'lead');
     }
     const fr0 = Float64Array.from(O.w);
     const root = toCall > 0
@@ -8073,7 +8093,7 @@
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
         turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
-        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse,
+        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse, afterCall: afterCallTreeOf(input),
         oppAggLine: ['flop', 'turn'].some((x) => /bet|raise/.test((o.actions && o.actions[x]) || '')),
       });
       if (ts) { solved = Object.assign(ts, { kind: 'turn' }); target = Math.min(target, 6000); }
@@ -8102,6 +8122,7 @@
           iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
           turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
           multi: { kappa: field.kappa, K: opps.length, rho: input.turnFieldRho != null ? input.turnFieldRho : 0.4 },
+          afterCall: afterCallTreeOf(input),
         });
         if (ts) { solved = Object.assign(ts, { kind: 'turn', field: opps.length, multiway: opps.length }); target = Math.min(target, 6000); }
       }
