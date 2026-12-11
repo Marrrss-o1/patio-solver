@@ -108,6 +108,10 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
        measured at a few percent of the classic deals, one that forks one in nine at about a quarter with rollouts.
        Whether a result is a win is still a rule set before the run; the same-reads number answers "are B's decisions
        better from the same reads", the classic one "is B better over a night, drift and all".
+     - Pooling tables: by fixed weights (the shares of Marwin's hands at each table size), not by inverse variance,
+       when the change touches the tables unequally. A table where almost no hand forks comes out near 0 with a tiny
+       SE and would rule an inverse-variance pool. Chunk runner, pooling and comparison scripts for cloud runs:
+       /mnt/project-files/patio-solver/sims/2026-12-11-fork/ (README.md).
 
 `node test/sim/diff.js test/out/sim-<tag>.json` splits an A/B difference by hero's position and starting hand.
 `node test/sim/diff.js <file>:A <file>:B` does the same for variants from two runs of the same deals (same players,
