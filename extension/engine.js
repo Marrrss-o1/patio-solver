@@ -2907,7 +2907,7 @@
   // Every heads-up caller shown had a hand beating 59%+ of all hands (second pair or better). Fit on those 30: the read's
   // rule AIC 43.5, the read with this floor at 0.55-0.6 31.7, folding exactly the hands under 0.55 26.8.
   const RIVER_MADE_CALL = 0.55;
-  // Hero's river value bets read without that floor (RIVER_VALUE; off until the simulator has judged it: input.riverValue
+  // Hero's river value bets read without that floor (RIVER_VALUE; off: it lost in the simulator, below. input.riverValue
   // true turns it on, an object turns it on and replaces fields, false is the rule before). At a heads-up river decision
   // with nothing to call, where the river solver decides, the answer to hero's bet is each player's own read (foldAtSize
   // at that size, their range's ranking) without RIVER_MADE_CALL's floor, as Mark mode part 1 does for Mark, but only
@@ -2922,6 +2922,10 @@
   // `turn` (off; { turn: true }) does the same in the heads-up turn solver's river subgames: on each river card where
   // hero's own hand beats `guard` or more of the opponent's reach at hero's river bet, that answer is read without the
   // floor, so the turn values the river as the river solver will play it.
+  // Simulator (10-11 Dec, rules set before the runs, live budget, the table's stacks): v19r -8.0 +- 2.5 bb/100 (-3.1 SE,
+  // 13,600 deals; its own spots -4.5 +- 1.3, value bets that became checks), v18r -2.5 +- 2.2. On the bots' real cards the
+  // read under-reads folds to value bets, but the callers are stronger than read and strong checks are over-rated too,
+  // so its checks were worse than the bets (CLAUDE.md, Tried and kept off 10-11 Dec).
   const RIVER_VALUE = { on: false, guard: 0.5, turn: false };
   function riverValueOf(input) {
     const v = input.riverValue;
@@ -4279,7 +4283,9 @@
   // weights are the read's for that line, scaled to the line's frequency (line, lineTurn; lineModel), an answer to hero's
   // river bet ranks hands inside the range that reached it (rq), in position the river card retilts the range by river
   // strength with the line's tilt (retilt; out of position the turn's chips and betting tilts, tiltAhead), and answers to
-  // hero's turn bets rank draws as buildRange's call ranges do (respDraw 2).
+  // hero's turn bets rank draws as buildRange's call ranges do (respDraw 2). Off: alone it lost in the simulator (v16r
+  // -2.7 +- 4.5, v17r -11.6 +- 9.5 bb/100); with riverValue on v18r it added +7.5 +- 4.7 over riverValue alone, and
+  // riverValue lost (CLAUDE.md, Tried and kept off 10-11 Dec).
   const TURN_LINES = { on: false, line: true, lineTurn: true, retilt: true, tiltAhead: true, respDraw: 2 };
   function turnLinesOf(input) {
     const v = input.turnLines;

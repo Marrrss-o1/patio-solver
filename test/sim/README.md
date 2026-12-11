@@ -706,6 +706,16 @@ For a held-out check, fit on half the hands and validate on the other half (`cal
 the log-likelihood gain per observation of each friend's own bot over the average friend's on hands it never saw.
 `--sizes` prints the spread of open, re-raise, raise and bet sizes, real vs bots.
 
+Hero's reads against the bots' real cards: `TRUTHDUMP=<file> node test/sim/run.js ...` writes one JSON line for every hero
+decision after the flop (both arms, `v` A or B): the spot, every option's EV with the solver's `foldP`, the Monte Carlo's
+scenarios, every seat's real cards, the board, the hand's log and what hero won (`net`). The file is appended, so a
+chunk resumed after a restart can hold a few lines twice (count identical lines once). `node test/sim/truth.js <file>
+[A|B]` puts the equity the solver read next to hero's real share (exact on the river, every card to come before it);
+`node test/sim/truth-answers.js <file> [A|B]` puts the fold predicted at hero's size and his equity when called next to
+what the bot did and its real hand. With all cards known there is no showdown selection, so in any group of decisions
+picked by what hero knew the two should agree. On 10-11 Dec (riverValue) they showed the read under-reading folds to
+hero's river value bets while the callers were stronger than read (sims/2026-12-10-rivervalue-v19r/ rivresp.js).
+
 ## Budgets: play what Marwin plays (`--budget live`)
 
 By default the solver plays with a cheap budget (3,000 Monte Carlo iterations, river solver 120 iterations, no
