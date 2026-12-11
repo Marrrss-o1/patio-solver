@@ -144,6 +144,9 @@ node test/sim/table-check.js --real <logs> --sim <entries.json...> [--match-seat
                          # with z; the sim side is fold-cal.js --entries. Hands in test/exclude-hands.json (deliberate plays, e.g. 10 Nov #24,
                          # Marwin giving chips away) are left out of every log tool (loadHands; merge-logs.js
                          # --keep-excluded keeps them).
+TRUTHDUMP=<file> node test/sim/run.js ...  # every hero decision after the flop with every seat's real cards; then
+                         # node test/sim/truth.js / truth-answers.js <file> [A|B]: the read's equities and answers against
+                         # the bots' real hands, with no showdown selection (test/sim/README.md, Checking the bots)
 node test/bench.js       # engine speed; --ref <git ref> checks results are bit-identical (speed changes must be)
 node test/merge-logs.js <out.json> <exports or folders...>  # one merged log: each hand once, fuller copy kept
                          # (exports since v1.8.21 hold only new hands; every log tool below takes several
@@ -2023,6 +2026,46 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   especially on the river, we are staying on .52"); the code (and the bots' `heroRiverWc` / `heroRiverCut` knobs) is on
   the history of PR #152 (f6e1908, 8086cbf). Files: /mnt/project-files/patio-solver/sims/2026-12-03-riveranswer/
   (RESULTS.md), scripts/2026-12-03-riveranswer/.
+- Tried and kept off (10-11 Dec): hero's river value bets read without RIVER_MADE_CALL's floor (`RIVER_VALUE`
+  {on false, guard 0.5, turn false}; `input.riverValue: true` turns it on, `{ turn: true }` adds the turn part), and the
+  read's lines in the heads-up turn solver (`TURN_LINES`, `input.turnLines: true`). Both off, bit-identical to main.
+  - Why (Marwin, 10 Dec: turn -193bb, river -190bb where he followed the panel; analysis/2026-12-10-turnriver.md): every
+    logged decision since 31 Oct, re-solved on main and scored against what the hand paid, runs high after the flop (flop
+    -1.5, turn -2.4, river -2.1bb a decision; luck-corrected, Luck-corrected log results). Heads-up the turn solver valued
+    the river after its own branches 1-4bb above the river solver (checking was "the hands below the betting cut", where
+    the reads keep slow plays in every line), and on the river the floor read made hands calling hero's value bets more
+    than they do (his heads-up bets with half or more of the range beaten, n 144: folded 0.44, read 0.32 with the floor,
+    0.40 without; +6.8 ± 4.4 nats).
+  - riverValue: heads-up river with nothing to call, with hero's hand beating at least `guard` of the opponent's range
+    (`rangeShare`), the river solver reads the answer to hero's bet without the floor; behind the range it is main's advice
+    bit for bit (no bluff added; Mark keeps part 1). The turn part does the same in turnSolve's river subgames on the
+    cards where hero's hand beats `guard` of the opponent's reach (`cfg.madeCallGuard`, `heroAhead`). turnLines gives each
+    of the opponent's turn and river lines the read's own range for that line, ranks answers to hero's river bets inside
+    the range that reached the river, carries the river solver's chips-in tilt into the turn solver's river and ranks the
+    answers to hero's turn bets by draws as call ranges do; only the read's fixed share of the opponent is reshaped.
+  - Logs (frozen captures, live budget, mix off; luck-corrected what came back minus the EV of Marwin's action):
+    riverValue changes 13 of 885 river picks (12 value bets become checks), all 458 heads-up river decisions with nothing
+    to call -1.89 -> -1.44bb, value bets with 0.7+ equity where the EV moved -8.11 -> -3.96; the turn part 60 of 701 turn
+    picks, all 677 -2.61 -> -1.91. turnLines closes the turn solver's gap to the river solve (in-position check-backs
+    -4.25 -> -0.52bb exactly, no card luck).
+  - Simulator (rules set before the runs, live budget, the table's stacks, 22 cloud chunks a run). On v19r, the main
+    check: riverValue -8.0 ± 2.5 bb/100 (-3.1 SE, 13,600 deals; heads-up -9.6 ± 3.5, 3-handed -5.4 ± 5.7, 4-handed
+    -6.4 ± 5.0), so off; with the turn part -2.8 ± 4.0 (over riverValue alone +5.3 ± 3.9). On v18r: riverValue
+    -2.5 ± 2.2 (-1.1 SE), with the turn part +2.3 ± 3.7, with turnLines +5.3 ± 4.8 (over riverValue alone +7.5 ± 4.7).
+    turnLines alone lost earlier (v16r -2.7 ± 4.5, v17r -11.6 ± 9.5). The turn part and turnLines go on only with
+    riverValue, so all three stay off.
+  - Why riverValue lost (v19r, `TRUTHDUMP` with every bot's cards): its own spots -4.5 ± 1.3 bb/100 (value bets that
+    became checks -3.6 ± 1.2, smaller -1.2 ± 0.5). The read does under-read folds to value bets (out of position with
+    0.85+ equity read 0.25, done 0.43; riverValue 0.27), but the hands that call are stronger than either model (OOP
+    0.7-0.85 called bets 25.2 ± 7.4bb under their EV), and out-of-position checks with 0.85+ equity come back 3.6 ± 0.9bb
+    under their EV in both arms. So it swapped over-rated bets for over-rated checks, and the bets were still better. As
+    with RAISED_FOLD: a better-predicted answer is not enough; check whether the play it switches to is over-rated too.
+    A river fix has to move the folds, the callers' strength and the checks together.
+  - Watch: Mark mode part 1 is riverValue for Mark alone, on his logs. On v19r most of riverValue's loss was against f1,
+    the bot with the most hands (own river spots -6.1 ± 2.6), so part 1 is worth a re-check on a v19r-based Mark bot.
+  - Files: /mnt/project-files/patio-solver/sims/2026-12-10-rivervalue-v19r/, 2026-12-10-rivervalue/,
+    2026-12-10-rivervalue-turn/, 2026-12-10-turnlines/ (each RESULTS.md or CHUNKS.md; rivresp.js, rivtd2.js, firstdiff2.js),
+    scripts/2026-12-10-turnriver/.
 - River raises read stronger (v1.8.19, `RIVER_RAISE_TILT` {tilt 0.3, street 5}; `input.riverRaiseTilt: false` turns it
   (since v1.8.40 replaced by the chips-in tilt below, unless `input.chipTilt: false`)
   off, a number sets the tilt): a river raise of any size (raise, check-raise, re-raise lines) adds 0.3 of strength tilt

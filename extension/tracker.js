@@ -1840,6 +1840,8 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
+        // Hero's river value bet read without the made-hand floor (RIVER_VALUE), with hero's share against their range.
+        if (r.riverValue) a.riverValue = { eq: r.riverValue.eq };
         // Side pot (v1.8.66): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
         if (r.sidePot) a.sidePot = { allin: r.sidePot.allin, able: r.sidePot.able };
         if (r.mcRiverFloor) a.mcFloor = true;
