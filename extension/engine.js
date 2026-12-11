@@ -1505,7 +1505,10 @@
       ? clamp(oddsScale(p, Math.exp(bo.shift * mwChipRamp(bo.chip, f * bo.potBB) * Math.log(Math.min(f, bo.cap) / bo.from))), 0.02, 0.98)
       : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
-    return stats.commitOdds != null && stats.commitOdds !== 1 ? clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98) : p;
+    if (stats.commitOdds != null && stats.commitOdds !== 1) p = clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98);
+    // Hero's hand against the read (stats.eqFoldOdds, EQ_FOLD, set per decision in createAnalysis): they fold more the
+    // better hero's hand is against their range.
+    return stats.eqFoldOdds != null && stats.eqFoldOdds !== 1 ? clamp(oddsScale(p, stats.eqFoldOdds), 0.02, 0.98) : p;
   }
   function foldAtSizeRead(stats, f, n) {
     const ftb = streetField(stats, n, 'foldToBet');
@@ -1600,7 +1603,7 @@
   function mwBetOdds(stats, cfg, list) {
     const b0 = Math.log(cfg.fitOdds || cfg.odds);
     if (!(cfg.tau > 0) || !Array.isArray(list) || !list.length) return { odds: cfg.odds, n: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
@@ -1656,7 +1659,7 @@
   // normal prior (Newton steps). Returns { mult: 1 + u, n, u }.
   function mwBetSlopeOwn(stats, cfg, list) {
     if (!(cfg.tau > 0) || !Array.isArray(list) || !list.length) return { mult: 1, n: 0, u: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
@@ -1717,7 +1720,7 @@
   function vsRaiseReads(stats, cold, rrc, list) {
     const out = { odds: cold ? cold.odds : 1, nCold: 0, mult: rrc ? rrc.mult : null, nBet: 0 };
     if (!Array.isArray(list) || !list.length) return out;
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, foldShift: 0, coldOdds: null });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0, coldOdds: null });
     const oc = [], ob = [];
     for (const a of list.slice(-Math.max(cold ? cold.max || 40 : 0, rrc ? rrc.max || 40 : 0))) {
       if (!a || !(a.n >= 3 && a.n <= 5) || !(a.f > 0)) continue;
@@ -6726,7 +6729,27 @@
    *   opponents: [{ name, tally, actions: { pre, flop, turn, river } }]   // only players still in the hand
    * }
    */
+  // EQ_FOLD (off: input.eqFold: a number b turns it on, an object replaces fields): after the flop, heads-up, the
+  // opponent's fold to hero's bets moves by b x (hero's showdown share - 0.5) in log-odds. The share is a quick Monte
+  // Carlo (EQ_FOLD.iters, fixed seed, no solvers) unless input.eqFoldEq gives it.
+  const EQ_FOLD = { b: 0.75, iters: 3000, streets: [3, 4, 5] };
+  function eqFoldOf(input) {
+    const v = input.eqFold;
+    if (v == null || v === false) return null;
+    if (typeof v === 'number') return Object.assign({}, EQ_FOLD, { b: v });
+    return Object.assign({}, EQ_FOLD, typeof v === 'object' ? v : {});
+  }
   function createAnalysis(input) {
+    {
+      const EQF = eqFoldOf(input);
+      if (EQF && input.eqFoldEq == null && input.board && EQF.streets.includes(input.board.length) && input.opponents && input.opponents.length === 1) {
+        const q = createAnalysis(Object.assign({}, input, { eqFold: false, iterations: EQF.iters, turnSolver: false, flopSolver: false,
+          riverSolver: false, partial: false, merge: undefined, mix: false, seed: 0x5eed, lookahead: false }));
+        while (q.step(5000) < 1);
+        const r = q.result();
+        input = Object.assign({}, input, { eqFoldEq: r.equity ? r.equity.share : 0.5 });
+      }
+    }
     BIG_CLIFF = input.bigCliff !== false;
     BIG_FLOOR = input.bigCliffFloor != null ? clamp(+input.bigCliffFloor, 0, 1) : 0.25;
     const hero = input.hero.slice();
@@ -6919,6 +6942,7 @@
         if (betaMw && c > 0) stats.commitOdds = Math.exp(betaMw * c);
         if (beta && c > 0 && statsHU) statsHU.commitOdds = Math.exp(beta * c);
       }
+      { const EQF = eqFoldOf(input); if (EQF && !ctx.multiway && input.eqFoldEq != null && EQF.streets.includes(street)) stats.eqFoldOdds = Math.exp(EQF.b * (+input.eqFoldEq - 0.5)); }
       if (input.bigBetMedium === false) { stats.bigBetMedium = null; if (statsHU) statsHU.bigBetMedium = null; }
       // input.afterCall: false turns READ_PRIORS.home.afterCall off, an object replaces it (simulator).
       if (input.afterCall != null) {
