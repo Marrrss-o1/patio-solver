@@ -343,7 +343,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        })
+        }, turn ? { turnRedoMs: tMs } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {

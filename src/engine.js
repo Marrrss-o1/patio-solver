@@ -4445,7 +4445,12 @@
   // Without it the tree's caller leads and stabs the river at their whole river rate (0.48 in the tree).
   // `guard` (0 = none): value only. Where hero's turn equity against the opponent's range (over every river card) is under
   // it, the solve runs without AFTER_CALL_TREE (main's tree, bit for bit), so it can't add a bet with a weak hand.
-  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0 };
+  // `shown` (heads-up; false = off): the same guard on the equity the advice shows (the Monte Carlo's share). Where the
+  // solve used AFTER_CALL_TREE and that share is under `guard`, the turn is solved again without it (main's solve). The
+  // two equities differ by sampling noise, so with the first guard alone a bet could still be advised at a shown equity a
+  // hair under the guard (2 of 3,106 fresh oracle decisions, at 0.444 and 0.4498). `mw` false: heads-up only (the logs and
+  // the oracle it was judged on are heads-up).
+  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0, shown: false, mw: true };
   function afterCallTreeOf(input) {
     const v = input.afterCallTree;
     if (!v) return null;
@@ -5371,14 +5376,14 @@
     const norm = tot[h0] > 0 ? tot[h0] : 1;
     let t = 0;
     for (let a = 0; a < root.acts.length; a++) t += root.sum[a * SH + h0];
-    return {
+    return Object.assign({
       iterations: ran, combos: [H.n, O.n], nodes,
       actions: root.acts.map((a, j) => ({
         kind: a.kind, amount: a.amount, frac: a.frac,
         freq: t > 0 ? root.sum[j * SH + h0] / t : 1 / root.acts.length,
         ev: root.vals[j][h0] / norm,
       })),
-    };
+    }, AC ? { ac: true } : {});
   }
 
   // ---------- Flop solver (computer only) ----------
@@ -8116,8 +8121,9 @@
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
     }
-    // Computer mode, heads-up turn: solve the turn and the river together.
-    if (!solved && street === 4 && opps.length === 1 && input.turnSolver === true && stack > 0) {
+    // Computer mode, heads-up turn: solve the turn and the river together. huTurnCfg() is the solve's settings (also used by
+    // AFTER_CALL_TREE.shown's second solve, acShownCheck).
+    const huTurnCfg = () => {
       const o = opps[0], oi = input.opponents[0], TL = turnLinesOf(input);
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call' }, input.heroActions || {});
@@ -8128,7 +8134,7 @@
       // Per player (TURN_RAISE.own): their own answers to hero's turn bets move the multiplier.
       const trOwn = trOK && TRS.own ? turnRaiseOwn(o.stats, TRS, oi.tally && oi.tally.tnAns) : null;
       const trUse = trOK ? (trOwn && trOwn.n ? Object.assign({}, TRS, { mul: trOwn.mul }) : TRS) : null;
-      const ts = turnSolve({ raisePrice: input.raisePrice !== false,
+      return { raisePrice: input.raisePrice !== false,
         board, heroCombo, strengths4: strengths[4], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: oppWT,
@@ -8142,7 +8148,10 @@
         turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
         riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse, afterCall: afterCallTreeOf(input),
         oppAggLine: ['flop', 'turn'].some((x) => /bet|raise/.test((o.actions && o.actions[x]) || '')),
-      });
+      };
+    };
+    if (!solved && street === 4 && opps.length === 1 && input.turnSolver === true && stack > 0) {
+      const ts = turnSolve(huTurnCfg());
       if (ts) { solved = Object.assign(ts, { kind: 'turn' }); target = Math.min(target, 6000); }
     }
     // Computer mode, multiway turn (2-4 opponents, no side pots): the turn solver against the
@@ -8169,7 +8178,7 @@
           iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
           turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
           multi: { kappa: field.kappa, K: opps.length, rho: input.turnFieldRho != null ? input.turnFieldRho : 0.4 },
-          afterCall: afterCallTreeOf(input),
+          afterCall: ((AC) => (AC && AC.mw !== false ? AC : null))(afterCallTreeOf(input)),
         });
         if (ts) { solved = Object.assign(ts, { kind: 'turn', field: opps.length, multiway: opps.length }); target = Math.min(target, 6000); }
       }
@@ -8488,7 +8497,7 @@
       // Close spots: play a mix, so friends' helpers can't learn a fixed pattern. The better
       // option gets 50-100% depending on its edge, and the seed picks which one to show.
       let mix = null;
-      if (solved) return solvedResult();
+      if (solved) { acShownCheck(); return solvedResult(); }
       if (close && runnerUp && input.mix !== false) {
         const fb = Math.round((0.5 + 0.5 * clamp(margin / closeThreshold, 0, 1)) * 20) / 20;
         mix = [{ kind: best.kind, amount: best.amount, label: best.label, freq: fb },
@@ -8539,6 +8548,22 @@
       const base = scenarios.find((s) => s.kind !== 'fold');
       const share = base && base.showdowns ? base.shareSum / base.showdowns : 1;
       return share < +input.mwRaiseEq;
+    }
+
+    // AFTER_CALL_TREE.shown (heads-up): a turn solve that used the after-call tree, with the equity the advice shows (the
+    // Monte Carlo's share, as finish() reports it) under the guard, is replaced by the solve without it (main's solve). In
+    // the computer's and phone's final pass (solves merged from the workers) it gets input.turnRedoMs.
+    let acShown = null;
+    function acShownCheck() {
+      const AC = afterCallTreeOf(input);
+      if (!AC || !AC.shown || !(AC.guard > 0) || !solved || solved.kind !== 'turn' || !solved.ac || opps.length !== 1 || street !== 4) return;
+      const base = scenarios.find((s) => s.kind !== 'fold');
+      const share = base && base.showdowns ? base.shareSum / base.showdowns : 1;
+      if (share >= AC.guard) return;
+      const cfg = Object.assign(huTurnCfg(), { afterCall: null });
+      if (input.turnRedoMs > 0) { cfg.timeMs = input.turnRedoMs; if (!cfg.iterations) cfg.iterations = 20000; }
+      const ts = turnSolve(cfg);
+      if (ts) { solved = Object.assign(ts, { kind: 'turn' }); acShown = { share: Math.round(share * 1000) / 1000 }; }
     }
 
     // Advice from the river solve: its frequencies and EVs for hero's real hand.
@@ -8631,6 +8656,7 @@
         ...(rvUse ? { riverValue: rvUse } : {}),
         ...(rlnUse ? { riverLine: rlnUse } : {}),
         ...(rclUse ? { checkLine: rclUse } : {}),
+        ...(acShown ? { afterCallShown: acShown } : {}),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8672,7 +8698,7 @@
       target = 0;
     }
 
-    const solvedOut = () => (solved ? { kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) } : null);
+    const solvedOut = () => (solved ? Object.assign({ kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) }, solved.ac ? { ac: true } : {}) : null);
     return { step, result, partial, solvedOut, target, scenarios };
   }
 
@@ -8688,7 +8714,7 @@
       n++; its += g.iterations || 0;
     }
     acts.forEach((a) => { a.freq /= n; a.ev /= n; });
-    return { kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts };
+    return Object.assign({ kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts }, got.some((g) => g.ac) ? { ac: true } : {});
   }
 
   // Which solver will decide this spot (keep in step with createAnalysis): 'preflop', 'flop' and
