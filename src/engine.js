@@ -4448,13 +4448,41 @@
   // `shown` (heads-up; false = off): the same guard on the equity the advice shows (the Monte Carlo's share). Where the
   // solve used AFTER_CALL_TREE and that share is under `guard`, the turn is solved again without it (main's solve). The
   // two equities differ by sampling noise, so with the first guard alone a bet could still be advised at a shown equity a
-  // hair under the guard (2 of 3,106 fresh oracle decisions, at 0.444 and 0.4498). `mw` false: heads-up only (the logs and
+  // hair under the guard (2 of 3,106 fresh oracle decisions, at 0.444 and 0.4498); `shownGuard` sets that check's own
+  // level (tests; it is `guard` when unset). `mw` false: heads-up only (the logs and
   // the oracle it was judged on are heads-up).
-  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0, shown: false, mw: true };
+  // `own` (null = off; { tau, max }): per player, heads-up. A log-odds offset u on both odds from the player's own chances
+  // (tally.acRiv: their first river action with nothing to call after only calling hero's turn bet; { s 'l' / 'k', p the
+  // read's P(bet) then, y 1 bet }), scored against the group's odds on the read's P(bet), normal prior sd tau, the newest
+  // `max`. Logs to 11 Dec: nobody had more than 15 such chances, and a per-player offset scored no better than the group's
+  // odds out of sample (sd 0.3 / 0.5 / 1: -0.1 / -0.3 / -1.5 nats over 101 leads), so the prior is tight and the group's
+  // odds are each player's starting point.
+  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0, shown: false, mw: true, own: null };
   function afterCallTreeOf(input) {
     const v = input.afterCallTree;
     if (!v) return null;
     return Object.assign({}, AFTER_CALL_TREE, typeof v === 'object' ? v : {});
+  }
+  // AFTER_CALL_TREE.own: the player's offset { u, n } from their tally.acRiv entries.
+  function afterCallOwn(AC, list) {
+    const own = AC && AC.own;
+    if (!own || !Array.isArray(list) || !list.length) return { u: 0, n: 0 };
+    const tau = own.tau > 0 ? own.tau : 0.3, prec = 1 / (tau * tau);
+    const obs = [];
+    for (const e of list.slice(-(own.max > 0 ? own.max : 60))) {
+      if (!e || (e.s !== 'l' && e.s !== 'k') || !(e.p > 0 && e.p < 1)) continue;
+      const odds = e.s === 'k' ? AC.stab : AC.lead;
+      if (!(odds > 0)) continue;
+      obs.push({ z: Math.log(e.p / (1 - e.p)) + Math.log(odds), y: e.y ? 1 : 0 });
+    }
+    if (!obs.length) return { u: 0, n: 0 };
+    let u = 0;
+    for (let it = 0; it < 12; it++) {
+      let g = -u * prec, h = -prec;
+      for (const o of obs) { const q = 1 / (1 + Math.exp(-(o.z + u))); g += o.y - q; h -= q * (1 - q); }
+      u = clamp(u - g / h, -1.5, 1.5);
+    }
+    return { u, n: obs.length };
   }
   function turnRaiseOf(input) { const v = input.turnRaise; if (v == null || v === false) return null; if (typeof v === 'number') return Object.assign({}, TURN_RAISE, { mul: v }); return Object.assign({}, TURN_RAISE, typeof v === 'object' ? v : {}); }
   const TURN_LINES = { on: false, line: true, lineTurn: true, retilt: true, tiltAhead: true, respDraw: 2 };
@@ -8146,10 +8174,21 @@
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
         turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
-        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse, afterCall: afterCallTreeOf(input),
+        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse, afterCall: acHU(oi),
         oppAggLine: ['flop', 'turn'].some((x) => /bet|raise/.test((o.actions && o.actions[x]) || '')),
       };
     };
+    // AFTER_CALL_TREE heads-up, with the player's own offset (AFTER_CALL_TREE.own; acOwnUse for the result).
+    let acOwnUse = null;
+    function acHU(oi) {
+      const AC = afterCallTreeOf(input);
+      if (!AC || !AC.own) return AC;
+      const own = afterCallOwn(AC, oi && oi.tally && oi.tally.acRiv);
+      acOwnUse = { u: Math.round(own.u * 1000) / 1000, n: own.n };
+      if (!own.n) return AC;
+      const m = Math.exp(own.u);
+      return Object.assign({}, AC, { lead: AC.lead * m, stab: AC.stab * m });
+    }
     if (!solved && street === 4 && opps.length === 1 && input.turnSolver === true && stack > 0) {
       const ts = turnSolve(huTurnCfg());
       if (ts) { solved = Object.assign(ts, { kind: 'turn' }); target = Math.min(target, 6000); }
@@ -8556,10 +8595,12 @@
     let acShown = null;
     function acShownCheck() {
       const AC = afterCallTreeOf(input);
+      // The player's offset for the result where the workers did the solve (the computer's and phone's final pass).
+      if (AC && AC.own && !acOwnUse && solved && solved.kind === 'turn' && opps.length === 1 && street === 4) acHU(input.opponents[0]);
       if (!AC || !AC.shown || !(AC.guard > 0) || !solved || solved.kind !== 'turn' || !solved.ac || opps.length !== 1 || street !== 4) return;
       const base = scenarios.find((s) => s.kind !== 'fold');
       const share = base && base.showdowns ? base.shareSum / base.showdowns : 1;
-      if (share >= AC.guard) return;
+      if (share >= (AC.shownGuard != null ? AC.shownGuard : AC.guard)) return;
       const cfg = Object.assign(huTurnCfg(), { afterCall: null });
       if (input.turnRedoMs > 0) { cfg.timeMs = input.turnRedoMs; if (!cfg.iterations) cfg.iterations = 20000; }
       const ts = turnSolve(cfg);
@@ -8657,6 +8698,7 @@
         ...(rlnUse ? { riverLine: rlnUse } : {}),
         ...(rclUse ? { checkLine: rclUse } : {}),
         ...(acShown ? { afterCallShown: acShown } : {}),
+        ...(acOwnUse ? { afterCallOwn: acOwnUse } : {}),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8807,7 +8849,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

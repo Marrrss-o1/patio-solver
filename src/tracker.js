@@ -38,6 +38,7 @@
   const MAX_RV_BETS = 240;
   const MAX_RV_ANS = 60;
   const MAX_TN_ANS = 120;
+  const MAX_AC_RIV = 60;
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -47,7 +48,7 @@
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -136,6 +137,10 @@
       // the turn to hero, eq: hero's showdown share against their range from the advice for that bet (null without one),
       // t: time }. Newest MAX_TN_ANS.
       tnAns: [],
+      // Their first river action with nothing to call heads-up, after only calling hero's turn bet (no bet or raise of
+      // theirs on the flop or turn; v1.8.74, AFTER_CALL_TREE's per-player offset): { s: 'l' they act first (a lead) / 'k'
+      // after hero's river check, p: the read's P(bet) then, y: 1 bet, t: time }. Newest MAX_AC_RIV.
+      acRiv: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -165,7 +170,7 @@
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -227,6 +232,10 @@
     for (const t of list) for (const a of t.tnAns || []) ta.push(a);
     ta.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.tnAns = ta.slice(-MAX_TN_ANS);
+    const ar = [];
+    for (const t of list) for (const a of t.acRiv || []) ar.push(a);
+    ar.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+    out.acRiv = ar.slice(-MAX_AC_RIV);
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -946,6 +955,13 @@
           const rd = this.scorePrediction(r.tally, Object.assign(d, { pos: this.posGroup(p.id) }), this.readTally(p.auth));
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
+          // Their first river action heads-up after only calling hero's turn bet (tally.acRiv, AFTER_CALL_TREE's per-player
+          // offset): a lead, or a bet or check after hero's river check.
+          if (d.kind === 'open' && rd && street === 5 && !multiway) {
+            const me = h.players[this.heroId()];
+            const s = me && !me.folded && me.id !== p.id && p.seq.river.length === 1 ? PatioTracker.afterCallRole(p.seq, me.seq) : null;
+            if (s) PatioTracker.addAcRiv(r.tally, rd, s, kind === 'bet', this.now());
+          }
         }
         // A chance to bet after hero checked to them with only the two of them left (tally.chkTo, Mark mode's part 2).
         if (!(facing > 0) && (kind === 'check' || kind === 'bet') && !multiway) {
@@ -1823,6 +1839,49 @@
       return n;
     }
 
+    // AFTER_CALL_TREE's chances from hands stored before v1.8.74 (tally.acRiv), oldest first, each with the current read's
+    // P(bet) (as tagBetRecent). Needs the predictor. Meant to run once, before any hand of this version. Returns how many
+    // were added.
+    tagAcRiv(entries) {
+      if (!this.predictor) return 0;
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      const reads = {};
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        const folded = new Set(), seqs = {}, ids = {};
+        const seqOf = (name) => seqs[name] || (seqs[name] = { flop: [], turn: [], river: [] });
+        const heroName = (e.players.find((q) => q && q.hero) || {}).name;
+        log.forEach((x, i) => {
+          if (x.st === 'river' && !x.hero && !(x.facing > 0) && (x.act === 'check' || x.act === 'bet') && heroName != null && !folded.has(heroName)
+            && !seqOf(x.who).river.length && e.players.filter((q) => q && !folded.has(q.name)).length === 2) {
+            const sr = PatioTracker.afterCallRole(Object.assign({}, seqOf(x.who), { river: [x.act] }), seqOf(heroName));
+            const id = sr ? (ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw))) : null;
+            const r = id && this.db.players[id];
+            if (r) {
+              try {
+                const key = (this.canon ? this.canon(id) : id) + '|5';
+                const rd = reads[key] || (reads[key] = this.predictor(this.readTally(id) || r.tally || blankTally(), { kind: 'open', n: 5, out: x.act, cbet: false, mw: false })[0]);
+                PatioTracker.addAcRiv(r.tally || (r.tally = blankTally()), rd, sr, x.act === 'bet', (e.t || 0) + i);
+                n++;
+              } catch (err) { /* optional */ }
+            }
+          }
+          if (x.st === 'flop' || x.st === 'turn' || x.st === 'river') seqOf(x.who)[x.st].push(x.act);
+          if (x.act === 'fold') folded.add(x.who);
+        });
+      }
+      return n;
+    }
+
     // More tendencies, counted before this action updates the hand state:
     // limps, fold to 3-bet, donk bets, check-raises, and how long they take for each kind of action.
     extraStats(p, t, kind, facing, key) {
@@ -2201,6 +2260,26 @@
       if (t.chkTo.length > MAX_CHK_TO) t.chkTo.splice(0, t.chkTo.length - MAX_CHK_TO);
     }
 
+    // AFTER_CALL_TREE's chance (tally.acRiv): the player's and hero's street actions (seq: { flop, turn, river } of action
+    // kinds; the player's river action is their first). 'l' when the player acts first on the river, 'k' after hero's river
+    // check; null unless hero bet the turn, the player called it and never bet or raised on the flop or turn.
+    static afterCallRole(seq, heroSeq) {
+      const aggr = (k) => k !== 'check' && k !== 'call' && k !== 'fold';
+      const f = (seq && seq.flop) || [], tn = (seq && seq.turn) || [], ht = (heroSeq && heroSeq.turn) || [], hr = (heroSeq && heroSeq.river) || [];
+      if (f.some(aggr) || tn.some(aggr) || tn[tn.length - 1] !== 'call' || !ht.includes('bet') || ht.some((k) => k !== 'bet' && k !== 'check')) return null;
+      if (!hr.length) return 'l';
+      return hr.length === 1 && hr[0] === 'check' ? 'k' : null;
+    }
+    // A chance of AFTER_CALL_TREE's (tally.acRiv): which one ('l' / 'k'), the read's probabilities `rd` ({ check, bet }),
+    // whether they bet, and when.
+    static addAcRiv(t, rd, s, bet, time) {
+      const sum = Math.max(0, rd.check || 0) + Math.max(0, rd.bet || 0);
+      if (!(sum > 0)) return;
+      if (!t.acRiv) t.acRiv = [];
+      t.acRiv.push({ s, p: Math.round((Math.max(0, rd.bet || 0) / sum) * 10000) / 10000, y: bet ? 1 : 0, t: time || 0 });
+      if (t.acRiv.length > MAX_AC_RIV) t.acRiv.splice(0, t.acRiv.length - MAX_AC_RIV);
+    }
+
     static addBetRecent(t, rd, bet, time) {
       const s = Math.max(0, rd.check || 0) + Math.max(0, rd.bet || 0);
       if (!(s > 0)) return;
@@ -2415,7 +2494,7 @@
   // hand from the first one that differs on goes back to where it stood before it, and the hands from there that stay
   // in are replayed. Every count shrinks by the same factor each hand (DECAY) and what a hand adds to it depends only on
   // its events, so a count then = (count now - what those hands added, replayed from zero) / the shrink they applied,
-  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, chkTo, rvBets, rvAns, tnAns; newest kept) lose the entries those hands added at
+  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, chkTo, rvBets, rvAns, tnAns, acRiv; newest kept) lose the entries those hands added at
   // their end, and get back the older ones they pushed out of a full list from the stored hands before. The read's own
   // accuracy (pred.read / pred.pop) is what the read predicted at the time, so it is matched by replaying the same hands
   // from the state then with the reads as they were, until the replay ends where the reads are now.
@@ -2430,7 +2509,7 @@
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo', 'rvBets', 'rvAns', 'tnAns'];
+    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo', 'rvBets', 'rvAns', 'tnAns', 'acRiv'];
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -2489,7 +2568,7 @@
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS };
+    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV };
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;

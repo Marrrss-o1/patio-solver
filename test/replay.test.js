@@ -4110,6 +4110,124 @@ test('tnAns: the tracker keeps each player\'s first answers to hero\'s heads-up 
   assert.deepStrictEqual(t3.readTally('a').tnAns.map((x) => x.t), [1, 3, 5]);
 });
 
+test('acRiv: the tracker keeps each player\'s river leads and stabs after only calling hero\'s turn bet, the same from stored hands', () => {
+  // Random two- and three-handed hands through one tracker; the list against the hand log read on its own.
+  const r = F.rng32(20261213);
+  const live = new T({ players: {} });
+  live.predictor = E.makePredictor(() => 'typical', () => live.poolTally());
+  const villain = { fold: 0.1, call: 0.97, check: 0.8 };
+  const styles = { H: { fold: 0.03, call: 0.97, check: 0.4 }, A1: villain, A2: villain, A3: villain };
+  // The page keeps 150 hands (db.history); every entry is kept here as it comes, so the check covers every hand.
+  const all = [], kept = new Set();
+  for (let h = 0; h < 1500; h++) {
+    const hand = F.randomHand(r, { players: h % 4 ? 2 : 3, styles });
+    for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap);
+    for (const e of live.db.history || []) if (!kept.has(e)) { kept.add(e); all.push(e); }
+  }
+  const want = {};
+  for (const e of all) {
+    const out = new Set(), seq = {};
+    const S = (n) => seq[n] || (seq[n] = { flop: [], turn: [], river: [] });
+    const hero = e.players.find((q) => q.hero).name;
+    for (const x of e.log) {
+      if (!x.act || x.act === 'sb' || x.act === 'bb') continue;
+      if (x.st === 'river' && !x.hero && !(x.facing > 0) && !S(x.who).river.length && !out.has(hero) && e.players.filter((q) => !out.has(q.name)).length === 2) {
+        const me = S(x.who), hs = S(hero);
+        const quiet = !me.flop.concat(me.turn).some((k) => k === 'bet' || k === 'raise');
+        if (quiet && me.turn[me.turn.length - 1] === 'call' && hs.turn.join() === 'bet' && (hs.river.length === 0 || hs.river.join() === 'check')) {
+          (want[x.who] || (want[x.who] = [])).push([hs.river.length ? 'k' : 'l', x.act === 'bet' ? 1 : 0]);
+        }
+      }
+      if (x.st === 'flop' || x.st === 'turn' || x.st === 'river') S(x.who)[x.st].push(x.act);
+      if (x.act === 'fold') out.add(x.who);
+    }
+  }
+  const row = (a) => [a.s, a.y];
+  const got = {};
+  for (const rec of Object.values(live.db.players)) if ((rec.tally.acRiv || []).length) got[rec.name] = rec.tally.acRiv.map(row);
+  const total = Object.values(want).reduce((a, l) => a + l.length, 0);
+  assert.ok(total >= 30, 'enough chances: ' + total);
+  for (const s of ['l', 'k']) for (const y of [0, 1]) assert.ok(Object.values(want).some((l) => l.some((a) => a[0] === s && a[1] === y)), 'chances ' + s + y);
+  const newest = (o) => Object.fromEntries(Object.entries(o).map(([k, l]) => [k, l.slice(-60)]));
+  assert.deepStrictEqual(got, newest(want));
+  for (const rec of Object.values(live.db.players)) for (const a of rec.tally.acRiv || []) assert.ok(a.p > 0 && a.p < 1 && a.t > 0, JSON.stringify(a));
+  // Stored hands give the same lists (tagAcRiv), for reads saved before this version; the panels run it once (db.acTagged).
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  t2.predictor = E.makePredictor(() => 'typical', () => t2.poolTally());
+  for (const rec of Object.values(t2.db.players)) rec.tally.acRiv = [];
+  assert.strictEqual(t2.tagAcRiv(all), total);
+  for (const [id, rec] of Object.entries(live.db.players)) assert.deepStrictEqual(t2.db.players[id].tally.acRiv.map(row), (rec.tally.acRiv || []).map(row), rec.name);
+  assert.strictEqual(new T({ players: {} }).tagAcRiv(live.db.history), 0, 'no predictor, nothing');
+  // Out of decay, part of a blank tally, capped, and merged over linked ids in time order.
+  const tl = T.blankTally();
+  assert.deepStrictEqual(tl.acRiv, []);
+  assert.deepStrictEqual(T.upgradeTally({ bet: 1 }).acRiv, []);
+  const cap = { acRiv: [] };
+  for (let i = 0; i < 70; i++) T.addAcRiv(cap, { check: 2, bet: 1 }, i % 2 ? 'k' : 'l', i % 3 === 0, i + 1);
+  assert.strictEqual(cap.acRiv.length, 60);
+  assert.deepStrictEqual(cap.acRiv[0], { s: 'l', p: 0.3333, y: 0, t: 11 });
+  const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { acRiv: [{ s: 'l', y: 0, t: 1 }, { s: 'k', y: 1, t: 5 }] }) },
+    b: { name: 'X2', tally: Object.assign({}, tl, { acRiv: [{ s: 'l', y: 1, t: 3 }] }) } } };
+  const t3 = new T(db);
+  t3.link('a', 'b');
+  assert.deepStrictEqual(t3.readTally('a').acRiv.map((x) => x.t), [1, 3, 5]);
+  // The roles: hero bet the turn and the player only called; 'l' before hero's river action, 'k' after his check.
+  const role = (f, tn, ht, hr) => T.afterCallRole({ flop: f, turn: tn, river: ['check'] }, { turn: ht, river: hr });
+  assert.strictEqual(role(['check'], ['call'], ['bet'], []), 'l');
+  assert.strictEqual(role(['call'], ['check', 'call'], ['bet'], ['check']), 'k');
+  assert.strictEqual(role(['bet'], ['call'], ['bet'], []), null, 'bet the flop');
+  assert.strictEqual(role(['check'], ['raise', 'call'], ['bet'], []), null, 'raised the turn');
+  assert.strictEqual(role(['check'], ['check'], ['check'], []), null, 'checked through');
+  assert.strictEqual(role(['check'], ['call'], ['bet'], ['bet']), null, 'facing hero\'s river bet');
+});
+
+test('AFTER_CALL_TREE: the shown-equity check solves again without it, the per-player offset follows the player\'s own chances', () => {
+  const spot = (extra) => turnSpot('Ah Kd', Object.assign({ turnSolver: true, turnIterations: 12, toCall: 0, inPosition: false,
+    opponents: [{ name: 'V', tally: {}, actions: { pre: 'call', flop: 'call', turn: '' } }], heroActions: { pre: 'raise', flop: 'bet' } }, extra));
+  const evs = (res) => res.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const main = E.analyzeSync(spot({}));
+  const ac = E.analyzeSync(spot({ afterCallTree: { guard: 0.01 } }));
+  assert.strictEqual(ac.solver.kind, 'turn');
+  assert.notDeepStrictEqual(evs(ac), evs(main), 'the after-call tree moves the EVs here');
+  // Shown equity under the check's level: main's solve, bit for bit; over it: the after-call solve.
+  const redo = E.analyzeSync(spot({ afterCallTree: { guard: 0.01, shown: true, shownGuard: 0.999 } }));
+  assert.deepStrictEqual(evs(redo), evs(main));
+  assert.ok(redo.afterCallShown && redo.afterCallShown.share > 0 && redo.afterCallShown.share < 0.999);
+  const kept = E.analyzeSync(spot({ afterCallTree: { guard: 0.01, shown: true, shownGuard: 0 } }));
+  assert.deepStrictEqual(evs(kept), evs(ac));
+  assert.strictEqual(kept.afterCallShown, undefined);
+  // The final pass of the workers' solves does the same, with turnRedoMs.
+  const parts = [1, 2].map((seed) => E.analyzeSync(spot({ afterCallTree: { guard: 0.01 }, seed, partial: true })));
+  assert.ok(parts.every((p) => p.solved && p.solved.ac === true));
+  const fin = E.analyzeSync(spot({ afterCallTree: { guard: 0.01, shown: true, shownGuard: 0.999 }, turnRedoMs: 2000,
+    merge: parts.map((p) => p.partial), solvedMerge: parts.map((p) => p.solved) }));
+  assert.ok(fin.afterCallShown, 'solved again in the final pass');
+  assert.strictEqual(fin.solver.runs, 1);
+  // Off, and with every new part unset, the results carry nothing new.
+  assert.strictEqual(main.afterCallShown, undefined);
+  assert.strictEqual(main.afterCallOwn, undefined);
+  assert.strictEqual(E.analyzeSync(spot({})).solver.kind, 'turn');
+  const offParts = E.analyzeSync(spot({ partial: true }));
+  assert.strictEqual(offParts.solved.ac, undefined);
+  // Per player: no chances, no offset (the group's odds); a player who led every time moves both odds up, one who
+  // never did down, shrunk by the prior.
+  const AC = E.afterCallTreeOf({ afterCallTree: { own: { tau: 0.3 } } });
+  assert.deepStrictEqual(E.afterCallOwn(AC, []), { u: 0, n: 0 });
+  assert.deepStrictEqual(E.afterCallOwn(E.afterCallTreeOf({ afterCallTree: true }), [{ s: 'l', p: 0.4, y: 1 }]), { u: 0, n: 0 }, 'own off');
+  const all = (y, n) => Array.from({ length: n }, (_, i) => ({ s: i % 2 ? 'k' : 'l', p: 0.45, y, t: i }));
+  const up = E.afterCallOwn(AC, all(1, 20)), down = E.afterCallOwn(AC, all(0, 20)), few = E.afterCallOwn(AC, all(1, 4));
+  assert.ok(up.u > 0.3 && up.u < 1.5 && up.n === 20, JSON.stringify(up));
+  assert.ok(down.u < 0 && down.u > -1.5, JSON.stringify(down));
+  assert.ok(few.u > 0 && few.u < up.u, 'fewer chances move it less');
+  const withOwn = (list) => E.analyzeSync(spot({ afterCallTree: { guard: 0.01, own: { tau: 0.3 } }, opponents: [{ name: 'V', tally: { acRiv: list }, actions: { pre: 'call', flop: 'call', turn: '' } }] }));
+  const none = withOwn([]);
+  assert.deepStrictEqual(evs(none), evs(ac), 'no chances: the group\'s odds');
+  assert.deepStrictEqual(none.afterCallOwn, { u: 0, n: 0 });
+  const leader = withOwn(all(1, 30));
+  assert.ok(leader.afterCallOwn.u > 0 && leader.afterCallOwn.n === 30);
+  assert.notDeepStrictEqual(evs(leader), evs(ac));
+});
+
 test('RIVER_LINE: answers to hero\'s heads-up river value bets follow a line in hand strength by the bet in big blinds; behind the range nothing changes', () => {
   // riverValue's spot (bets of 6.5 / 13 / 20bb).
   const spot = (hero, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,

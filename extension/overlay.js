@@ -982,7 +982,8 @@
     // The bet in big blinds on stored first answers to hero's multiway bets (tally.mwFolds `b`, v1.8.64) and the small
     // blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored before: once.
     // First answers to hero's heads-up river bets (tally.rvAns, v1.8.69) and turn bets (tally.tnAns, v1.8.73): once.
-    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged) {
+    // River leads and stabs after only calling hero's turn bet (tally.acRiv, v1.8.74, AFTER_CALL_TREE): once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;
         if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
@@ -998,6 +999,7 @@
         if (!t.db.sbTagged) { t.tagSbPlay(hands); t.db.sbTagged = 1; }
         if (!t.db.raTagged) { t.tagRvAns(hands); t.db.raTagged = 1; }
         if (!t.db.tnTagged) { t.tagTnAns(hands); t.db.tnTagged = 1; }
+        if (!t.db.acTagged) { t.tagAcRiv(hands); t.db.acTagged = 1; }
         saveDb();
       });
     }
