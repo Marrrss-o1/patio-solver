@@ -6732,7 +6732,8 @@
   // EQ_FOLD (off: input.eqFold: a number b turns it on, an object replaces fields): after the flop, heads-up, the
   // opponent's fold to hero's bets moves by b x (hero's showdown share - 0.5) in log-odds. The share is a quick Monte
   // Carlo (EQ_FOLD.iters, fixed seed, no solvers) unless input.eqFoldEq gives it.
-  const EQ_FOLD = { b: 0.75, iters: 3000, streets: [3, 4, 5] };
+  // side: 'both' (b x (share - at)), 'weak' (only lower folds, share under at) or 'strong' (only higher folds).
+  const EQ_FOLD = { b: 0.75, iters: 3000, streets: [3, 4, 5], side: 'both', at: 0.5 };
   function eqFoldOf(input) {
     const v = input.eqFold;
     if (v == null || v === false) return null;
@@ -6942,7 +6943,7 @@
         if (betaMw && c > 0) stats.commitOdds = Math.exp(betaMw * c);
         if (beta && c > 0 && statsHU) statsHU.commitOdds = Math.exp(beta * c);
       }
-      { const EQF = eqFoldOf(input); if (EQF && !ctx.multiway && input.eqFoldEq != null && EQF.streets.includes(street)) stats.eqFoldOdds = Math.exp(EQF.b * (+input.eqFoldEq - 0.5)); }
+      { const EQF = eqFoldOf(input); if (EQF && !ctx.multiway && input.eqFoldEq != null && EQF.streets.includes(street)) { const z = +input.eqFoldEq - (EQF.at != null ? EQF.at : 0.5); stats.eqFoldOdds = Math.exp(EQF.b * (EQF.side === 'weak' ? Math.min(0, z) : EQF.side === 'strong' ? Math.max(0, z) : z)); } }
       if (input.bigBetMedium === false) { stats.bigBetMedium = null; if (statsHU) statsHU.bigBetMedium = null; }
       // input.afterCall: false turns READ_PRIORS.home.afterCall off, an object replaces it (simulator).
       if (input.afterCall != null) {
