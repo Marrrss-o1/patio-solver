@@ -34,6 +34,7 @@ function slim(r) {
         vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
         betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
         pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+        raiseMixOwn: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,
       },
       topClasses: o.grid.topClasses.slice(0, 8).map((c) => c.name),
       heroVs: o.heroVs, foldToBest: o.foldToBest, summary: o.summary || '', bluffChance: o.bluffChance,

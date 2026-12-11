@@ -127,4 +127,69 @@ for (const n of [2, 4]) {
   let threw = false; try { solverAgent({ budget: 'nope' }); } catch (e) { threw = true; }
   ok(threw, 'unknown budget accepted');
 }
+// 7. The same-reads A/B (--fork): a version against itself is the same to the chip with no hand replayed; against a
+//    different version, hands B plays as A did keep A's result exactly, and every copy of B's agent decides as B did
+//    (--fork-check); the classic run's A is the same A; and it refuses what it can't pair.
+{
+  const { blockKey } = require('./run.js');
+  const base = { hands: '6', players: '3', bots: 'typical', block: '6', warm: '30', iters: '300', 'river-iters': '30', seed: '5', diag: true, quiet: true };
+  const same = playBlock(buildConfig(Object.assign({ 'fork-check': true, 'b-opts': '{}' }, base)), 0);
+  ok(same.fork.hands === 18 && same.fork.forked === 0, 'a version against itself replayed a hand');
+  ok(same.fork.checked > 0 && same.fork.bad === 0, 'a copy of the agent decided differently: ' + JSON.stringify(same.fork.badAt));
+  ok(same.deals.every((x) => JSON.stringify(x.A) === JSON.stringify(x.B)), 'a version against itself differs');
+  const bOpts = '{"preflopSolver":false}';
+  const fk = playBlock(buildConfig(Object.assign({ 'fork-check': true, 'b-opts': bOpts }, base)), 0);
+  ok(fk.fork.forked > 0 && fk.fork.forked < fk.fork.hands, 'expected some hands to fork, not ' + fk.fork.forked + ' of ' + fk.fork.hands);
+  ok(fk.fork.bad === 0, 'a copy of the agent decided differently: ' + JSON.stringify(fk.fork.badAt));
+  let kept = 0, moved = 0;
+  for (const x of fk.deals) x.A.rots.forEach((a, i) => {
+    const b = x.B.rots[i], sameRows = JSON.stringify(a[4].map((r) => r.slice(2, 4))) === JSON.stringify(b[4].map((r) => r.slice(2, 4)));
+    if (sameRows) { kept++; ok(a[2] === b[2] && a[3] === b[3], 'a hand B played as A did has another result'); } else moved++;
+  });
+  ok(kept > 0 && moved > 0, 'no hands kept or none replayed');
+  const classic = playBlock(buildConfig(Object.assign({ 'b-opts': bOpts }, base)), 0);
+  ok(JSON.stringify(classic.deals.map((x) => x.A)) === JSON.stringify(fk.deals.map((x) => x.A)), "--fork changed A's play");
+  ok(blockKey(buildConfig(Object.assign({ fork: true, 'b-opts': bOpts }, base))) !== blockKey(buildConfig(Object.assign({ 'b-opts': bOpts }, base))), '--fork not in the block key');
+  let threw = false; try { playBlock(buildConfig(Object.assign({ fork: true, 'b-agent': 'baseline' }, base)), 0); } catch (e) { threw = true; }
+  ok(threw, '--fork accepted a hero that is not the solver');
+  // --fork-rollouts: the hands as dealt are the plain run's (d0 is its B - A), the same hands fork, and a hand that did
+  // not fork keeps A's result.
+  const ro = playBlock(buildConfig(Object.assign({ 'fork-rollouts': '3', 'b-opts': bOpts }, base)), 0);
+  ok(ro.fork.forked === fk.fork.forked && ro.fork.rolled > 0, 'rollouts changed which hands fork');
+  ro.deals.forEach((x, i) => {
+    const y = fk.deals[i];
+    ok(Math.abs(x.d0 - (y.B.adj - y.A.adj)) < 0.0021, 'rollouts changed the hands as dealt');
+    x.A.rots.forEach((a, j) => { if (JSON.stringify(y.A.rots[j][4].map((r) => r.slice(2, 4))) === JSON.stringify(y.B.rots[j][4].map((r) => r.slice(2, 4)))) ok(a[2] === x.B.rots[j][2] && a[2] === y.A.rots[j][2], 'rollouts touched a hand that did not fork'); });
+  });
+  console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out`);
+}
+// 8. The option map (--oracle): the solver's play is the plain run's to the chip; every replay is proved (--oracle-check:
+//    the pick replayed on the hand as dealt is A's hand, a fold and a river option that ends the betting are worth the
+//    same in every future); the rows are the same with and without the proof; each row has its pick among 2+ options
+//    with one value per future, and its fold when there is a bet to call; and it refuses a second variant.
+{
+  const { blockKey } = require('./run.js');
+  const base = { hands: '6', players: '3', bots: 'typical', block: '6', warm: '30', iters: '300', 'river-iters': '30', seed: '5', diag: true, quiet: true };
+  const rates = 'pre=0.3,flop=1,turn=1,river=1';
+  const plain = playBlock(buildConfig(Object.assign({}, base)), 0);
+  const or = playBlock(buildConfig(Object.assign({ oracle: rates, 'oracle-rollouts': '3' }, base)), 0);
+  const orc = playBlock(buildConfig(Object.assign({ oracle: rates, 'oracle-rollouts': '3', 'oracle-check': true }, base)), 0);
+  ok(JSON.stringify(or.deals) === JSON.stringify(plain.deals), "--oracle changed the solver's play");
+  ok(orc.oracle.check.checked > 0 && orc.oracle.check.bad === 0, 'an option-map replay was not exact: ' + JSON.stringify(orc.oracle.check.badAt));
+  ok(JSON.stringify(or.oracle.rows) === JSON.stringify(orc.oracle.rows), 'the option map differs with the proof on');
+  ok(or.oracle.rows.length > 5 && or.oracle.hands === 18, 'expected option-map rows, got ' + or.oracle.rows.length);
+  for (const r of or.oracle.rows) {
+    ok(r.opts.length >= 2 && r.opts.length <= 6 && r.pick >= 0 && r.pick < r.opts.length, 'a row without its pick among 2-5 options (and the fold)');
+    ok(r.opts.length <= 5 || r.opts[5].kind === 'fold', 'a sixth option that is not the fold riding along');
+    ok(!(r.toCall > 0) || r.opts.some((o) => o.kind === 'fold'), 'a row facing a bet without its fold');
+    ok(r.opts.every((o) => o.v.length === 3 && o.v.every(Number.isFinite)), 'an option without a value per future');
+    const fold = r.opts.find((o) => o.kind === 'fold');
+    if (fold) ok(fold.v.every((x) => x === fold.v[0]), 'a fold worth different amounts in different futures');
+  }
+  ok(or.oracle.rows.some((r) => r.opts.some((o) => o.v.some((x) => x !== o.v[0]))), 'no option moved with its future');
+  ok(blockKey(buildConfig(Object.assign({ oracle: rates }, base))) !== blockKey(buildConfig(Object.assign({}, base))), '--oracle not in the block key');
+  let threw = false; try { playBlock(buildConfig(Object.assign({ oracle: rates, 'b-opts': '{}' }, base)), 0); } catch (e) { threw = true; }
+  ok(threw, '--oracle accepted two variants');
+  console.log(`option map check: ${or.oracle.rows.length} decisions of ${or.oracle.hands} hands, ${orc.oracle.check.checked} replays proved`);
+}
 console.log(`sim selftest: ${checks} checks passed (${path.basename(__filename)})`);

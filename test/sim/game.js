@@ -179,7 +179,7 @@ function normalizeWith(s, a) {
 
 // ---------- the hand ----------
 // cfg: { n, btn, hands, boardAll, stacks, sb, bb, seats, hero, emit(ev, data, snapFn), seed, aivat: { pending, pfSamples } | null,
-//        names, ids, log: true to build a hand-log entry,
+//        names, ids, log: true to build a hand-log entry, reseed: { at, seed } (the bots' draws from action `at` on),
 //        watchers: [{ seat, onEvent(ev, data, snapFn) }] for other seats with their own tracker (solver opponents):
 //        each gets the events as that seat's overlay would, with its own hole cards and itself as hero }
 function playHand(cfg) {
@@ -250,7 +250,7 @@ function playHand(cfg) {
     return {
       seat: i, n, hand: g.hands[i], board: g.board, street: g.board.length, bb, sb,
       pot: g.put.reduce((a, b) => a + b, 0), toCall: Math.max(0, g.cur - g.bet[i]), cur: g.cur, myBet: g.bet[i], stack: g.stack[i],
-      put: g.put[i], lastRaise: g.lastRaise, raises: g.raises, nLive: lv.length, nOpp: lv.length - 1, pos: pos[i], btn: g.btn,
+      put: g.put[i], lastRaise: g.lastRaise, raises: g.raises, nLive: lv.length, nOpp: lv.length - 1, liveSeats: lv, pos: pos[i], btn: g.btn,
       isBtn: i === g.btn, pfAgg: g.pfAgg, lastAgg: g.lastAgg, limpers: g.limpers, limped: g.limped[i], seq: g.seq[i], potAtStreet: g.potAtStreet,
       // How many live players act after this seat on this street (0 = last to act).
       behind: (() => { const order = seatOrderFrom(g.btn, n).filter((j) => !g.folded[j]); return order.length - 1 - order.indexOf(i); })(),
@@ -332,7 +332,10 @@ function playHand(cfg) {
           if (same) same.p += d.p; else outs.push(Object.assign(x, { p: d.p }));
         }
         let tot = 0; for (const o of outs) tot += o.p;
-        let u = keyed(cfg.seed, actor, g.nAct, 77) * tot, pick = outs[outs.length - 1];
+        // cfg.reseed { at, seed } (run.js --fork-rollouts): from action number `at` on, the bots draw from another seed,
+        // so a hand can be played again from a decision with the same past and another future.
+        const drawSeed = cfg.reseed && g.nAct >= cfg.reseed.at ? cfg.reseed.seed : cfg.seed;
+        let u = keyed(drawSeed, actor, g.nAct, 77) * tot, pick = outs[outs.length - 1];
         for (const o of outs) { u -= o.p; if (u < 0) { pick = o; break; } }
         na = pick;
         // The decision as the bot saw it (seq copied: it keeps growing) and what it did, for its range later on.
@@ -398,7 +401,7 @@ function playHand(cfg) {
     }
   }
   ev('game:game_ended', {});
-  const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [] };
+  const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [], acts: g.nAct };
   if (flopInfo) res.flop = Object.assign(flopInfo, { ca: corr.chance + corr.action, net: nets[hero] });
   if (log) {
     res.entry = {
