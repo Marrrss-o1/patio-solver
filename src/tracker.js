@@ -1100,6 +1100,7 @@
       }
       if (h.started) this.logHand();
       this.rescoreStale(this.rescoreLimit != null ? this.rescoreLimit : 6);
+      this.fillRaiseMl(this.rescoreLimit != null ? this.rescoreLimit : 6, Object.values(h.players).map((p) => p.auth));
       this.emit('handEnd', h);
       this.emit('save', this.db);
     }
@@ -1313,6 +1314,38 @@
             const fit = this.scorer(sh, others);
             if (fit) sh.fit = fit;
           } catch (e) { /* keep the old fit */ }
+        }
+      }
+      return done;
+    }
+
+    // Shows scored before v1.8.70 have no fit.ml (the shown raise's log-likelihood at each RAISE_MIX share, which the
+    // player's own shares are learned from). Up to `limit` of them a hand get it, scored like rescoreStale (the current
+    // read with the show itself left out); `first` lists the accounts to do first (the players dealt into this hand, so
+    // the reads in use fill in before the rest). Only fit.ml is added: the rest of the fit stays as it was scored, so
+    // nothing the advice reads today moves. A show the mix doesn't apply to (an all-in re-raise, a raise to 8bb+) gets
+    // none and is tried once (`mlTried`). Returns how many shows were scored.
+    fillRaiseMl(limit, first) {
+      if (!this.scorer || !(limit > 0)) return 0;
+      let done = 0;
+      const seen = new Set(), order = [];
+      const add = (id) => { if (id != null && this.db.players[id] && !seen.has(id)) { seen.add(id); order.push(id); } };
+      for (const a of first || []) for (const id of this.groupOf(a)) add(id);
+      for (const id of Object.keys(this.db.players)) add(id);
+      for (const id of order) {
+        const r = this.db.players[id];
+        for (const sh of (r.tally && r.tally.shows) || []) {
+          if (done >= limit) return done;
+          const pre = sh && sh.actions && sh.actions.pre;
+          if (!sh || sh.folded || !sh.fit || sh.fit.ml || sh.mlTried || (pre !== 'raise' && pre !== '3bet')) continue;
+          sh.mlTried = 1;
+          done++;
+          try {
+            const rt = this.readTally(id) || r.tally;
+            const others = Object.assign({}, rt, { shows: (rt.shows || []).filter((x) => x !== sh) });
+            const fit = this.scorer(sh, others);
+            if (fit && Array.isArray(fit.ml)) { sh.fit = Object.assign({}, sh.fit, { ml: fit.ml }); delete sh.mlTried; }
+          } catch (e) { /* keep the fit as it is */ }
         }
       }
       return done;
@@ -1933,6 +1966,9 @@
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
           pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          // v1.8.70: the player's own shares of raises (m) and first re-raises (rr) that come from everything they play
+          // (RAISE_MIX), with the showdown raises (n) and re-raises (nrr) they rest on.
+          rm: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,
           certainty: o.stats.certainty != null ? r2(o.stats.certainty) : undefined,
         }));
       }

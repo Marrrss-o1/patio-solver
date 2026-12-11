@@ -6928,6 +6928,15 @@
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
         }
       }
+      // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, worked out and reported
+      // whether it is on or off (stats.raiseMixOwn.on), so hand logs can keep checking them. input.raiseMix false skips it.
+      if (input.raiseMix !== false) {
+        const own = stats.raiseMix || raiseMixOwn(o.tally && o.tally.shows, RAISE_MIX);
+        if (own.n || own.nrr) {
+          stats.raiseMixOwn = { m: own.m, rr: own.rr, n: own.n, nrr: own.nrr, on: !!stats.raiseMix };
+          if (statsHU) statsHU.raiseMixOwn = stats.raiseMixOwn;
+        }
+      }
       if (input.flopBigRaise) { stats.flopBigRaise = true; if (statsHU) statsHU.flopBigRaise = true; }
       // input.reraiseLines: false reads a re-raise war after the flop as one raise again (before v1.8.10).
       if (input.reraiseLines === false) { stats.reraiseLines = false; if (statsHU) statsHU.reraiseLines = false; }

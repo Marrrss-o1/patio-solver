@@ -1978,7 +1978,9 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
   const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6, pred: { n: 40, read: 30, pop: 33 },
     vsRaise: [{ y: 'f', f: 0.8, n: 3, role: 'u', ck: 0, ag: 0, rr: 0 }], betRecent: [{ p: 0.4, y: 1, t: 1 }, { p: 0.4, y: 1, t: 2 }],
-    pfRecent: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 2, t: 2 }] };
+    pfRecent: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 2, t: 2 }],
+    // A shown raise at a showdown with its log-likelihood at each RAISE_MIX share (fit.ml), for the `rm` read.
+    shows: [{ cards: ['9c', '7c'], board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre: 'raise' }, sd: true, fit: { ml: [-1.2, -0.6, -0.3, -0.1, 0, 0.1] } }] };
   const r = E.analyzeSync({ hero: C('Qd Jc'), board: C('Qh 8h 3c 2s'), pot: 120, toCall: 30, stack: 200, bigBlind: 2, inPosition: true, mix: false,
     seed: 7, iterations: 4000, lookahead: false, turnSolver: false,
     opponents: [{ name: 'A', tally: T2, actions: { pre: 'call', flop: 'bet', turn: 'bet' }, committed: 60, stack: 200 }] });
@@ -1989,7 +1991,9 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
     return t.hand.advice[0].reads;
   };
   const full = reads(r);
-  for (const k of ['chTilt', 'vr', 'br', 'pr', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
+  for (const k of ['chTilt', 'vr', 'br', 'pr', 'rm', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
+  assert.deepStrictEqual(Object.keys(full[0].rm), ['m', 'rr', 'n', 'nrr', 'on']);
+  assert.ok(full[0].rm.n === 1 && full[0].rm.on === false, JSON.stringify(full[0].rm));
   assert.deepStrictEqual(reads(extSlim(r)), full, 'extension');
   assert.deepStrictEqual(reads(usSlim(r)), full, 'userscript');
 });
@@ -4623,6 +4627,54 @@ test('RAISE_MIX (off): a share of a player\'s raises and first re-raises is read
   assert.deepStrictEqual(evs(spot({ raiseMix: false })), evs(spot({})));
   assert.notDeepStrictEqual(evs(spot({ raiseMix: true })), evs(spot({})));
   assert.ok(spot({ raiseMix: true }).equity.share > spot({}).equity.share, 'hero\'s equity against a raiser read wider');
+  // The player's own shares are reported on or off (stats.raiseMixOwn, the hand log's `rm`) once they have showdown
+  // raises; input.raiseMix false skips them, and they change nothing while it is off.
+  assert.strictEqual(spot({}).opponents[0].stats.raiseMixOwn, undefined, 'no shown raises, nothing to report');
+  const withShows = Object.assign({}, tally, { shows: shown(['9c', '7c'], 8, true) });
+  const spot2 = (extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 14, toCall: 0, stack: 194, bigBlind: 2, inPosition: true, mix: false, seed: 3, iterations: 3000,
+    opponents: [{ name: 'V', tally: withShows, actions: { pre: 'raise', flop: 'check' }, sizes: { preTo: 3, preBehind: 97 }, position: 'late', pfAggressor: true, committed: 6, bet: 0, stack: 194 }] }, extra));
+  const rOff = spot2({}), rOn = spot2({ raiseMix: true }), rNo = spot2({ raiseMix: false });
+  assert.deepStrictEqual(rOff.opponents[0].stats.raiseMixOwn, { m: up.m, rr: E.RAISE_MIX.rr, n: 8, nrr: 0, on: false });
+  assert.deepStrictEqual(rOn.opponents[0].stats.raiseMixOwn, { m: up.m, rr: E.RAISE_MIX.rr, n: 8, nrr: 0, on: true });
+  assert.strictEqual(rNo.opponents[0].stats.raiseMixOwn, undefined);
+  assert.deepStrictEqual(evs(rOff), evs(rNo), 'reporting the shares changes no EV');
+});
+
+test('RAISE_MIX: shows scored before v1.8.70 get fit.ml a few a hand, the players at the table first; nothing else of the fit moves', () => {
+  const tally = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 40, pfRaise: 15, pf3betOpp: 30, pf3bet: 3 });
+  const show = (cards, pre, sizes) => ({ cards, board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre, flop: 'check', turn: 'check', river: 'check' }, sizes: sizes || { preTo: 3, preBehind: 100 }, position: 'late', pfAggressor: pre !== 'call', sd: true });
+  const old = (sh) => { const f = E.scoreShow(sh, tally, 'typical'); if (f) delete f.ml; sh.fit = f; return sh; };
+  const mk = (shows) => ({ name: 'P', tally: Object.assign(T.blankTally(), tally, { shows }) });
+  const db = { players: {
+    a: mk([old(show(['9c', '7c'], 'raise')), old(show(['Qh', 'Qc'], 'raise')), old(show(['7d', '6d'], 'call'))]),
+    b: mk([old(show(['Jc', 'Tc'], 'raise')), old(show(['Ah', 'Kh'], '3bet', { preTo: 40, preBehind: 0 })), old(show(['Th', 'Td'], '3bet', { preTo: 11, preBehind: 100 }))]),
+  } };
+  const before = JSON.parse(JSON.stringify(db));
+  const t = new T(db);
+  assert.strictEqual(t.fillRaiseMl(6, ['b']), 0, 'no scorer, nothing done');
+  t.scorer = (sh, tl) => E.scoreShow(sh, tl, 'typical');
+  assert.strictEqual(t.fillRaiseMl(0, ['b']), 0);
+  // One show a call: b (at the table) goes first.
+  assert.strictEqual(t.fillRaiseMl(1, ['b']), 1);
+  assert.ok(Array.isArray(db.players.b.tally.shows[0].fit.ml) && !db.players.a.tally.shows[0].fit.ml);
+  assert.strictEqual(t.fillRaiseMl(10, ['b']), 4);
+  assert.strictEqual(t.fillRaiseMl(10, ['b']), 0, 'each show is tried once');
+  const A = db.players.a.tally.shows, B = db.players.b.tally.shows;
+  for (const sh of [A[0], A[1], B[0], B[2]]) assert.strictEqual(sh.fit.ml.length, E.RAISE_MIXES.length);
+  assert.strictEqual(A[2].fit.ml, undefined, 'a call line has no share to fit');
+  assert.ok(B[1].fit.ml === undefined && B[1].mlTried === 1, 'an all-in re-raise is tried once and keeps no ml');
+  // Everything else of each fit is as it was scored.
+  for (const id of ['a', 'b']) db.players[id].tally.shows.forEach((sh, i) => {
+    const f = Object.assign({}, sh.fit); delete f.ml;
+    assert.deepStrictEqual(f, before.players[id].tally.shows[i].fit, id + i);
+  });
+  // The filled shares are what a fresh score gives (the show itself left out of the read), and the player's own share
+  // now moves with them.
+  const others = Object.assign({}, db.players.a.tally, { shows: A.filter((x) => x !== A[0]) });
+  assert.deepStrictEqual(A[0].fit.ml, E.scoreShow(A[0], others, 'typical').ml);
+  const own = E.computeStats(db.players.a.tally, 'typical', undefined, { raiseMix: true }).raiseMix;
+  assert.strictEqual(own.n, 2);
+  assert.strictEqual(E.computeStats(before.players.a.tally, 'typical', undefined, { raiseMix: true }).raiseMix.n, 0);
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
