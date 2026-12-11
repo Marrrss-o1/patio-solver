@@ -179,7 +179,7 @@ function normalizeWith(s, a) {
 
 // ---------- the hand ----------
 // cfg: { n, btn, hands, boardAll, stacks, sb, bb, seats, hero, emit(ev, data, snapFn), seed, aivat: { pending, pfSamples } | null,
-//        names, ids, log: true to build a hand-log entry,
+//        names, ids, log: true to build a hand-log entry, reseed: { at, seed } (the bots' draws from action `at` on),
 //        watchers: [{ seat, onEvent(ev, data, snapFn) }] for other seats with their own tracker (solver opponents):
 //        each gets the events as that seat's overlay would, with its own hole cards and itself as hero }
 function playHand(cfg) {
@@ -332,7 +332,10 @@ function playHand(cfg) {
           if (same) same.p += d.p; else outs.push(Object.assign(x, { p: d.p }));
         }
         let tot = 0; for (const o of outs) tot += o.p;
-        let u = keyed(cfg.seed, actor, g.nAct, 77) * tot, pick = outs[outs.length - 1];
+        // cfg.reseed { at, seed } (run.js --fork-rollouts): from action number `at` on, the bots draw from another seed,
+        // so a hand can be played again from a decision with the same past and another future.
+        const drawSeed = cfg.reseed && g.nAct >= cfg.reseed.at ? cfg.reseed.seed : cfg.seed;
+        let u = keyed(drawSeed, actor, g.nAct, 77) * tot, pick = outs[outs.length - 1];
         for (const o of outs) { u -= o.p; if (u < 0) { pick = o; break; } }
         na = pick;
         // The decision as the bot saw it (seq copied: it keeps growing) and what it did, for its range later on.

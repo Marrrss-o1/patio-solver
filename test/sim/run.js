@@ -30,6 +30,13 @@
 //   --b-agent X        agent for B (default: same as A)
 //   --a-bp FILES       blueprint files for A (comma list; --a-bp alone = none), --b-bp likewise; default: env BP
 //   Env PF=0, PFIT=n, TURN=1, TURNIT=n set solver options for both A and B (the old simulators' flags).
+//   --fork             the same-reads A/B (playBlockFork below; test/sim/README.md): A plays every hand, B's tracker
+//                      watches the same hands, and B replays a hand only from the first decision where its pick
+//                      differs. No read drift between the arms, so far less noise for the same compute; it leaves
+//                      out what B's own play would have taught it later. Two solver variants, no solver opponents.
+//   --fork-check       --fork, and every hand also proves the copy of B's agent that replays use (sum.fork.bad = 0)
+//   --fork-rollouts K  --fork, and each side of a forked hand is played K times from the fork (the hand as dealt and
+//                      K - 1 other futures: board cards to come and the bots' later draws), their average the hand's result
 // Noise
 //   --dup 1|0          duplicate: play every deal once per seat, with the cards and position rotating (default 1)
 //   --aivat MODE       call (default) | refund | best | off: value function for the luck correction
@@ -55,9 +62,9 @@ const fs = require('fs');
 const os = require('os');
 const { execSync } = require('child_process');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
-const { playHand, keyed, shuffled } = require('./game.js');
+const { playHand, keyed, shuffled, normalizeWith } = require('./game.js');
 const bots = require('./bots.js');
-const { solverAgent, envSolverOpts } = require('./agents.js');
+const { solverAgent, envSolverOpts, trackerData } = require('./agents.js');
 const { patchedSrc } = require('./knobs.js');
 const { makeSeatBot } = require('./exploiters.js');
 const E0 = require('../../src/engine.js');
@@ -151,6 +158,8 @@ function buildConfig(args) {
     tag: args.tag || null, quiet: !!args.quiet, variants, profiles: loadProfiles(args['bot-params'] ? JSON.parse(args['bot-params']) : null),
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
     mark: args.mark ? String(args.mark) : null,
+    // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
+    fork: !!(args.fork || args['fork-check'] || args['fork-rollouts']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
   };
 }
 
@@ -204,16 +213,48 @@ function lineup(cfg, block) {
   return Array.from({ length: k }, () => s);
 }
 
-function makeHero(variant, cfg) {
-  if (variant.agent === 'solver') return solverAgent({ src: variant.src, solver: variant.solver, iters: cfg.iters, riverIters: cfg.riverIters, budget: cfg.budget, blueprint: variant.bp });
+function makeHero(variant, cfg, more) {
+  if (variant.agent === 'solver') return solverAgent(Object.assign({ src: variant.src, solver: variant.solver, iters: cfg.iters, riverIters: cfg.riverIters, budget: cfg.budget, blueprint: variant.bp }, more || {}));
   if (variant.agent === 'baseline') return bots.baseline();
   const m = /^bot:(.+)$/.exec(variant.agent);
   if (m) return bots.makeBot(m[1], cfg.profiles);
   throw new Error('unknown agent ' + variant.agent);
 }
 
-// Plays one block of deals for every variant. Deterministic in (seed, block).
-function playBlock(cfg, block) {
+// A decision's --diag row: street, facing a bet, kind, chips (bb), solver; then (for TD checks of the EVs, audit thread 4 Nov)
+// the chosen action's EV, hero's chips in the pot before acting, the pot and the number of opponents (bb), hero's
+// equity, and, only where a Mark mode part shaped the advice, what it did (result.markMode.used); in side pots and where
+// the Monte Carlo river's made-hand floor applied, a flags object at index 11 (index 10 null when Mark mode didn't).
+function diagRow(cfg, vw, input, res) {
+  return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
+    Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
+    res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(res.markMode && res.markMode.used ? [res.markMode.used] : res.sidePot || res.mcRiverFloor ? [null] : [])
+    // Side pots (v1.8.66): { sp opponents all-in, able opponents who can act, mf 1 where the Monte Carlo river's made-hand
+    // floor was in use }, at index 11.
+    .concat(res.sidePot || res.mcRiverFloor ? [{ sp: res.sidePot ? res.sidePot.allin : 0, able: res.sidePot ? res.sidePot.able : vw.nOpp, mf: res.mcRiverFloor ? 1 : 0 }] : []);
+}
+// Env RIVERDUMP's line for a heads-up river decision facing a bet (null for any other decision).
+function riverRow(cfg, name, d, rot, dl, vw, input, res) {
+  if (!(vw.street === 5 && input.toCall > 0 && input.opponents.length === 1)) return null;
+  return { v: name, d, rot, input, best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev },
+    ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, freq: o.freq })), solver: res.solver ? res.solver.kind || 'river' : null,
+    eq: res.equity ? res.equity.share : null, hands: dl.hands, names: NAMES.slice(0, cfg.n) };
+}
+// Env TRUTHDUMP's line for a decision after the flop (null before it).
+function truthRow(cfg, name, d, rot, dl, vw, input, res) {
+  if (vw.street < 3) return null;
+  return { v: name, d, rot, st: vw.street, toCall: input.toCall, pot: input.pot, bb: cfg.bb, stack: input.stack, ip: input.inPosition,
+    opps: input.opponents.map((o) => ({ name: o.name, actions: o.actions, committed: o.committed, stack: o.stack })),
+    best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev }, solver: res.solver ? res.solver.kind : null,
+    rl: res.riverLine || null, cl: res.checkLine || null,
+    eq: res.equity ? res.equity.share : null, ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, foldP: o.foldP, ans: o.ans, ansRiver: o.ansRiver })),
+    sc: (res.scenarios || []).map((s) => ({ kind: s.kind, amount: s.amount, ev: s.ev, fold: s.foldPct, eqc: s.equityWhenCalled, rr: s.reraisedPct })),
+    hands: dl.hands, names: NAMES.slice(0, cfg.n), board: dl.boardAll.slice(0, vw.street), boardAll: dl.boardAll };
+}
+
+// A block's table before its first measured deal: the bots, every variant's hero (after the warm-up), the deals and
+// the stacks. heroOpts: extra options for the solver heroes; tick: called before every warm-up hand (--fork's clock).
+function blockSetup(cfg, block, heroOpts, tick) {
   const n = cfg.n, rots = cfg.dup ? n : 1;
   const specs = lineup(cfg, block);
   const isSolver = (s) => !!(cfg.solverBots && cfg.solverBots[s]);
@@ -225,7 +266,7 @@ function playBlock(cfg, block) {
   const botSets = cfg.variants.map(() => specs.map((s, j) => (isSolver(s)
     ? solverAgent({ src: cfg.solverBots[s].src, iters: cfg.iters, riverIters: cfg.riverIters, budget: cfg.budget, blueprint: '' }) : shared[j])));
   const watchersOf = (set) => set.map((b, j) => (b.onEvent ? { seat: j + 1, onEvent: (ev, data, snapFn) => b.onEvent(ev, data, snapFn) } : null)).filter(Boolean);
-  const heroes = cfg.variants.map((v) => makeHero(v, cfg));
+  const heroes = cfg.variants.map((v) => makeHero(v, cfg, heroOpts));
   // --mark: the seats Mark's profile plays (seat j + 1 is account 'P' + (j + 1) in game.js) carry the Mark tag in each
   // hero's reads from the start of the block, as on the panel. Trackers without Mark mode ignore it.
   if (cfg.mark) {
@@ -264,6 +305,7 @@ function playBlock(cfg, block) {
     for (let w = 0; w < cfg.warm; w++) {
       const dl = deal(block * 100000 + w, 0, 31337);
       onHand(w);
+      if (tick) tick();
       playHand(Object.assign({ n, stacks: stacksFor(block * 100000 + w, 31337), sb: cfg.sb, bb: cfg.bb, seats: [warmHero].concat(botSets[0]), hero: 0, names: NAMES, uidBase: 1000, warm: true,
         emit: listeners.length ? (ev, data, snapFn) => { const s = snapFn(); for (const h of listeners) h.tracker.handle(ev, data, s); } : null,
         watchers: allWatchers }, dl));
@@ -271,8 +313,14 @@ function playBlock(cfg, block) {
   }
   // Count the solver opponents' decisions from here on (the warm-up is not part of the result).
   for (const set of botSets) for (const b of set) if (b.stats) Object.assign(b.stats, { decisions: 0, errors: 0, ms: 0, solved: {} });
+  return { n, rots, specs, onHand, botSets, watchersOf, heroes, stacksFor, deal, start: block * cfg.block, end: Math.min(cfg.hands, block * cfg.block + cfg.block) };
+}
+
+// Plays one block of deals for every variant. Deterministic in (seed, block).
+function playBlock(cfg, block) {
+  if (cfg.fork) return playBlockFork(cfg, block);
+  const { n, rots, specs, onHand, botSets, watchersOf, heroes, stacksFor, deal, start, end } = blockSetup(cfg, block);
   const out = [];
-  const start = block * cfg.block, end = Math.min(cfg.hands, start + cfg.block);
   for (let d = start; d < end; d++) {
     const rec = { d };
     cfg.variants.forEach((v, vi) => {
@@ -283,16 +331,8 @@ function playBlock(cfg, block) {
         const dl = deal(d, rot, 1);
         onHand(cfg.warm + (d - start) * rots + rot);
         const diag = cfg.diag ? [] : null;
-        // Each decision: street, facing a bet, kind, chips (bb), solver; then (for TD checks of the EVs, audit thread 4 Nov)
-        // the chosen action's EV, hero's chips in the pot before acting, the pot and the number of opponents (bb), hero's
-        // equity, and, only where a Mark mode part shaped the advice, what it did (result.markMode.used); in side pots and where
-        // the Monte Carlo river's made-hand floor applied, a flags object at index 11 (index 10 null when Mark mode didn't).
-        if (diag && hero.tracker) hero.onDecision = (vw, input, res) => diag.push([vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
-          Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
-          res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(res.markMode && res.markMode.used ? [res.markMode.used] : res.sidePot || res.mcRiverFloor ? [null] : [])
-          // Side pots (v1.8.66): { sp opponents all-in, able opponents who can act, mf 1 where the Monte Carlo river's made-hand
-          // floor was in use }, at index 11.
-          .concat(res.sidePot || res.mcRiverFloor ? [{ sp: res.sidePot ? res.sidePot.allin : 0, able: res.sidePot ? res.sidePot.able : vw.nOpp, mf: res.mcRiverFloor ? 1 : 0 }] : []));
+        // Each decision's row (diagRow above).
+        if (diag && hero.tracker) hero.onDecision = (vw, input, res) => diag.push(diagRow(cfg, vw, input, res));
         // Env RIVERDUMP=<file>: every heads-up river decision of hero's facing a bet, with the solver input, its options,
         // every seat's hole cards and the hand's log afterwards (what the bettor did after hero's raise), one JSON line
         // each, for checking the river solver's raise and call EVs against the bots' real hands (test/sim/river-check.js).
@@ -301,11 +341,8 @@ function playBlock(cfg, block) {
           const prev = diag ? hero.onDecision : null;
           hero.onDecision = (vw, input, res) => {
             if (prev) prev(vw, input, res);
-            if (vw.street === 5 && input.toCall > 0 && input.opponents.length === 1) {
-              rdump.push({ v: v.name, d, rot, input, best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev },
-                ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, freq: o.freq })), solver: res.solver ? res.solver.kind || 'river' : null,
-                eq: res.equity ? res.equity.share : null, hands: dl.hands, names: NAMES.slice(0, n) });
-            }
+            const x = riverRow(cfg, v.name, d, rot, dl, vw, input, res);
+            if (x) rdump.push(x);
           };
         }
         // Env TRUTHDUMP=<file>: every hero decision after the flop with every seat's real cards, for calibrating the reads'
@@ -315,14 +352,8 @@ function playBlock(cfg, block) {
           const prevT = hero.onDecision;
           hero.onDecision = (vw, input, res) => {
             if (prevT) prevT(vw, input, res);
-            if (vw.street < 3) return;
-            tdump.push({ v: v.name, d, rot, st: vw.street, toCall: input.toCall, pot: input.pot, bb: cfg.bb, stack: input.stack, ip: input.inPosition,
-              opps: input.opponents.map((o) => ({ name: o.name, actions: o.actions, committed: o.committed, stack: o.stack })),
-              best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev }, solver: res.solver ? res.solver.kind : null,
-              rl: res.riverLine || null, cl: res.checkLine || null,
-              eq: res.equity ? res.equity.share : null, ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, foldP: o.foldP, ans: o.ans, ansRiver: o.ansRiver })),
-              sc: (res.scenarios || []).map((s) => ({ kind: s.kind, amount: s.amount, ev: s.ev, fold: s.foldPct, eqc: s.equityWhenCalled, rr: s.reraisedPct })),
-              hands: dl.hands, names: NAMES.slice(0, n), board: dl.boardAll.slice(0, vw.street), boardAll: dl.boardAll });
+            const x = truthRow(cfg, v.name, d, rot, dl, vw, input, res);
+            if (x) tdump.push(x);
           };
         }
         const res = playHand(Object.assign({ n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, seats: [hero].concat(botSets[vi]), hero: 0, names: NAMES, uidBase: 1000 + rot * 100,
@@ -350,6 +381,177 @@ function playBlock(cfg, block) {
   // Solver opponents' own counts, per variant: decisions and fallbacks to the simple player.
   const os = botSets.map((set) => set.filter((b) => b.stats).reduce((a, b) => ({ decisions: a.decisions + b.stats.decisions, errors: a.errors + b.stats.errors }), { decisions: 0, errors: 0 }));
   return { block, lineup: specs, deals: out, stats: hs, oppStats: os };
+}
+
+// --fork: the same-reads A/B. One table history: A plays every hand, and B's tracker watches the same events, so both
+// arms start every hand from reads of the same hands (each with its own read model). At each of A's decisions B's
+// solver is asked too (same seed). While B picks what A picked, the hand is B's hand as well. At the first decision
+// where B picks something else, the hand is played again for B from that point: a copy of B's agent as it stood at
+// that decision (agent.clone()), the same cards, stacks and bot random numbers, A's actions up to there, B's pick, then
+// the copy's solver for the rest of the hand. B's result for the hand is that replay's; with no such decision it is
+// A's, exactly. The copy is dropped afterwards: B's tracker goes on from the hand as A played it.
+//
+// What it measures: B's decisions against A's from the same states and reads, hand by hand (the reads never drift
+// apart, so every difference starts at a decision the change itself made). What it leaves out: what B's own play would
+// have taught it over the following hands (other showdowns seen); the classic run has that, under the noise of two
+// histories drifting apart. Same compute as the classic run (two solves a decision until a hand forks, then one each).
+//
+// cfg.forkCheck (--fork-check): also proves the copy on every hand: a copy of B taken at hero's first decision replays
+// the hand and must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and
+// B's tracker state. Counted in the block's `fork` { hands, forked, checked, bad }.
+const FORK_VERSION = 1;
+function playBlockFork(cfg, block) {
+  if (cfg.variants.length !== 2 || cfg.variants.some((v) => v.agent !== 'solver')) throw new Error('--fork needs two solver variants (give a --b-* option)');
+  if (cfg.solverBots && Object.keys(cfg.solverBots).length) throw new Error('--fork does not take solver opponents');
+  // One clock for every tracker and copy (a minute a hand), so a copy records the same times as the original.
+  const clk = { t: 1.7e12 };
+  const { n, rots, specs, onHand, botSets, heroes, stacksFor, deal, start, end } = blockSetup(cfg, block, { clock: () => clk.t }, () => { clk.t += 60000; });
+  const A = heroes[0], B = heroes[1], seats = botSets[0];
+  const rolls = Math.max(1, cfg.forkRollouts || 1);
+  const fk = { hands: 0, forked: 0, checked: 0, bad: 0, badAt: [], rolled: 0, rollVar: 0 };
+  // B's solver work in copies, added to its own counts at the end.
+  const extra = { decisions: 0, errors: 0, ms: 0, solved: {} };
+  const addStats = (st) => { extra.decisions += st.decisions; extra.errors += st.errors; extra.ms += st.ms; for (const [k, c] of Object.entries(st.solved)) extra.solved[k] = (extra.solved[k] || 0) + c; };
+  // What an agent's decisions leave behind in a hand: --diag rows, the dumps' lines, and an exact signature for the check.
+  const collect = (agent, name, d, rot, dl) => {
+    const c = { diag: [], sig: [], river: [], truth: [] };
+    agent.onDecision = (vw, input, res) => {
+      c.diag.push(diagRow(cfg, vw, input, res));
+      c.sig.push([vw.street, vw.nAct, res.best.kind, res.best.amount || 0, res.best.ev || 0, res.equity ? res.equity.share : null]);
+      if (process.env.RIVERDUMP) { const x = riverRow(cfg, name, d, rot, dl, vw, input, res); if (x) c.river.push(x); }
+      if (process.env.TRUTHDUMP) { const x = truthRow(cfg, name, d, rot, dl, vw, input, res); if (x) c.truth.push(x); }
+    };
+    return c;
+  };
+  const writeDumps = (c, agent, res) => {
+    if (!c.river.length && !c.truth.length) return;
+    const hist = agent.tracker.db.history || [], last = hist[hist.length - 1];
+    for (const x of c.river) { x.log = last ? last.log : null; x.board = last ? last.board : null; x.net = res.net; fs.appendFileSync(process.env.RIVERDUMP, JSON.stringify(x) + '\n'); }
+    for (const x of c.truth) { x.net = res.net; x.log = last ? last.log : null; fs.appendFileSync(process.env.TRUTHDUMP, JSON.stringify(x) + '\n'); }
+  };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const out = [];
+  for (let d = start; d < end; d++) {
+    const rec = { d };
+    const rA = { net: 0, adj: 0, chance: 0, action: 0, rots: [] }, rB = { net: 0, adj: 0, chance: 0, action: 0, rots: [] };
+    // The deal's B - A from the hands as dealt alone (what --fork-rollouts 1 would give), to see what the rollouts add.
+    let d0 = 0;
+    for (let rot = 0; rot < rots; rot++) {
+      const dl = deal(d, rot, 1);
+      onHand(cfg.warm + (d - start) * rots + rot);
+      clk.t += 60000;
+      const base = { n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, hero: 0, names: NAMES, uidBase: 1000 + rot * 100, aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, watchers: [] };
+      const cA = collect(A, 'A', d, rot, dl), cB = collect(B, 'B', d, rot, dl);
+      // A plays; B answers the same decisions until its pick differs. `prefix`: A's actions before that decision.
+      const prefix = [];
+      let k = 0, fork = null, chk = null;
+      const spot = (v) => [v.nAct, v.street, v.pot, v.toCall, v.stack];
+      const seatA = { act(v) {
+        const a = A.act(v);
+        if (!fork) {
+          const b = B.act(v);
+          const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
+          const na = normalizeWith(st, a), nb = normalizeWith(st, b);
+          if (na.t !== nb.t || na.add !== nb.add) {
+            fork = { k, act: b, snap: B.snapshot(), spot: spot(v), street: v.street, nAct: v.nAct, foldB: nb.t === 'fold' };
+            // --fork-rollouts: A's side of the fork is played again too (unless A folds: nothing left to play).
+            if (rolls > 1 && na.t !== 'fold') { fork.actA = a; fork.snapA = A.snapshot(); }
+          } else {
+            if (cfg.forkCheck && !chk) chk = { k, snap: B.snapshot(), from: cB.sig.length - 1, spot: spot(v) };
+            prefix.push(a);
+          }
+        }
+        k++;
+        return a;
+      } };
+      const resA = playHand(Object.assign({}, base, { seats: [seatA].concat(seats), emit: (ev, data, snapFn) => { A.onEvent(ev, data, snapFn); B.onEvent(ev, data, snapFn); } }, dl));
+      A.onDecision = null; B.onDecision = null;
+      fk.hands++;
+      // The hand again from decision `at.k` on a copy: A's actions before it, then `first` (B's pick) or the copy's own
+      // pick, then the copy's solver. The copy has heard everything up to that decision, so it listens from there on.
+      // (warm: the bots' BOT_DUMP lines stay those of the hand as A played it.)
+      // fut (--fork-rollouts): another future from that decision on, { boardAll, reseed }.
+      const replay = (at, first, name, fut, src) => {
+        const C = (src || B).fromSnapshot(at.snap), c = fut ? { diag: [], sig: [], river: [], truth: [] } : collect(C, name, d, rot, dl);
+        let j = 0, muted = true;
+        const seat = { act(v) {
+          if (j < at.k) return prefix[j++];
+          if (j === at.k) {
+            if (!same(spot(v), at.spot)) throw new Error('--fork: the replay of deal ' + d + ' rotation ' + rot + ' did not reach the same decision (' + JSON.stringify(spot(v)) + ' vs ' + JSON.stringify(at.spot) + ')');
+            muted = false;
+            j++;
+            return first || C.act(v);
+          }
+          j++;
+          return C.act(v);
+        } };
+        const res = playHand(Object.assign({}, base, { warm: true, seats: [seat].concat(seats), emit: (ev, data, snapFn) => { if (!muted) C.onEvent(ev, data, snapFn); } }, dl, fut || {}));
+        C.onDecision = null;
+        if (!src) addStats(C.stats);
+        return { res, c, agent: C };
+      };
+      let resB = resA, diagB = cB.diag, fr = null, outA = resA, outB = resA;
+      if (fork) {
+        fk.forked++;
+        fr = replay(fork, fork.act, 'B');
+        resB = fr.res;
+        diagB = cB.diag.concat(fr.c.diag);
+        writeDumps(cB, fr.agent, resB); writeDumps(fr.c, fr.agent, resB);
+        outB = resB;
+        d0 += (resB.adj - resA.adj) / rots / cfg.bb;
+        // --fork-rollouts K: each side of the fork K times in all, the hand as dealt and K - 1 other futures from the fork
+        // (the board cards still to come dealt anew from the cards nobody holds, the bots' later draws from another
+        // seed; the same futures for A and B). Every one is a fair draw of what follows the fork, so each side's
+        // result for the hand is their average. A side that folds at the fork has nothing more to play.
+        if (rolls > 1 && (fork.snapA || !fork.foldB)) {
+          const la = [resA], lb = [resB];
+          for (let r = 1; r < rolls; r++) {
+            const seedR = (Math.floor(keyed(dl.seed, r, 4099) * 4294967296)) >>> 0;
+            const kept = dl.boardAll.slice(0, fork.street), dead = new Set(dl.hands.flat().concat(kept));
+            const fut = { boardAll: kept.concat(shuffled(seedR).filter((c) => !dead.has(c)).slice(0, 5 - fork.street)), reseed: { at: fork.nAct + 1, seed: seedR } };
+            la.push(fork.snapA ? replay({ k: fork.k, snap: fork.snapA, spot: fork.spot }, fork.actA, 'A', fut, A).res : resA);
+            lb.push(fork.foldB ? resB : replay(fork, fork.act, 'B', fut).res);
+          }
+          const avg = (list, first) => { const o = Object.assign({}, first); for (const key of ['net', 'adj', 'chance', 'action']) o[key] = list.reduce((a, x) => a + x[key], 0) / list.length; return o; };
+          outA = avg(la, resA); outB = avg(lb, resB);
+          // How much of a forked hand's difference is the future's luck: the spread of B - A over its futures.
+          const ds = la.map((x, i) => (lb[i].adj - x.adj) / cfg.bb), m = ds.reduce((a, b) => a + b, 0) / ds.length;
+          fk.rolled++; fk.rollVar += ds.reduce((a, x) => a + (x - m) * (x - m), 0) / (ds.length - 1);
+        }
+      } else writeDumps(cB, B, resB);
+      writeDumps(cA, A, resA);
+      if (chk) {
+        // The copy must repeat B's decisions from its first one to the fork (B's last answer), then, with a fork, the
+        // fork's replay; without one, A's hand to the chip and B's tracker to the last count.
+        fk.checked++;
+        const cr = replay(chk, null, 'B');   // (the check runs on the hand as dealt)
+        extra.decisions -= cr.agent.stats.decisions; extra.ms -= cr.agent.stats.ms; extra.errors -= cr.agent.stats.errors;
+        for (const [key, c] of Object.entries(cr.agent.stats.solved)) extra.solved[key] -= c;
+        const want = cB.sig.slice(chk.from).concat(fr ? fr.c.sig : []);
+        let ok = same(cr.c.sig, want) && cr.res.net === resB.net && cr.res.adj === resB.adj;
+        if (ok && !fork) ok = same(trackerData(cr.agent.tracker), trackerData(B.tracker));
+        if (!ok) { fk.bad++; if (fk.badAt.length < 5) fk.badAt.push({ d, rot, fork: fork ? fork.k : null, from: chk.k, want: want.slice(0, 6), got: cr.c.sig.slice(0, 6), net: [cr.res.net, resB.net] }); }
+      }
+      for (const [r, res, diag] of [[rA, outA, cA.diag], [rB, outB, diagB]]) {
+        r.net += res.net / rots / cfg.bb; r.adj += res.adj / rots / cfg.bb;
+        r.chance += res.chance / rots / cfg.bb; r.action += res.action / rots / cfg.bb;
+        const rot3 = [classRank(dl.hands[0]), (n - dl.btn) % n, Math.round(res.adj / cfg.bb * 1000) / 1000, Math.round(res.net / cfg.bb * 1000) / 1000];
+        if (cfg.diag) rot3.push(diag);
+        if (cfg.parts) rot3.push(res.parts);
+        if (cfg.flopinfo) rot3.push({ flop: res.flop || null });
+        r.rots.push(rot3);
+      }
+    }
+    for (const r of [rA, rB]) for (const key of ['net', 'adj', 'chance', 'action']) r[key] = Math.round(r[key] * 1000) / 1000;
+    rec.A = rA; rec.B = rB;
+    if (rolls > 1) rec.d0 = Math.round(d0 * 1000) / 1000;
+    out.push(rec);
+  }
+  addStats(B.stats);
+  if (!fk.badAt.length) delete fk.badAt;
+  if (!cfg.forkCheck) { delete fk.checked; delete fk.bad; }
+  if (rolls > 1) fk.rollVar = Math.round(fk.rollVar * 1000) / 1000; else { delete fk.rolled; delete fk.rollVar; }
+  return { block, lineup: specs, deals: out, stats: [A.stats, extra], oppStats: [{ decisions: 0, errors: 0 }, { decisions: 0, errors: 0 }], fork: fk };
 }
 
 function meanSe(xs) {
@@ -385,6 +587,22 @@ function summarize(cfg, results, sec) {
     sum.diff = { 'B-A bb100': r1(raw.mean * 100), se100: r1(raw.se * 100), aivatBB100: r1(adj.mean * 100), aivatSE100: r1(adj.se * 100),
       seRatio: adj.se > 0 ? Math.round((raw.se / adj.se) * 100) / 100 : null };
   }
+  // --fork: the same-reads A/B. hands: hands A played; forked: hands B played differently (replayed for B from the
+  // first decision where its pick differed); with --fork-check, checked / bad: copies proved against the original.
+  if (cfg.fork) {
+    const f = { sameReads: true, hands: 0, forked: 0 };
+    for (const b of results) for (const [key, x] of Object.entries(b.fork || {})) { if (typeof x === 'number') f[key] = (f[key] || 0) + x; else if (Array.isArray(x)) f[key] = (f[key] || []).concat(x).slice(0, 5); }
+    // --fork-rollouts: the same deals' difference from the hands as dealt alone, and the spread of a forked hand's
+    // B - A over its futures (bb, SD), next to the spread between forked hands that no rollout removes.
+    if (cfg.forkRollouts > 1) {
+      f.rollouts = cfg.forkRollouts;
+      const one = meanSe(deals.map((x) => x.d0 || 0));
+      f.asDealt = { aivatBB100: r1(one.mean * 100), aivatSE100: r1(one.se * 100) };
+      if (f.rolled) f.futureSD = Math.round(Math.sqrt(f.rollVar / f.rolled) * 100) / 100;
+      delete f.rollVar;
+    }
+    sum.fork = f;
+  }
   return { sum, deals };
 }
 
@@ -402,6 +620,7 @@ function blockKey(cfg) {
   if (cfg.seatStacks) k.push({ seatStacks: cfg.seatStacks });
   if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
+  if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));
   return crypto.createHash('sha1').update(JSON.stringify(k)).digest('hex').slice(0, 16);

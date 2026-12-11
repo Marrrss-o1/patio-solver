@@ -63,6 +63,52 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
    would inside one A/B run (checked: same difference to the last digit). `tune.js` plays each arm once and pairs it
    with one shared baseline, so a sweep of k settings costs k + 1 runs instead of 2k.
 
+6. **Same reads in both arms** (`--fork`, 11 Dec; `playBlockFork` in run.js). In the classic A/B each arm plays its own
+   history, so after the first hand they play differently their reads drift apart, and from then on the two arms differ
+   at decisions the change never touched: noise that grows with the block and has nothing to do with the change. With
+   `--fork` there is one history. A plays every hand; B's tracker watches the same hands (with its own read model), and
+   B's solver is asked at each of A's decisions with the same seed. While B picks what A picked the hand counts for
+   both, exactly. At the first decision where B picks something else, the hand is played again for B from there: a copy
+   of B's agent as it stood at that decision (`agent.clone()`), the same cards, stacks and bot random numbers, A's
+   actions up to that decision, B's pick, then the copy's solver. The copy is dropped; B's tracker goes on from the hand
+   as A played it. So every difference between the arms starts at a decision the change itself made ("own spots" only),
+   A is the classic run's A to the last digit, and the compute is the same (two solves a decision until a hand forks,
+   then one each).
+   - What it leaves out: what B's own play would have taught it later (other showdowns seen, other answers to its own
+     bets in the per-player lists). The bots don't adapt to hero, so that is the only way a hand reaches the next ones;
+     the classic run has it, under the drift. A change whose point is what hero learns from playing differently needs
+     the classic run.
+   - `--fork-rollouts K`: each side of a forked hand is played K times from the fork, the hand as dealt and K - 1 other
+     futures (the board cards still to come dealt anew from the cards nobody holds, the bots' later draws from another
+     seed; the same futures for both sides), and the hand's result is their average. Every future is a fair draw of
+     what follows the fork, so the estimate keeps its mean and loses the future's luck in the hands that fork (a side
+     that folds at the fork has nothing to play again). `sum.fork.asDealt` is the same run's result from the hands as
+     dealt alone and `futureSD` the spread of a forked hand's B - A over its futures.
+   - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
+     must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
+     tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,
+     B = A to the chip).
+   - Limits: two solver variants (any `--a-*` / `--b-*`), no solver opponents. Env `BOT_DUMP` holds the hands as A
+     played them only; `TRUTHDUMP` / `RIVERDUMP` hold A's decisions and B's (its answers at A's decisions up to the fork,
+     then the replay's). The trackers run on a simulated clock (a minute a hand), so a copy records the same times.
+   - Numbers (11 Dec; v19r regulars, the table's stacks, default budget, classic and same reads on the same deals;
+     /mnt/project-files/patio-solver/sims/2026-12-11-fork/cmp.js prints them from two result files):
+     - A small river change (`riverLine`, heads-up, 800 deals, seed 21051): classic +1.1 ± 13.9 bb/100 (272 of 1,600
+       hands end differently), same reads +3.3 ± 2.3 (37 hands fork): the same precision from 3% of the deals. A's
+       result is the classic A's in all 800 deals; 1,452 copies checked, 0 bad.
+     - A preflop read that forks one hand in nine (`raiseMix`, 4-handed, 300 deals, seed 21011): classic +30.0 ± 29.2
+       (241 of 1,200 hands end differently), same reads +18.9 ± 23.2 (130 fork; 63% of the deals), with
+       `--fork-rollouts 4` +1.8 ± 14.1 (23% of the deals). A forked hand's B - A has an SD of 22bb over its futures;
+       from these numbers K 8 would give about ± 12 and no K under ± 9. The rollouts cost little, since only forked
+       hands are replayed and only from the fork (306 s with K 4, 558 s for the same deals with `--fork-check`).
+     - A version against itself: B - A exactly 0 and no hand forks.
+     - Live budget (`--budget live`, B with `raiseMix` and `riverLine` on, `--fork-check`): heads-up 70 of 70 copies
+       exact (15 of 80 hands fork), 4-handed 79 of 79 (11 of 80).
+     - So the less of the game a change touches, the more this gains: a change that forks one hand in forty is
+       measured at a few percent of the classic deals, one that forks one in nine at about a quarter with rollouts.
+       Whether a result is a win is still a rule set before the run; the same-reads number answers "are B's decisions
+       better from the same reads", the classic one "is B better over a night, drift and all".
+
 `node test/sim/diff.js test/out/sim-<tag>.json` splits an A/B difference by hero's position and starting hand.
 `node test/sim/diff.js <file>:A <file>:B` does the same for variants from two runs of the same deals (same players,
 bots, seed and block size), so a third arm can be added later without replaying the first two.
