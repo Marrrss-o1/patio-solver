@@ -4401,6 +4401,12 @@
   // hero's turn bets rank draws as buildRange's call ranges do (respDraw 2). Off: alone it lost in the simulator (v16r
   // -2.7 +- 4.5, v17r -11.6 +- 9.5 bb/100); with riverValue on v18r it added +7.5 +- 4.7 over riverValue alone, and
   // riverValue lost (CLAUDE.md, Tried and kept off 10-11 Dec).
+  // TURN_LINES.band (null; e.g. { band: [0.5, 0.7], bandOop: true }): the read's lines only where hero's turn equity
+  // against the opponent's range (over every river card, inside the turn solver) is in [lo, hi), and with bandOop only
+  // where hero is first to act out of position with nothing to call; elsewhere the turn solve is main's, bit for bit.
+  // From the turn oracle (11 Dec, v19r bots): main over-rates out-of-position turn checks with 0.5-0.7 equity, the turn
+  // solver's river after a check-check about 5bb a decision too high (the bots' check-backs are stronger than the tree's),
+  // and turnLines was +0.46 +- 0.17bb a decision there and lost with strong hands and in position.
   // TURN_RAISE (off; input.turnRaise: a number sets mul, an object replaces fields): in the heads-up turn solver, an
   // opponent facing hero's bet raises the top raiseFreq x mul of their range instead of the top raiseFreq (turn nodes, and
   // river nodes when streets has 5).
@@ -4555,10 +4561,11 @@
     if (!H || !O) return null;
     const h0 = H.local[heroCombo];
     if (h0 < 0) return null;
-    // AFTER_CALL_TREE with its guard: hero's equity against the opponent's range over the river cards.
-    let AC = cfg.afterCall || null;
-    if (AC && AC.guard > 0) {
-      let tot = 0, got = 0;
+    // Hero's equity against the opponent's range over the river cards (AFTER_CALL_TREE's guard, TURN_LINES.band).
+    let eqRange = null;
+    const heroEq = () => {
+      if (eqRange != null) return eqRange;
+      let tw = 0, got = 0;
       const a = H.hi[h0], b = H.lo[h0];
       for (const c of rivers) {
         const RH = H.R[c], RO = O.R[c];
@@ -4567,11 +4574,22 @@
         for (let i = 0; i < O.n; i++) {
           const w = O.w[i];
           if (!(w > 0) || !RO.valid[i] || O.hi[i] === a || O.hi[i] === b || O.lo[i] === a || O.lo[i] === b) continue;
-          tot += w; const v = RO.score[i];
+          tw += w; const v = RO.score[i];
           if (v < me) got += w; else if (v === me) got += w / 2;
         }
       }
-      if (!(tot > 0 && got / tot >= AC.guard)) AC = null;
+      eqRange = tw > 0 ? got / tw : 0;
+      return eqRange;
+    };
+    let AC = cfg.afterCall || null;
+    if (AC && AC.guard > 0 && !(heroEq() >= AC.guard)) AC = null;
+    // TURN_LINES.band ([lo, hi]; with bandOop only where hero is first to act out of position with nothing to call): the
+    // read's lines only where hero's equity against the range is inside the band; elsewhere main's tree, bit for bit.
+    let RM = cfg.riverModel || null, TA = cfg.tiltAhead || null, RDR = cfg.respDraw;
+    if (RM && RM.band) {
+      const spot = !RM.bandOop || (heroFirst && !heroIP && !(toCall > 0));
+      const e = spot ? heroEq() : -1;
+      if (!(spot && e >= RM.band[0] && e < RM.band[1])) { RM = null; TA = null; RDR = cfg.respDrawOff; }
     }
     let meanH = 0;
     for (let i = 0; i < H.n; i++) meanH += H.w[i];
@@ -4649,8 +4667,8 @@
       const q = rangeQuantiles(oppW, st4.ehs);
       for (let i = 0; i < O.n; i++) qTurn[i] = q[O.idx[i]];
     }
-    // Answers to hero's turn bets rank draws higher (cfg.respDraw, RESP_DRAW).
-    const respT = respScore(st4, cfg.respDraw);
+    // Answers to hero's turn bets rank draws higher (cfg.respDraw, RESP_DRAW; RDR after TURN_LINES.band).
+    const respT = respScore(st4, RDR);
     let qTurnR = null;
     if (respT !== st4.ehs) {
       const q = rangeQuantiles(oppW, respT);
@@ -4859,9 +4877,9 @@
         const aggS = n5 === 4 ? aggAlways : (oppAgg ? aggIfBet : aggAlways);
         // Hero raising the bet the opponent made before this decision: their range is their betting range.
         const rootRaise = !!vsRaise && n5 === 4 && toCall > 0 && oIn === 0;
-        // With the line model (cfg.riverModel.rq) an answer to hero's river bet ranks hands inside the range that reached it
+        // With the line model (cfg.riverModel.rq, RM) an answer to hero's river bet ranks hands inside the range that reached it
         // (after the opponent's own river check), as the river solver does.
-        const rmq = cfg.riverModel && cfg.riverModel.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
+        const rmq = RM && RM.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
         const ln = cfg.line && n5 === 5 && facing > 0 && !vsRaise && heroAhead(fr, card, cfg.line.guard) ? lineAt(fr, card, facing) : null;
         // RIVER_CHECK_LINE (turn part): the opponent's river decision after hero's river check (lastToAct), hero ahead of
         // their reach on that card. Their reach there, valid on the card, sets the rate the line keeps.
@@ -4874,7 +4892,7 @@
         n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, rootRaise, rmq, n5, aggS, n5 === 5 ? riverTies(card) : null,
           !ln && n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
           n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln, cl, acl && n5 === 5 && !(facing > 0) ? acl : null);
-        if (cfg.riverModel && !(facing > 0) && (n5 === 5 || cfg.riverModel.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
+        if (RM && !(facing > 0) && (n5 === 5 || RM.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
         // Reach under the read's strategy, so river subgames know the read's range there.
         n.kids = kids.map((k, j) => {
           if (typeof k !== 'function') return k;
@@ -4885,12 +4903,12 @@
       } else n.kids = kids.map((k) => (typeof k === 'function' ? k(fr) : k));
       return n;
     }
-    // The read's line model (applyAction) at the opponent's first action of a street (cfg.riverModel): checks keep the
+    // The read's line model (applyAction) at the opponent's first action of a street (cfg.riverModel, RM): checks keep the
     // slow-play floor and the range noise, bets the noise and the strength tilt the river solver gives a bet (a betting line's
     // learned tilt in place of the passive one, the chips of the bet, a bet into hero's river check). Each hand's check and
     // bet weights are those lines' weights for it, the line frequencies stay the read's.
     function lineModel(s, acts, w0, potNow, n5, oIn, oppAgg, card) {
-      const rm = cfg.riverModel, N = O.n, nA = acts.length, sts = streetStats(oppStats, n5);
+      const rm = RM, N = O.n, nA = acts.length, sts = streetStats(oppStats, n5);
       let ci = -1;
       for (let j = 0; j < nA; j++) if (acts[j].kind === 'check') ci = j;
       if (ci < 0 || nA < 2) return false;
@@ -4993,10 +5011,10 @@
       return (ch.rt[c] = g);
     }
     // The strength tilt the river solver will give the opponent's range at the river and the turn root's read lacks
-    // (cfg.tiltAhead): the chips-in tilt for the chips added on the turn, and the betting lines' learned tilt in place of
+    // (cfg.tiltAhead, TA): the chips-in tilt for the chips added on the turn, and the betting lines' learned tilt in place of
     // the passive one once they bet or raised the turn. Ranked by turn strength inside the read's reach, as buildRange.
     function tiltAhead(ch) {
-      const ta = cfg.tiltAhead;
+      const ta = TA;
       if (!ta) return null;
       let dl = 0;
       const ct = oppStats.chipTilt;
@@ -5119,10 +5137,10 @@
           const vH = H.R[c].valid, vO = O.R[c].valid, mH = P.mH, mO = P.mO;
           for (let i = 0; i < H.n; i++) mH[i] = vH[i] ? rH[i] : 0;
           for (let i = 0; i < O.n; i++) mO[i] = vO[i] ? rO[i] : 0;
-          if (cfg.riverModel && heroIP && cfg.riverModel.retilt !== false) {
+          if (RM && heroIP && RM.retilt !== false) {
             const g = retilt(n, c);
             if (g) tiltReach(mO, g, n, c);
-          } else if (cfg.tiltAhead) {
+          } else if (TA) {
             if (n.tf === undefined) n.tf = tiltAhead(n);
             if (n.tf) tiltReach(mO, n.tf, n, c);
           }
@@ -5279,10 +5297,10 @@
         for (const c of sample) {
           k.maskCopy(mH.byteOffset, rH.byteOffset, H.K.R[c].mask, ev(H.n));
           k.maskCopy(mO.byteOffset, rO.byteOffset, O.K.R[c].mask, ev(O.n));
-          if (cfg.riverModel && heroIP && cfg.riverModel.retilt !== false) {
+          if (RM && heroIP && RM.retilt !== false) {
             const g = retilt(n, c);
             if (g) tiltReach(mO, g, n, c);
-          } else if (cfg.tiltAhead) {
+          } else if (TA) {
             if (n.tf === undefined) n.tf = tiltAhead(n);
             if (n.tf) tiltReach(mO, n.tf, n, c);
           }
@@ -8115,7 +8133,7 @@
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
         oppW: oppWT,
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
+        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD, respDrawOff: RD,
         line: RLN && RLN.turn && (!RLN.oop || !inPosition) ? Object.assign({}, RLN, { u: riverLineOwn(RLN, oi.tally && oi.tally.rvAns).u }) : null,
         checkLine: RCL && RCL.turn ? RCL : null,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
