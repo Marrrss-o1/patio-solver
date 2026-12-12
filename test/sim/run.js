@@ -272,6 +272,7 @@ function truthRow(cfg, name, d, rot, dl, vw, input, res) {
   return { v: name, d, rot, st: vw.street, toCall: input.toCall, pot: input.pot, bb: cfg.bb, stack: input.stack, ip: input.inPosition,
     opps: input.opponents.map((o) => ({ name: o.name, actions: o.actions, committed: o.committed, stack: o.stack })),
     best: res.best && { kind: res.best.kind, amount: res.best.amount, ev: res.best.ev }, solver: res.solver ? res.solver.kind : null,
+    rl: res.riverLine || null, cl: res.checkLine || null,
     eq: res.equity ? res.equity.share : null, ranked: (res.ranked || []).map((o) => ({ kind: o.kind, amount: o.amount, ev: o.ev, foldP: o.foldP, ans: o.ans, ansRiver: o.ansRiver })),
     sc: (res.scenarios || []).map((s) => ({ kind: s.kind, amount: s.amount, ev: s.ev, fold: s.foldPct, eqc: s.equityWhenCalled, rr: s.reraisedPct })),
     hands: dl.hands, names: NAMES.slice(0, cfg.n), board: dl.boardAll.slice(0, vw.street), boardAll: dl.boardAll };

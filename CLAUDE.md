@@ -151,7 +151,8 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # later (other showdowns, other answers to its own bets), so a change about what hero learns from
                          # playing differently needs the classic run. --fork-check proves every copy (sum.fork.bad must be
                          # 0; selftest.js runs it). Two solver variants only. A same-reads run needs its own rule set
-                         # before it, like any other.
+                         # before it, like any other. Watch (AFTER_CALL_TREE, 11 Dec): its classic run's first changed
+                         # hands came out 2.1 SE under the fork's forked hands; check it on a neutral change.
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
@@ -2228,6 +2229,76 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     check-backs are weaker than read (0.51 against 0.45, n 85). The check side is the next lead.
   - Files: /mnt/project-files/patio-solver/sims/2026-12-11-riverline/ (CHUNKS.md, RESULTS.md, pool.js, firstdiff.js,
     firstdiff2.js, rivtd2.js), sims/2026-12-11-evcal/oracle/, scripts/2026-12-11-evcal/ (README.md).
+- Tried and kept off (11 Dec): leads and stabs after calling, in the heads-up turn solver (v1.8.75, `AFTER_CALL_TREE`
+  {lead 0.35, stab 0.75, bluff 0.5, guard 0, shown false, mw true, own null}; off: `input.afterCallTree: true` turns it
+  on, an object replaces fields; the arm tested is `{ guard: 0.45, shown: true, mw: false }`). Off, the advice is
+  bit-identical to main.
+  - What it does: in the turn solver's river subgames, after the opponent only called hero's turn bet (no bet or raise of
+    theirs on the flop or turn), their first river action bets at `lead` x the odds of their river rate when they act
+    first (hero in position) and at `stab` x after hero's river check, with `bluff` of the read's bluffs. Value only with
+    `guard`: where hero's turn equity against their range (over every river card) is under it, the turn is solved without
+    it (main's solve, bit for bit); `shown` puts the same guard on the equity the advice shows (the final pass solves again
+    under it, `input.turnRedoMs`; `afterCallShown` in the result). `mw` false: heads-up only. `own` ({ tau, max }): a
+    per-player log-odds offset on both odds from `tally.acRiv` (below), normal prior sd tau; `afterCallOwn` {u, n} in the
+    result.
+  - What went in either way (data only): the tracker keeps each player's first river action with nothing to call after
+    only calling hero's turn bet heads-up (`tally.acRiv` { s 'l' lead / 'k' after hero's check, p the read's P(bet) then,
+    y 1 bet }, newest 60, out of decay, merged over linked ids by time; `T.afterCallRole`) and their first answers to
+    hero's heads-up turn bets (`tally.tnAns`, with hero's equity from the advice). Stored hands fill both in once
+    (`tagAcRiv` / `db.acTagged`, `tagTnAns` / `db.tnTagged`, both panels), so a later re-check can score each friend.
+  - Why (the turn and river EVs run high, Luck-corrected log results): on the turn oracle's in-position turn decisions
+    with 0.7+ equity the solver's bets came back 2.84 ± 0.26bb further under their EV than its checks, and given a call
+    its river was over-rated by 8.1bb; the tree's caller leads the river 0.48 of the time, the v19r bots 0.17, the
+    friends 0.24. Logs (all to 11 Dec, heads-up, each chance against the read's P(bet) from earlier hands): leads after
+    calling hero's turn bet 0.238 where the read says 0.458 (n 101, odds 0.35; halves 0.39 / 0.31; +9.5 nats in time
+    order), bets after his river check 0.406 against 0.470 (n 64, odds 0.75; -0.5 nats out of sample). A per-player
+    offset scored no better than the group's odds (sd 0.3 / 0.5 / 1: -0.1 / -0.3 / -1.5 nats; nobody had 15+ chances).
+    After a checked-through turn the friends probe the river a little more than read (0.500 against 0.433, n 118,
+    1.5 SE): not built.
+  - Turn oracle (every option of v19r heads-up and 3-handed turn decisions priced against the bots' real policy and
+    cards): the tested arm +0.0485 ± 0.0238bb a decision on fresh files (+2.04 SE, 3,106 decisions, 185 picks change, none
+    adding a bet under 0.45 equity). Logs: 62 of 925 heads-up turn picks change; what came back minus the EV of Marwin's
+    action closer by +0.11 ± 0.02bb a decision, all of it in position.
+  - Simulator (v19r with the table's stacks, live budget, 44 cloud chunks on fresh seeds; rule set before the runs: on
+    only if the same-reads run pools above +2 SE with no same-reads turn or river check that became a bet with A's equity
+    under 0.45, and the classic run is not below -1 SE). Same reads (`--fork`, 8 rollouts): heads-up +2.6 ± 0.9 (9,000
+    deals), 3-handed +3.8 ± 1.7 (3,000), 4-handed +3.0 ± 1.7 (1,600); pooled +2.9 ± 0.7 (+4.0 SE), no weak bet added:
+    passed. Classic: heads-up -5.6 ± 3.7, 3-handed -14.1 ± 7.6, 4-handed +9.1 ± 7.5; pooled -4.5 ± 3.0 (-1.5 SE; by
+    hands -5.1 ± 3.2): failed, so it is off (Marwin, 12 Dec: merged off).
+    - The forked hands (955 of 33,400, every one a turn decision opening the betting): bet -> check +1.6 ± 0.5 bb/100
+      (416), check -> bet +1.0 ± 0.5 (278), bigger +0.4 ± 0.3 (208); by A's equity 0.7+ +1.7 ± 0.5.
+    - The classic loss is mostly hands played after the reads parted, and B's reads were no worse (truth.js on its
+      heads-up dumps: real minus read equity within 0.002 of A's on every street). But at the first changed hand of each
+      classic block, where the reads are exactly the same, it came out -1.38 ± 1.13bb a hand against the fork's
+      +1.06 ± 0.26 (2.1 SE, picked after looking). Watch: check `--fork` on a change known to be neutral before a rule
+      rests on it alone.
+    - A per-player version against the group's odds (same reads, 8 of 9 chunks): +0.8 ± 0.4, moot.
+  - Files: /mnt/project-files/patio-solver/sims/2026-12-11-aftercall/ (RESULTS.md, CHUNKS.md, acf-firstdiff.js,
+    pool-run.js, logs/, leads/), sims/2026-12-11-turnoracle/.
+- Tried and kept off (11 Dec), each judged on the turn or river oracle (a screen set, then fresh files above +1 SE, then
+  the simulator), all in v1.8.75, off and bit-identical to main:
+  - `RIVER_CHECK_LINE` (`input.riverCheckLine`): the opponent's bet after hero's out-of-position river check by a line in
+    hand strength at the read's rate. It passed its rule (+0.044 ± 0.011 over 23,986 decisions) on an oracle that priced
+    hero's reply to the bot's bet with the root tree's reply; his real advice values strong out-of-position checks
+    2.5-3.9bb lower, which was the whole gain (corrected +0.001 ± 0.011). Since then the oracle prices later replies with
+    his real advice. Files: sims/2026-12-11-checkline/ (RESULTS.md).
+  - `RIVER_LINE.oop` (`input.riverLine: { oop: true }`): RIVER_LINE out of position only. Oracle with real replies
+    -0.006 ± 0.014 (-0.45 SE, 11,054 decisions); its classic A/B +5.6 ± 2.8 was drift (own spots +1.1 ± 0.7). Main's
+    river picks are close to the best fixed choice against the bots in every position and equity cell. Files:
+    sims/2026-12-11-lineoop/ (RESULTS.md).
+  - `EQ_FOLD` (`input.eqFold`): heads-up answers to hero's bets after the flop moved by his share against their range
+    (logs: the friends call his weak bets more than read). Linear arms +0.0 to +1.0 SE on the screen; the strong side on
+    the turn alone +2.27 SE on the screen, +0.30 SE on the fresh files. Files: sims/2026-12-11-eqfold/, eqsim/, eqown/,
+    turnconfirm/.
+  - `TURN_RAISE` (`input.turnRaise`, per player from tally.tnAns): the opponent's raise of hero's turn bet at a lower
+    rate. Screen +1.6 to +2.0 SE, every arm adding bets under 0.45 but the guarded one (+1.78 SE); out of position only on
+    the fresh files +0.31 SE. Files: sims/2026-12-11-turnraise/.
+  - `TURN_LINES.band` (`input.turnLines: { band: [0.5, 0.7], bandOop: true }`): turnLines only out of position with
+    0.5-0.7 equity. Fresh files +0.0039 ± 0.0281 (+0.14 SE): it fixes the over-rated check-backs (the check-back branch's
+    real minus model -2.47 -> -0.39bb), but the bets it turns into checks lose what the new small bets win. Files:
+    sims/2026-12-11-turnband/.
+  - `AFTER_CALL_PLAN` (`input.afterCallPlan`, the lookahead's version of AFTER_CALL_TREE, turn 0.47, river 0.35): flop
+    oracle +0.0052 ± 0.0294 (+0.18 SE, 3,512 decisions) with 16 bets added under 0.45. Files: sims/2026-12-11-aftercallplan/.
 - River raises read stronger (v1.8.19, `RIVER_RAISE_TILT` {tilt 0.3, street 5}; `input.riverRaiseTilt: false` turns it
   (since v1.8.40 replaced by the chips-in tilt below, unless `input.chipTilt: false`)
   off, a number sets the tilt): a river raise of any size (raise, check-raise, re-raise lines) adds 0.3 of strength tilt

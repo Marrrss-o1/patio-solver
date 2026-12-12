@@ -124,7 +124,7 @@ async function analyze(input, tab) {
         merge: parts.map((p) => p.partial), planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
         riverIterations: (input.riverIterations || 250) * POWER.river,
         preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true,
-      }),
+      }, turn ? { turnRedoMs: turnMs(input) } : {}),
     }, req);
     if (req.cancelled) return Object.assign({}, SUPERSEDED);
     if (fin.ok) { fin.ms = Date.now() - t0; fin.workers = CORES; fin.iterationsTotal = per * CORES; fin.kernels = !!fin.kernels && parts.every((p) => p.kernels); }

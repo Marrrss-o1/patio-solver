@@ -13,7 +13,7 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null,
     sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
@@ -344,7 +344,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        })
+        }, turn ? { turnRedoMs: tMs } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {
@@ -1224,7 +1224,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -1241,6 +1241,8 @@ function slim(r) {
       if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
       if (!d.sbTagged) { tracker.tagSbPlay(hands); d.sbTagged = 1; }
       if (!d.raTagged) { tracker.tagRvAns(hands); d.raTagged = 1; }
+      if (!d.tnTagged) { tracker.tagTnAns(hands); d.tnTagged = 1; }
+      if (!d.acTagged) { tracker.tagAcRiv(hands); d.acTagged = 1; }
       saveDb(true);
     });
   }

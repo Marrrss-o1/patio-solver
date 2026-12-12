@@ -386,6 +386,31 @@ test('import: linked reads and "different players" answers survive a rebuild', a
   assert.ok(Math.abs(hands(t2.readTally('J3')) - hands(r.db.players.J1.tally) - hands(r.db.players.J3.tally)) < 1e-9);
 });
 
+test('tnAns (v1.8.75): a rebuild keeps the same first answers to hero\'s turn bets, hero\'s equity from the stored advice', async () => {
+  const F = require('./fuzz.js');
+  const r = F.rng32(20261213);
+  const live = new T({ players: {} });
+  const villain = { fold: 0.25, call: 0.8, check: 0.7 };
+  const styles = { H: { fold: 0.03, call: 0.97, check: 0.35 }, A1: villain, A2: villain, A3: villain };
+  let k = 0;
+  for (let h = 0; h < 80; h++) {
+    const hand = F.randomHand(r, { players: 2 + (h % 2), styles });
+    for (const m of hand.msgs) {
+      if (m.ev === 'game:player_turn_started' && live.hand && m.data && m.data.playerID === live.heroId()) live.noteAdvice('x', 0, { pot: 1, toCall: 0, equity: { share: 0.4 + (k++ % 50) / 100 } });
+      live.handle(m.ev, m.data, m.snap);
+    }
+  }
+  const row = (a) => [a.y, a.b, a.ck, a.eq];
+  const want = {};
+  for (const [id, rec] of Object.entries(live.db.players)) if ((rec.tally.tnAns || []).length) want[id] = rec.tally.tnAns.map(row);
+  assert.ok(Object.values(want).reduce((a, l) => a + l.length, 0) >= 8, JSON.stringify(want));
+  assert.ok(Object.values(want).every((l) => l.every((a) => a[3] != null)), 'equity from the advice');
+  const res = await T.rebuildReads(JSON.parse(JSON.stringify(live.db.history)), {});
+  const got = {};
+  for (const [id, rec] of Object.entries(res.db.players)) if ((rec.tally.tnAns || []).length) got[id] = rec.tally.tnAns.map(row);
+  assert.deepStrictEqual(got, want);
+});
+
 test('leave out (v1.8.47): the reads come back as if the hands were never played, and put back as they were', async () => {
   // The recorded hand ends with the next hand's set_blinds: a hand that starts and is never played, so never logged.
   const realAll = require('./fixtures/real-hand.json');
