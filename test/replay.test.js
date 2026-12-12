@@ -1170,12 +1170,17 @@ test('river solver: a player who bet earlier and then checks folds like anyone e
   // ('all') no longer applies once they checked on this street.
   const betEV = (r) => Math.max(...r.ranked.filter((s) => s.kind === 'bet').map((s) => s.ev));
   // riverMadeCall off: with it, made hands call whatever the scale, so the scale only moves the weakest hands.
-  const spot = (opp, heroActions, extra) => riverSpot('6d 5d', Object.assign({ toCall: 0, pot: 200, board: C('Ks 9h 2c 7s 3h'), seed: 3, heroPotTilt: false, riverMadeCall: false,
+  // raiseMix off: the bar below was set on the v1.8.69 read of a preflop raiser. With RAISE_MIX (v1.8.74) the raiser's
+  // range is wider, the bluff is worth more either way (21.7 against 13.2 chips) and the scale moves it less (1.6 chips
+  // against 5.5), so with the default only the direction is checked.
+  const spot = (opp, heroActions, extra) => riverSpot('6d 5d', Object.assign({ toCall: 0, pot: 200, board: C('Ks 9h 2c 7s 3h'), seed: 3, heroPotTilt: false, riverMadeCall: false, raiseMix: false,
     opponents: [Object.assign({ name: 'V', tally: {}, pfAggressor: true }, opp)], heroActions }, extra));
   const gaveUp = (extra) => spot({ actions: { pre: 'raise', flop: 'bet', turn: 'check', river: 'check' }, sizes: { flop: 0.5 } },
     { pre: 'call', flop: 'call', turn: 'check' }, Object.assign({ inPosition: true }, extra));
   const now = betEV(E.analyzeSync(gaveUp())), old = betEV(E.analyzeSync(gaveUp({ aggroFold: 'all' })));
   assert.ok(now > old + 0.01 * 200, `${now} vs ${old}`);
+  const nowMix = betEV(E.analyzeSync(gaveUp({ raiseMix: true }))), oldMix = betEV(E.analyzeSync(gaveUp({ raiseMix: true, aggroFold: 'all' })));
+  assert.ok(nowMix > oldMix && nowMix > now, `with RAISE_MIX ${nowMix} vs ${oldMix}`);
   // Before they act on the street (hero leads into the turn bettor) the scale still applies.
   const lead = (extra) => spot({ actions: { pre: 'raise', flop: 'check', turn: 'bet', river: '' }, sizes: { turn: 0.5 } },
     { pre: 'call', flop: 'check', turn: 'call' }, Object.assign({ inPosition: false }, extra));
@@ -1427,12 +1432,15 @@ test('preflop solver: limped and raised multiway pots use multiway equity', () =
   assert.strictEqual(junk.best.kind, 'check');
   const vsRaise = (h, extra) => pfSpot(h, Object.assign({ pot: 7.5, toCall: 2, inPosition: false, heroActions: {},
     opponents: [{ name: 'R', tally: {}, actions: { pre: 'raise' }, pfAggressor: true }, { name: 'C', tally: {}, actions: { pre: 'call' } }] }, extra));
-  const big = vsRaise('As Ad'), weak = vsRaise('9c 4d', { pfFlopEdgeMw: false });
+  // 7-2 offsuit folds at the 0.06 edge. 9-4 offsuit did too on the v1.8.69 read of the raiser (the call -0.02bb); with
+  // RAISE_MIX (v1.8.74: a share of the raiser's range is everything they play) its call is +0.18bb there.
+  const big = vsRaise('As Ad'), weak = vsRaise('7c 2d', { pfFlopEdgeMw: false });
   assert.strictEqual(big.solver.kind, 'preflop');
   assert.ok(['raise', 'allin'].includes(big.best.kind));
   assert.strictEqual(weak.best.kind, 'fold');
-  // With the multiway flop edge (0.10) the big blind's 9-4 offsuit call is a near tie (about +0.25bb; +0.5bb at
-  // 0.14).
+  assert.strictEqual(vsRaise('9c 4d', { pfFlopEdgeMw: false, raiseMix: false }).best.kind, 'fold');
+  // With the multiway flop edge (0.10) the big blind's 9-4 offsuit call is a near tie (about +0.45bb; +0.25bb on the
+  // v1.8.69 read of the raiser, +0.5bb there at 0.14).
   const weakCall = vsRaise('9c 4d').ranked.find((x) => x.kind === 'call');
   assert.ok(weakCall && Math.abs(weakCall.ev) < 0.6, weakCall && weakCall.ev);
   // Hero's multiway share is below the share against the strongest single hand.
@@ -1978,7 +1986,9 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
   const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
   const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6, pred: { n: 40, read: 30, pop: 33 },
     vsRaise: [{ y: 'f', f: 0.8, n: 3, role: 'u', ck: 0, ag: 0, rr: 0 }], betRecent: [{ p: 0.4, y: 1, t: 1 }, { p: 0.4, y: 1, t: 2 }],
-    pfRecent: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 2, t: 2 }] };
+    pfRecent: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 2, t: 2 }],
+    // A shown raise at a showdown with its log-likelihood at each RAISE_MIX share (fit.ml), for the `rm` read.
+    shows: [{ cards: ['9c', '7c'], board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre: 'raise' }, sd: true, fit: { ml: [-1.2, -0.6, -0.3, -0.1, 0, 0.1] } }] };
   const r = E.analyzeSync({ hero: C('Qd Jc'), board: C('Qh 8h 3c 2s'), pot: 120, toCall: 30, stack: 200, bigBlind: 2, inPosition: true, mix: false,
     seed: 7, iterations: 4000, lookahead: false, turnSolver: false,
     opponents: [{ name: 'A', tally: T2, actions: { pre: 'call', flop: 'bet', turn: 'bet' }, committed: 60, stack: 200 }] });
@@ -1989,7 +1999,9 @@ test('hand log: the per-player read fields survive both panels\' slim (v1.8.45)'
     return t.hand.advice[0].reads;
   };
   const full = reads(r);
-  for (const k of ['chTilt', 'vr', 'br', 'pr', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
+  for (const k of ['chTilt', 'vr', 'br', 'pr', 'rm', 'act', 'noise', 'certainty', 'trust', 'callBig']) assert.ok(full[0][k] !== undefined, k + ' in the full result');
+  assert.deepStrictEqual(Object.keys(full[0].rm), ['m', 'rr', 'n', 'nrr', 'on']);
+  assert.ok(full[0].rm.n === 1 && full[0].rm.on === true, JSON.stringify(full[0].rm));
   assert.deepStrictEqual(reads(extSlim(r)), full, 'extension');
   assert.deepStrictEqual(reads(usSlim(r)), full, 'userscript');
 });
@@ -2159,13 +2171,21 @@ test('multiway lookahead: no stabs or raises with weak hands that only win when 
     opponents: [0, 1].map((i) => ({ name: 'P' + i, tally: {}, actions: { pre: i ? 'call' : 'raise', flop: '' }, committed: 8, stack: 250 })) }, extra));
   // MW_BET_SLOPE (v1.8.52, the default) reads the pot-and-a-half bet everyone-folded 49% of the time instead of 35%
   // (two players; the logs' first answers to hero's 85%+ bets into two fold 0.63), the bet about 86% of checking.
-  const qq = qqSpot({ mwBetSlope: false }), qqOn = qqSpot({ mwBetFold: true }), qqS = qqSpot({});
+  // These bars are on the v1.8.69 read of the preflop raiser (raiseMix off).
+  const old = { raiseMix: false };
+  const qq = qqSpot(Object.assign({ mwBetSlope: false }, old)), qqOn = qqSpot(Object.assign({ mwBetFold: true }, old)), qqS = qqSpot(old);
   assert.ok(qq.ranked[0].ev > 50, 'top set EV ' + qq.ranked[0].ev);
   assert.ok(ev(qq, 'bet') >= 0.95 * qq.ranked[0].ev, 'top set bet EV ' + ev(qq, 'bet') + ' vs best ' + qq.ranked[0].ev);
   assert.ok(qqOn.ranked[0].ev > 0.95 * qq.ranked[0].ev, 'mwBetFold: top set EV ' + qqOn.ranked[0].ev + ' vs ' + qq.ranked[0].ev);
   assert.ok(ev(qqOn, 'bet') >= 0.7 * qqOn.ranked[0].ev, 'mwBetFold: top set bet EV ' + ev(qqOn, 'bet') + ' vs best ' + qqOn.ranked[0].ev);
   assert.ok(qqS.ranked[0].ev > 0.95 * qq.ranked[0].ev, 'mwBetSlope: top set EV ' + qqS.ranked[0].ev + ' vs ' + qq.ranked[0].ev);
   assert.ok(ev(qqS, 'bet') >= 0.8 * qqS.ranked[0].ev, 'mwBetSlope: top set bet EV ' + ev(qqS, 'bet') + ' vs best ' + qqS.ranked[0].ev);
+  // RAISE_MIX (v1.8.74, the default): a share of the raiser's hands is everything they play, so the hands that call a
+  // pot-and-a-half bet pay less on later streets (the bet 89 chips against 96) and checking to them is worth a little
+  // more (114 against 111): the bet about 78% of checking. Top set wins as much as before.
+  const qqM = qqSpot({});
+  assert.ok(qqM.ranked[0].ev > 0.95 * qq.ranked[0].ev, 'raiseMix: top set EV ' + qqM.ranked[0].ev + ' vs ' + qq.ranked[0].ev);
+  assert.ok(ev(qqM, 'bet') >= 0.7 * qqM.ranked[0].ev, 'raiseMix: top set bet EV ' + ev(qqM, 'bet') + ' vs best ' + qqM.ranked[0].ev);
 });
 
 test('multiway stabs from the logs: a stab alone loses, and the lookahead adds only a small edge', () => {
@@ -3036,12 +3056,14 @@ test('27 Nov #66: K9o no longer 4-bets 75.5bb into a 3-bettor; near-tie all-ins 
   const { input } = require('./fixtures/real-4bet-reraiser.json');
   const run = (x) => E.analyzeSync(Object.assign({}, input, { mix: false, seed: 1, iterations: 4000 }, x));
   const big = (r) => r.scenarios.filter((s) => s.kind === 'raise').sort((a, b) => b.amount - a.amount)[0];
-  const old = run({ pfReraiserRead: false, allinTieLeft: false });
+  // The old rule, on the v1.8.69 read of his 3-bet (raiseMix off; with RAISE_MIX his re-raising range is wider and K9o
+  // calls even on the old rule).
+  const old = run({ pfReraiserRead: false, allinTieLeft: false, raiseMix: false });
   // The old rule: V folds 57% to the 4-bet to 75.5bb, the shove is the pick, and allinTie plays the 4-bet that leaves
   // 28 chips behind into a 302-chip pot instead.
   assert.ok(old.best.kind === 'raise' && old.best.amount === 139 && old.allinTie, `${old.best.kind} ${old.best.amount}`);
   assert.ok(big(old).opp[0].cont < 0.5);
-  const tie = run({ pfReraiserRead: false });
+  const tie = run({ pfReraiserRead: false, raiseMix: false });
   assert.ok(tie.best.kind === 'call' && tie.allinTie, 'with allinTieLeft the 4-bet counts as all-in: the call is played');
   const now = run({});
   assert.ok(now.best.kind === 'call' && !now.allinTie, now.best.kind);
@@ -3384,7 +3406,7 @@ test('bigRaiseRange: an open to 30bb+ that keeps chips behind reads as the top 1
   // Under a quarter of the raise-to behind (a near shove), under 30bb, or no size from the tracker: the usual range.
   near(spot({ pre: 130, preTo: 131, preBehind: 20 }).equity.share, spot({ pre: 130, preTo: 131, preBehind: 20 }, { bigRaiseRange: false }).equity.share);
   near(spot({ pre: 24, preTo: 25, preBehind: 124 }).equity.share, spot({ pre: 24, preTo: 25, preBehind: 124 }, { bigRaiseRange: false }).equity.share);
-  near(spot({ pre: 130 }).equity.share, off.equity.share);
+  near(spot({ pre: 130 }).equity.share, spot({ pre: 130 }, { bigRaiseRange: false }).equity.share);
   // Re-raises read narrow already: unchanged.
   near(spot(big, {}, '3bet').equity.share, spot(big, { bigRaiseRange: false }, '3bet').equity.share);
 });
@@ -3971,7 +3993,9 @@ test('riverValue: hero\'s heads-up river value bets meet each read without the m
 });
 
 test('riverValue turn: the turn solver\'s river subgames read the answer without the floor on cards where hero\'s hand is ahead', () => {
-  const spot = (h, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false, pot: 40, stack: 120,
+  // raiseMix off: the spot was built on the v1.8.69 read of a preflop raiser. With RAISE_MIX the raiser's range is wider,
+  // ace-high is ahead of it on more rivers, and its 26-chip bet gains from the missing floor there instead of losing.
+  const spot = (h, x) => E.analyzeSync(turnSpot(h, Object.assign({ turnSolver: true, turnIterations: 20, toCall: 0, inPosition: false, pot: 40, stack: 120, raiseMix: false,
     opponents: [{ name: 'V', tally: {}, actions: { pre: 'raise', flop: 'call', turn: '' } }], heroActions: { pre: 'call', flop: 'bet' } }, x)));
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   assert.strictEqual(E.RIVER_VALUE.turn, false);
@@ -4883,6 +4907,113 @@ test('RAISE_LINK (v1.8.65): a player\'s raises after the flop start from their p
   const pOn = E.makePredictor(() => 'typical', () => null)(passive, d)[0];
   assert.deepStrictEqual(pOff, E.predictAction(off(passive), d));
   assert.ok(pOn.raise < pOff.raise, `${pOn.raise} vs ${pOff.raise}`);
+});
+
+test('RAISE_MIX: a share of a player\'s raises and first re-raises is read as coming from everything they play, per player from their own showdowns', () => {
+  const tally = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 40, pfRaise: 15, pf3betOpp: 30, pf3bet: 3 });
+  const strengths = { 0: E.boardStrength([]) };
+  const rng = (stats, pre, sizes) => E.buildRange(stats, { pre }, strengths, [], sizes, true, 'late');
+  const share = (W, cards) => { let tot = 0; for (let k = 0; k < W.length; k++) tot += W[k]; const c = C(cards); return W[E.comboIndex(c[0], c[1])] / tot; };
+  const on = E.computeStats(tally, 'typical'), off = E.computeStats(tally, 'typical', undefined, { raiseMix: false });
+  // On by default (the home prior's raiseMix); false is the v1.8.69 rule: no field on the read, the old ranges. Hero's
+  // own range (the solid prior) keeps the old read unless asked.
+  assert.strictEqual(off.raiseMix, undefined);
+  assert.deepStrictEqual({ m: on.raiseMix.m, rr: on.raiseMix.rr, n: on.raiseMix.n, nrr: on.raiseMix.nrr }, { m: E.RAISE_MIX.m, rr: E.RAISE_MIX.rr, n: 0, nrr: 0 });
+  assert.deepStrictEqual(E.computeStats(tally, 'typical', undefined, { raiseMix: true }).raiseMix, on.raiseMix);
+  assert.deepStrictEqual(E.computeStats(tally, 'tight').raiseMix, on.raiseMix);
+  assert.strictEqual(E.computeStats({}, 'solid').raiseMix, undefined);
+  assert.strictEqual(E.computeStats({}, 'solid', undefined, { raiseMix: true }).raiseMix.m, E.RAISE_MIX.m);
+  assert.strictEqual(E.READ_PRIORS.home.raiseMix, E.RAISE_MIX);
+  // An ordinary playing hand gets more of a 3bb raiser's range and a premium less; a raise to 8bb+ reads as before,
+  // and a 6.5bb one in between.
+  const s3 = { preTo: 3, preBehind: 100 };
+  assert.ok(share(rng(on, 'raise', s3), '9h 8h') > 2 * share(rng(off, 'raise', s3), '9h 8h'));
+  assert.ok(share(rng(on, 'raise', s3), 'Ah Ad') < 0.85 * share(rng(off, 'raise', s3), 'Ah Ad'));
+  assert.deepStrictEqual(Array.from(rng(on, 'raise', { preTo: 9, preBehind: 100 })), Array.from(rng(off, 'raise', { preTo: 9, preBehind: 100 })));
+  const mid = share(rng(on, 'raise', { preTo: 6.5, preBehind: 100 }), '9h 8h');
+  assert.ok(mid > share(rng(off, 'raise', s3), '9h 8h') && mid < share(rng(on, 'raise', s3), '9h 8h'));
+  // First re-raises with chips behind take the re-raise share; all-in re-raises, 4-bets and calls are untouched.
+  const r3 = { preTo: 11, preBehind: 100 };
+  assert.ok(share(rng(on, '3bet', r3), '9h 8h') > 1.5 * share(rng(off, '3bet', r3), '9h 8h'));
+  assert.deepStrictEqual(Array.from(rng(on, '3bet', { preTo: 40, preBehind: 0 })), Array.from(rng(off, '3bet', { preTo: 40, preBehind: 0 })));
+  for (const pre of ['4bet', 'call', 'pending']) assert.deepStrictEqual(Array.from(rng(on, pre, s3)), Array.from(rng(off, pre, s3)), pre);
+  assert.strictEqual(E.raiseMixOf('raise', s3, on.raiseMix, false), 0.4);
+  assert.strictEqual(E.raiseMixOf('3bet', r3, on.raiseMix, true), 0);
+  // An object replaces fields.
+  assert.strictEqual(E.computeStats(tally, 'typical', undefined, { raiseMix: { m: 0.2 } }).raiseMix.m, 0.2);
+  assert.strictEqual(E.computeStats(tally, 'typical', undefined, { raiseMix: { m: 0.2 } }).raiseMix.rr, E.RAISE_MIX.rr);
+  // scoreShow keeps the shown hand's log-likelihood at each share (fit.ml), on or off: an ordinary raising hand fits
+  // better the bigger the share, a premium worse. The rest of the fit is scored on the read in use.
+  const show = (cards, sd) => ({ cards, board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre: 'raise', flop: 'check', turn: 'check', river: 'check' }, sizes: { preTo: 3, preBehind: 100 }, position: 'late', pfAggressor: true, sd });
+  const fit = (sh, ctx) => E.scoreShow(sh, tally, 'typical', undefined, ctx);
+  const weak = fit(show(['9c', '7c'], true)), strong = fit(show(['Qh', 'Qc'], true));
+  assert.strictEqual(weak.ml.length, E.RAISE_MIXES.length);
+  assert.ok(weak.ml[3] > weak.ml[0] + 0.5 && strong.ml[3] < strong.ml[0], `${weak.ml} / ${strong.ml}`);
+  const weakOld = fit(show(['9c', '7c'], true), { raiseMix: false });
+  assert.deepStrictEqual(weakOld.ml, weak.ml);
+  assert.ok(weak.lr > weakOld.lr, `an ordinary raising hand is likelier in the mixed read: ${weak.lr} vs ${weakOld.lr}`);
+  assert.strictEqual(fit(Object.assign(show(['9c', '7c'], true), { actions: { pre: 'call', flop: 'check', turn: 'check', river: 'check' } })).ml, undefined);
+  // Per player: showdowns of ordinary raising hands move the player's share up, premiums down; shows after everyone
+  // folded don't count; { sd: 0 } is the group's share for everyone.
+  const shown = (cards, n, sd) => Array.from({ length: n }, () => { const sh = show(cards, sd); sh.fit = fit(sh); return sh; });
+  const own = (shows, x) => E.computeStats(Object.assign({}, tally, { shows }), 'typical', undefined, x ? { raiseMix: x } : undefined).raiseMix;
+  const up = own(shown(['9c', '7c'], 8, true)), down = own(shown(['Qh', 'Qc'], 8, true));
+  assert.ok(up.m > 0.45 && up.n === 8 && down.m < 0.35 && down.n === 8, `${up.m} ${down.m}`);
+  assert.strictEqual(up.rr, E.RAISE_MIX.rr);
+  assert.strictEqual(own(shown(['9c', '7c'], 8, false)).m, E.RAISE_MIX.m);
+  assert.strictEqual(own(shown(['9c', '7c'], 8, true), { sd: 0 }).m, E.RAISE_MIX.m);
+  // Through the engine: on by default (true is the same advice); false is the old read of a raiser.
+  const spot = (extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 14, toCall: 0, stack: 194, bigBlind: 2, inPosition: true, mix: false, seed: 3, iterations: 3000,
+    opponents: [{ name: 'V', tally, actions: { pre: 'raise', flop: 'check' }, sizes: { preTo: 3, preBehind: 97 }, position: 'late', pfAggressor: true, committed: 6, bet: 0, stack: 194 }] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, Math.round(x.ev * 1000) / 1000]);
+  assert.deepStrictEqual(evs(spot({ raiseMix: true })), evs(spot({})));
+  assert.notDeepStrictEqual(evs(spot({ raiseMix: false })), evs(spot({})));
+  assert.ok(spot({}).equity.share > spot({ raiseMix: false }).equity.share, 'hero\'s equity against a raiser read wider');
+  // The player's own shares are reported (stats.raiseMixOwn, the hand log's `rm`) once they have showdown raises;
+  // input.raiseMix false skips them.
+  assert.strictEqual(spot({}).opponents[0].stats.raiseMixOwn, undefined, 'no shown raises, nothing to report');
+  const withShows = Object.assign({}, tally, { shows: shown(['9c', '7c'], 8, true) });
+  const spot2 = (extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9h'), board: C('Kh 8d 3c'), pot: 14, toCall: 0, stack: 194, bigBlind: 2, inPosition: true, mix: false, seed: 3, iterations: 3000,
+    opponents: [{ name: 'V', tally: withShows, actions: { pre: 'raise', flop: 'check' }, sizes: { preTo: 3, preBehind: 97 }, position: 'late', pfAggressor: true, committed: 6, bet: 0, stack: 194 }] }, extra));
+  assert.deepStrictEqual(spot2({}).opponents[0].stats.raiseMixOwn, { m: up.m, rr: E.RAISE_MIX.rr, n: 8, nrr: 0, on: true });
+  assert.strictEqual(spot2({ raiseMix: false }).opponents[0].stats.raiseMixOwn, undefined);
+});
+
+test('RAISE_MIX: shows scored before v1.8.74 are scored again on the mixed read a few a hand, the players at the table first; other shows keep their fits', () => {
+  const tally = Object.assign(T.blankTally(), { pfFold: 50, pfCall: 40, pfRaise: 15, pf3betOpp: 30, pf3bet: 3 });
+  const show = (cards, pre, sizes) => ({ cards, board: ['Kd', '8h', '2s', '3d', 'Ac'], actions: { pre, flop: 'check', turn: 'check', river: 'check' }, sizes: sizes || { preTo: 3, preBehind: 100 }, position: 'late', pfAggressor: pre !== 'call', sd: true });
+  // A fit as v1.8.69 and older stored it: scored on the old read of raises, no fit.ml.
+  const old = (sh) => { const f = E.scoreShow(sh, tally, 'typical', undefined, { raiseMix: false }); if (f) delete f.ml; sh.fit = f; return sh; };
+  const mk = (shows) => ({ name: 'P', tally: Object.assign(T.blankTally(), tally, { shows }) });
+  const db = { players: {
+    a: mk([old(show(['9c', '7c'], 'raise')), old(show(['Qh', 'Qc'], 'raise')), old(show(['7d', '6d'], 'call'))]),
+    b: mk([old(show(['Jc', 'Tc'], 'raise')), old(show(['Ah', 'Kh'], '3bet', { preTo: 40, preBehind: 0 })), old(show(['Th', 'Td'], '3bet', { preTo: 11, preBehind: 100 }))]),
+  } };
+  const before = JSON.parse(JSON.stringify(db));
+  const t = new T(db);
+  assert.strictEqual(t.fillRaiseMl(6, ['b']), 0, 'no scorer, nothing done');
+  t.scorer = (sh, tl) => E.scoreShow(sh, tl, 'typical');
+  assert.strictEqual(t.fillRaiseMl(0, ['b']), 0);
+  // One show a call: b (at the table) goes first.
+  assert.strictEqual(t.fillRaiseMl(1, ['b']), 1);
+  assert.ok(Array.isArray(db.players.b.tally.shows[0].fit.ml) && !db.players.a.tally.shows[0].fit.ml);
+  assert.strictEqual(t.fillRaiseMl(10, ['b']), 4);
+  assert.strictEqual(t.fillRaiseMl(10, ['b']), 0, 'each show is tried once');
+  const A = db.players.a.tally.shows, B = db.players.b.tally.shows;
+  for (const sh of [A[0], A[1], B[0], B[2]]) assert.strictEqual(sh.fit.ml.length, E.RAISE_MIXES.length);
+  // A call line and an all-in re-raise read as before: their fits are untouched (the all-in is tried once).
+  assert.deepStrictEqual(A[2].fit, before.players.a.tally.shows[2].fit, 'a call line keeps its fit');
+  assert.deepStrictEqual(B[1].fit, before.players.b.tally.shows[1].fit, 'an all-in re-raise keeps its fit');
+  assert.ok(B[1].mlTried === 1 && A[2].mlTried === undefined);
+  // A rescored show's whole fit is a fresh score on the current read with the show itself left out; an ordinary raising
+  // hand is likelier there than on the old read. The player's own share now moves with their showdown raises.
+  // (a's first show was scored while the other two still had their old fits.)
+  const b4 = before.players.a.tally;
+  assert.deepStrictEqual(A[0].fit, E.scoreShow(b4.shows[0], Object.assign({}, b4, { shows: b4.shows.slice(1) }), 'typical'));
+  assert.ok(A[0].fit.lr > before.players.a.tally.shows[0].fit.lr);
+  assert.strictEqual(A[0].fit.v, E.FIT_VERSION);
+  assert.strictEqual(E.computeStats(db.players.a.tally, 'typical').raiseMix.n, 2);
+  assert.strictEqual(E.computeStats(before.players.a.tally, 'typical').raiseMix.n, 0);
 });
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }

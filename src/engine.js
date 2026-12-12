@@ -390,6 +390,11 @@
       // with few answers gain (leballs, kaka, Ploen, tawan raised 18 times where the read said 38); players with hundreds
       // of answers barely move. A lower raise level for everyone instead: +2.2 to +4.7.
       raiseLink: { pfr: 0.3 },
+      // Preflop raises as a mix (v1.8.74, RAISE_MIX; input.raiseMix false is the v1.8.69 rule, an object replaces fields):
+      // the share m of a player's first raises and rr of their first re-raises that are not all-in is read as coming from
+      // everything they play; raises to more than `from` big blinds fade to the old read at `to`; each share moves from
+      // the group's by the player's own showdown raises (prior sd `sd`). See RAISE_MIX below, preflopRange and scoreShow.
+      raiseMix: { m: 0.4, rr: 0.3, from: 5, to: 8, sd: 0.15 },
     },
     solid: {
       vpip: { mu: { all: 0.28, early: 0.224, late: 0.35, blinds: 0.28, other: 0.28 }, tau: 0.8, tauC: 0.35 },
@@ -678,6 +683,52 @@
   // the same), but a player's still moves with many shows that lean the same way (40 of 0.2 nats each: about 0.11).
   const TILT_FIT = { scale: 8 };
   const tiltFitScale = (v) => (v === false ? 1 : typeof v === 'number' && v > 0 ? v : TILT_FIT.scale);
+  /*
+   * Preflop raises as a mix (v1.8.74, RAISE_MIX = the home prior's raiseMix; input.raiseMix false is the v1.8.69 rule,
+   * an object replaces fields). Before, a raise was read as the top PFR of hands and a re-raise as the top threeBet. The
+   * friends' shown raising hands fit far better as a mix: the share m of their first raises (rr of their first re-raises
+   * that are not all-in) comes from everything they play. Raises to more than `from` big blinds fade to the old read at
+   * `to` (big raises are as strong as read); all-in re-raises keep SHOVE_RANGE and DEEP_SHOVE. Hero's own range (the
+   * solid prior) keeps the old read.
+   * Per player (raiseMixOwn): each share moves from the group's by the player's own shown raises that reached a
+   * showdown (scoreShow's fit.ml: the shown hand's log-likelihood at each RAISE_MIXES share), with a normal prior of
+   * sd `sd` on it ({ sd: 0 } is the group's share for everyone).
+   */
+  const RAISE_MIX = READ_PRIORS.home.raiseMix;
+  const RAISE_MIXES = [0, 0.15, 0.3, 0.45, 0.6, 0.75];
+  function raiseMixOf(pre, sizes, rm, allin) {
+    if (!rm) return 0;
+    if (pre === 'raise') {
+      const to = sizes && sizes.preTo;
+      const fade = to > 0 && rm.to > rm.from ? clamp((rm.to - to) / (rm.to - rm.from), 0, 1) : 1;
+      return clamp((+rm.m || 0) * fade, 0, 0.95);
+    }
+    if (pre === '3bet' && !allin) return clamp(+rm.rr || 0, 0, 0.95);
+    return 0;
+  }
+  function raiseMixOwn(shows, rm) {
+    const out = { m: rm.m, rr: rm.rr, n: 0, nrr: 0 };
+    if (!(rm.sd > 0)) return out;
+    let a = null, b = null;
+    for (const s of shows || []) {
+      const f = s && s.fit;
+      if (!s || s.folded || !f || !Array.isArray(f.ml) || f.ml.length !== RAISE_MIXES.length || !f.ml.every(Number.isFinite)) continue;
+      if (rm.showdown !== false && !shownAtShowdown(s)) continue;
+      const pre = s.actions && s.actions.pre;
+      if (pre === 'raise') { a = a ? a.map((x, i) => x + f.ml[i]) : f.ml.slice(); out.n++; }
+      else if (pre === '3bet') { b = b ? b.map((x, i) => x + f.ml[i]) : f.ml.slice(); out.nrr++; }
+    }
+    const G = RAISE_MIXES, top = G[G.length - 1];
+    const at = (sum, x) => { let j = 0; while (j < G.length - 2 && x > G[j + 1]) j++; return sum[j] + ((x - G[j]) / (G[j + 1] - G[j])) * (sum[j + 1] - sum[j]); };
+    const best = (sum, mu) => {
+      let bx = mu, bv = -Infinity;
+      for (let i = 0; i <= 30; i++) { const x = (top * i) / 30, z = (x - mu) / rm.sd, v = at(sum, x) - 0.5 * z * z; if (v > bv + 1e-12) { bv = v; bx = x; } }
+      return Math.round(bx * 1000) / 1000;
+    };
+    if (a) out.m = best(a, rm.m);
+    if (b) out.rr = best(b, rm.rr);
+    return out;
+  }
   function computeStats(tally, tableStyle, pool, ctx) {
     const mwCtx = !!(ctx && ctx.multiway);
     const t = Object.assign({}, EMPTY_TALLY, tally || {});
@@ -757,6 +808,13 @@
       stats.sbPlay = clamp(betaRate((t.sbCall || 0) + (t.sbRaise || 0), t.sbOpp, p0, cw.k), 0.05, 0.99);
       stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
       if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
+    }
+    // Preflop raises as a mix (RAISE_MIX, the prior's raiseMix; ctx.raiseMix false is the v1.8.69 rule, an object replaces
+    // fields, true turns it on for a prior without it), with the player's own shares from their shown raises.
+    const rmOpt = ctx && ctx.raiseMix;
+    if (rmOpt !== false && (prior.raiseMix || rmOpt === true || (rmOpt && typeof rmOpt === 'object'))) {
+      const rm = Object.assign({}, RAISE_MIX, prior.raiseMix || {}, rmOpt && typeof rmOpt === 'object' ? rmOpt : {});
+      stats.raiseMix = Object.assign({}, rm, raiseMixOwn(t.shows, rm));
     }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
     // so this is much lower than their overall fold rate.
@@ -1133,6 +1191,22 @@
       const Wn = buildRange(Object.assign({}, stats, { rangeNoise: eps }), ...args, true);
       return ll((j) => Wn[j]);
     });
+    // RAISE_MIX: the shown hand's log-likelihood at each mix share, for a raise or a first re-raise the mix applies to
+    // (raiseMixOwn learns the player's own shares from them).
+    let ml = null;
+    const pre0 = (show.actions || {}).pre;
+    if (pre0 === 'raise' || pre0 === '3bet') {
+      const rm0 = stats.raiseMix || RAISE_MIX;
+      const probe = Object.assign({}, stats, { raiseMix: Object.assign({}, rm0, { m: 0.5, rr: 0.5 }) });
+      const pre = show.position && stats.byPos && stats.byPos[show.position] ? Object.assign({}, stats, stats.byPos[show.position]) : stats;
+      const allin = reraiseShove(pre0, show.sizes, stats.shoveRange || SHOVE_RANGE);
+      if (raiseMixOf(pre0, show.sizes, probe.raiseMix, allin) > 0 && pre.vpip > 0) {
+        ml = RAISE_MIXES.map((x) => {
+          const Wm = buildRange(Object.assign({}, stats, { raiseMix: Object.assign({}, rm0, { m: x, rr: x }) }), ...args, true);
+          return ll((j) => Wm[j]);
+        });
+      }
+    }
     const agg = ['flop', 'turn', 'river'].some((nm) => { const a = STREET_ACTION_MAP[(show.actions || {})[nm]]; return a === 'bet' || a === 'raise'; });
     let total = 0, above = 0, same = 0, live = 0;
     for (let j = 0; j < NUM_COMBOS; j++) {
@@ -1147,7 +1221,7 @@
       top: Math.round(((above + same / 2) / total) * 1000) / 1000,
       lr: Math.round((W[k] / (total / live)) * 100) / 100,
       sq: Math.round(sq * 1000) / 1000,
-      tl, nl, agg, v: FIT_VERSION,
+      tl, nl, agg, v: FIT_VERSION, ...(ml ? { ml } : {}),
     };
   }
 
@@ -1273,12 +1347,24 @@
   }
 
   const WAR_MIX = 2.2;
-  function preflopRange(stats, action, sizePre, bigWidth, shoveWidth, deep) {
+  // Two class-weight ranges mixed as hand distributions: `ow` gets the share m of the mass (RAISE_MIX).
+  function mixClassWeights(cw, ow, m) {
+    let a = 0, b = 0;
+    for (let i = 0; i < 169; i++) { a += CLASS_COMBO_COUNT[i] * cw[i]; b += CLASS_COMBO_COUNT[i] * ow[i]; }
+    if (!(a > 0) || !(b > 0) || !(m > 0)) return;
+    const k = (m * a) / ((1 - m) * b);
+    let mx = 0;
+    for (let i = 0; i < 169; i++) { cw[i] += k * ow[i]; if (cw[i] > mx) mx = cw[i]; }
+    if (mx > 1) for (let i = 0; i < 169; i++) cw[i] /= mx;
+  }
+  function preflopRange(stats, action, sizePre, bigWidth, shoveWidth, deep, mix) {
     const cw = new Float64Array(169);
     let raiseWidth = 1; // re-raising range width, for the floor below
     if (action === 'raise') {
       // A huge raise that keeps chips behind (BIG_RAISE_RANGE): the top `bigWidth` of hands at most.
       cw.set(topClassWeights(bigWidth != null ? Math.min(stats.pfr, bigWidth) : stats.pfr));
+      // RAISE_MIX: the share `mix` of their raises comes from everything they play.
+      if (mix > 0 && bigWidth == null) mixClassWeights(cw, topClassWeights(Math.max(stats.vpip, stats.pfr)), mix);
     } else if (action === '3bet' || action === '4bet' || action === '5bet') {
       // Each further re-raise keeps the share of the previous raising range that re-raises again
       // (`fourBet`). A min-reraise (raising by no more than the raise before, `sizePre` <= 1.25)
@@ -1291,6 +1377,8 @@
       else if (action === '5bet') w = Math.max(0.015, w * fb * fb);
       cw.set(topClassWeights(w));
       raiseWidth = w;
+      // RAISE_MIX: the share `mix` of their first re-raises comes from everything they play.
+      if (mix > 0 && action === '3bet') mixClassWeights(cw, topClassWeights(Math.max(stats.vpip, w)), mix);
       // Raise wars (4-bets and 5-bets) mix premiums with ordinary hands: of 9 hands shown from
       // them in the logs, 4 were AA-JJ and 5 were K4s, Q9o, KTo, QJo and A8o, nearly all from the
       // players who raise a lot of what they play. So the narrow range gets up to the same mass
@@ -2205,7 +2293,8 @@
     if (wide != null) pre = Object.assign({}, pre, { callWide: wide });
     const shove = reraiseShove(actions.pre, sizes, stats.shoveRange) ? Math.max(pre.vpip * stats.shoveRange.vpip, stats.shoveRange.min) : null;
     const deep = stats.deepShove && reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE) ? deepShoveBlend(sizes, stats.deepShove) : null;
-    let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep);
+    let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep,
+      stats.raiseMix ? raiseMixOf(actions.pre, sizes, stats.raiseMix, reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE)) : 0);
     const dead = new Uint8Array(52);
     deadCards.forEach((c) => { dead[c] = 1; });
     for (let k = 0; k < NUM_COMBOS; k++) if (dead[COMBO_HI[k]] || dead[COMBO_LO[k]]) W[k] = 0;
@@ -2946,7 +3035,7 @@
   // reach on that river card, `turn`); behind it the advice is main's. Per player (`own`): a log-odds offset u on the
   // fold, fitted on the player's own answers to hero's heads-up river bets (tally.rvAns) against the group's fold by bet
   // size (sigmoid(g0 + g1 ln(bet in bb / 8))), normal prior sd tau, moves their line so its fold over their range moves by u.
-  // `oop` (v1.8.71): only where hero is first to act on the river (out of position), and the turn part only where hero is
+  // `oop` (v1.8.75): only where hero is first to act on the river (out of position), and the turn part only where hero is
   // out of position on the turn; in position the advice is main's.
   const RIVER_LINE = { on: false, a: 0.44, b: 0.1, w: 0.16, bb0: 8, guard: 0.5, turn: true, oop: false, own: { tau: 0.2, g0: -0.457, g1: 0.168, max: 60 } };
   function riverLineOf(input) {
@@ -7056,6 +7145,8 @@
         callWidth: input.callWidth,
         // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
         raiseLink: input.raiseLink,
+        // Preflop raises as a mix (RAISE_MIX; false is the v1.8.69 rule, an object replaces fields).
+        raiseMix: input.raiseMix,
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
       // Heads-up fold rates for the lookahead once everyone else has folded (playOut).
@@ -7087,6 +7178,15 @@
           stats.pfRecent = { raise: pr.raise, fold: pr.fold, n: pr.n, on: PRon };
           if (statsHU) statsHU.pfRecent = stats.pfRecent;
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
+        }
+      }
+      // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, reported for the hand log
+      // (stats.raiseMixOwn, `on` whether the read used them). input.raiseMix false skips it.
+      if (input.raiseMix !== false) {
+        const own = stats.raiseMix || raiseMixOwn(o.tally && o.tally.shows, RAISE_MIX);
+        if (own.n || own.nrr) {
+          stats.raiseMixOwn = { m: own.m, rr: own.rr, n: own.n, nrr: own.nrr, on: !!stats.raiseMix };
+          if (statsHU) statsHU.raiseMixOwn = stats.raiseMixOwn;
         }
       }
       if (input.flopBigRaise) { stats.flopBigRaise = true; if (statsHU) statsHU.flopBigRaise = true; }
@@ -8849,7 +8949,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

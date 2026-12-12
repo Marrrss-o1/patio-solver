@@ -15,6 +15,8 @@ node test/sim/run.js --hands 2000 --players 2 --bots maniac --stack 100 \
      --a-opts '{"preflopSolver":false}' --b-opts '{}'                         # paired A/B: preflop solver off vs on
 node test/sim/run.js --hands 2000 --players 4 --bots friends --a-ref main --b-ref my-branch   # two versions of src/
 node test/sim/run.js --hands 2000 --players 2 --bots typical --agent baseline --b-agent solver
+node test/sim/run.js --hands 400 --players 3 --bots friends --budget live --stack-mix real --oracle \
+     && node test/sim/oracle.js test/out/                                     # the option map: where a fixed alternative beat the pick
 node test/sim/tune.js --arms '{"base":{},"r0":{"patch":{"robust":0}}}' --set f4 --players 4 --bots friends  # tuning sweep
 node test/sim/validate.js <hand-log.json> ... --names <private file> --sizes  # do the bots play like the logs?
 node test/sim/selftest.js                                                      # checks the simulator itself (~40 s)
@@ -108,6 +110,54 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
        measured at a few percent of the classic deals, one that forks one in nine at about a quarter with rollouts.
        Whether a result is a win is still a rule set before the run; the same-reads number answers "are B's decisions
        better from the same reads", the classic one "is B better over a night, drift and all".
+     - Pooling tables: by fixed weights (the shares of Marwin's hands at each table size), not by inverse variance,
+       when the change touches the tables unequally. A table where almost no hand forks comes out near 0 with a tiny
+       SE and would rule an inverse-variance pool. Chunk runner, pooling and comparison scripts for cloud runs:
+       /mnt/project-files/patio-solver/sims/2026-12-11-fork/ (README.md).
+
+7. **The option map** (`--oracle`, 11 Dec; `playBlockOracle` in run.js, `node test/sim/oracle.js`). An A/B says whether
+   a change wins; it does not say where the solver's picks lose chips in the first place. The map asks that directly:
+   one solver plays every hand, and at a sample of its decisions each of its top options is played out from a copy of
+   the agent as it stood there, against the same bots, cards and futures. What an option is worth is its
+   luck-corrected result averaged over K futures (the hand as dealt, then K - 1 others: the board cards still to come
+   and the bots' random numbers drawn again from that decision on, the same for every option). So the options of one
+   decision differ only by what hero did and what followed from it.
+   - `--oracle [RATES]` turns it on; RATES is the share of decisions sampled, by street: `pre=0.02,flop=0.12,turn=0.2,
+     river=0.3` by default, and `raised=x` gives preflop decisions with more than a big blind to call their own rate.
+     Which decisions are sampled depends only on the deal's seed and the decision's number, never on the spot. A rate
+     of 0 leaves a street out (`pre=0.3,raised=0.6,flop=0,turn=0,river=0` is a preflop-only map).
+     `--oracle-rollouts K` (6) futures, `--oracle-opts N` (5) options: the solver's top N by its own order, the pick
+     always one of them, and the fold as one more when it is not among them (it anchors the EVs facing a bet, and a
+     strong hand's fold ranks below every raise size). A fold is played once (it is worth the same in every future),
+     and so is a river option that ends the betting.
+   - Rows go into the blocks file (`oracle.rows`: the spot, hero's equity as read, which solver decided, each option's
+     kind, size, the EV the solver gave it and its K results, and `w`, 1 / the rate, to scale a sample to all hands).
+     `node test/sim/oracle.js <blocks files or folders> [--min 40] [--by street,facing,opp,eq,ip,solver,hand,pos,pot,who,init] [--alt NAME]`
+     prints, for alternatives fixed before any result is seen, the alternative minus the pick in bb a decision ± SE,
+     what the solver's EVs said that difference was, and its size in bb/100 hands:
+       - `runner`: the solver's next-best option by its own EV;
+       - `passive`: a bet or raise becomes the check or call, a call the fold;
+       - `aggro`: a check becomes the smallest bet, a call the smallest raise, a fold the call;
+       - `bigger` / `smaller`: the next size up or down on the menu.
+     Cells are street x facing a bet or not x heads-up or multiway x hero's equity as read by default; `--by` also
+     takes `ip`, `solver` (which solver decided), `hand` (the starting hand's group, as diff.js), `pos` (seats after the
+     button), `pot` (in big blinds), `who` (the bots still in) and `init` (before the flop: raised or not; after it: who
+     made the last bet or raise of the street before). Facing a bet the fold anchors the EVs, so a last table gives
+     (option - fold) as it came back minus the option's EV: negative means the solver rated calls or raises there too
+     high. With nothing to call there is no anchor (the luck correction's terms from before the decision sit in every
+     option alike), so only differences are read. Every SE is clustered by hand (two sampled decisions of one hand
+     share its cards and its futures).
+   - It is a map of where to look, not a test. Many cells are read at once, the bots are not the friends, and a cell
+     says "this alternative did better here", not which change to the solver brings it about. A lead from it becomes a
+     candidate with its own rule and its own A/B.
+   - Proof (`--oracle-check`, selftest.js section 8): the pick replayed from its copy on the hand as dealt is A's hand
+     to the chip, a fold is worth the same in every future, and a river option that ends the betting too; the rows are
+     identical with and without the proof, and the hands A plays are the plain run's. Live budget, v19r, the table's
+     stacks, default rates, K 6 (4 cores): heads-up 48 hands 161 s against 33 s plain (13 decisions sampled, 245
+     decisions solved on copies), 4-handed 96 hands 131 s against 39 s (16 sampled, 329 on copies): 3 to 5 times a
+     plain run, since nearly all the copies' decisions are after the flop, where a solve is slowest.
+   - One solver variant, no solver opponents. Cloud runner and the first map's plan and results:
+     /mnt/project-files/patio-solver/sims/2026-12-11-oracle/ (CHUNKS.md).
 
 `node test/sim/diff.js test/out/sim-<tag>.json` splits an A/B difference by hero's position and starting hand.
 `node test/sim/diff.js <file>:A <file>:B` does the same for variants from two runs of the same deals (same players,

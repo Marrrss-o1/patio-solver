@@ -386,7 +386,7 @@ test('import: linked reads and "different players" answers survive a rebuild', a
   assert.ok(Math.abs(hands(t2.readTally('J3')) - hands(r.db.players.J1.tally) - hands(r.db.players.J3.tally)) < 1e-9);
 });
 
-test('tnAns (v1.8.73): a rebuild keeps the same first answers to hero\'s turn bets, hero\'s equity from the stored advice', async () => {
+test('tnAns (v1.8.75): a rebuild keeps the same first answers to hero\'s turn bets, hero\'s equity from the stored advice', async () => {
   const F = require('./fuzz.js');
   const r = F.rng32(20261213);
   const live = new T({ players: {} });

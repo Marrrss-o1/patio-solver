@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.72
+// @version      1.8.75
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -406,6 +406,11 @@ function ENGINE() {
       // with few answers gain (leballs, kaka, Ploen, tawan raised 18 times where the read said 38); players with hundreds
       // of answers barely move. A lower raise level for everyone instead: +2.2 to +4.7.
       raiseLink: { pfr: 0.3 },
+      // Preflop raises as a mix (v1.8.74, RAISE_MIX; input.raiseMix false is the v1.8.69 rule, an object replaces fields):
+      // the share m of a player's first raises and rr of their first re-raises that are not all-in is read as coming from
+      // everything they play; raises to more than `from` big blinds fade to the old read at `to`; each share moves from
+      // the group's by the player's own showdown raises (prior sd `sd`). See RAISE_MIX below, preflopRange and scoreShow.
+      raiseMix: { m: 0.4, rr: 0.3, from: 5, to: 8, sd: 0.15 },
     },
     solid: {
       vpip: { mu: { all: 0.28, early: 0.224, late: 0.35, blinds: 0.28, other: 0.28 }, tau: 0.8, tauC: 0.35 },
@@ -694,6 +699,52 @@ function ENGINE() {
   // the same), but a player's still moves with many shows that lean the same way (40 of 0.2 nats each: about 0.11).
   const TILT_FIT = { scale: 8 };
   const tiltFitScale = (v) => (v === false ? 1 : typeof v === 'number' && v > 0 ? v : TILT_FIT.scale);
+  /*
+   * Preflop raises as a mix (v1.8.74, RAISE_MIX = the home prior's raiseMix; input.raiseMix false is the v1.8.69 rule,
+   * an object replaces fields). Before, a raise was read as the top PFR of hands and a re-raise as the top threeBet. The
+   * friends' shown raising hands fit far better as a mix: the share m of their first raises (rr of their first re-raises
+   * that are not all-in) comes from everything they play. Raises to more than `from` big blinds fade to the old read at
+   * `to` (big raises are as strong as read); all-in re-raises keep SHOVE_RANGE and DEEP_SHOVE. Hero's own range (the
+   * solid prior) keeps the old read.
+   * Per player (raiseMixOwn): each share moves from the group's by the player's own shown raises that reached a
+   * showdown (scoreShow's fit.ml: the shown hand's log-likelihood at each RAISE_MIXES share), with a normal prior of
+   * sd `sd` on it ({ sd: 0 } is the group's share for everyone).
+   */
+  const RAISE_MIX = READ_PRIORS.home.raiseMix;
+  const RAISE_MIXES = [0, 0.15, 0.3, 0.45, 0.6, 0.75];
+  function raiseMixOf(pre, sizes, rm, allin) {
+    if (!rm) return 0;
+    if (pre === 'raise') {
+      const to = sizes && sizes.preTo;
+      const fade = to > 0 && rm.to > rm.from ? clamp((rm.to - to) / (rm.to - rm.from), 0, 1) : 1;
+      return clamp((+rm.m || 0) * fade, 0, 0.95);
+    }
+    if (pre === '3bet' && !allin) return clamp(+rm.rr || 0, 0, 0.95);
+    return 0;
+  }
+  function raiseMixOwn(shows, rm) {
+    const out = { m: rm.m, rr: rm.rr, n: 0, nrr: 0 };
+    if (!(rm.sd > 0)) return out;
+    let a = null, b = null;
+    for (const s of shows || []) {
+      const f = s && s.fit;
+      if (!s || s.folded || !f || !Array.isArray(f.ml) || f.ml.length !== RAISE_MIXES.length || !f.ml.every(Number.isFinite)) continue;
+      if (rm.showdown !== false && !shownAtShowdown(s)) continue;
+      const pre = s.actions && s.actions.pre;
+      if (pre === 'raise') { a = a ? a.map((x, i) => x + f.ml[i]) : f.ml.slice(); out.n++; }
+      else if (pre === '3bet') { b = b ? b.map((x, i) => x + f.ml[i]) : f.ml.slice(); out.nrr++; }
+    }
+    const G = RAISE_MIXES, top = G[G.length - 1];
+    const at = (sum, x) => { let j = 0; while (j < G.length - 2 && x > G[j + 1]) j++; return sum[j] + ((x - G[j]) / (G[j + 1] - G[j])) * (sum[j + 1] - sum[j]); };
+    const best = (sum, mu) => {
+      let bx = mu, bv = -Infinity;
+      for (let i = 0; i <= 30; i++) { const x = (top * i) / 30, z = (x - mu) / rm.sd, v = at(sum, x) - 0.5 * z * z; if (v > bv + 1e-12) { bv = v; bx = x; } }
+      return Math.round(bx * 1000) / 1000;
+    };
+    if (a) out.m = best(a, rm.m);
+    if (b) out.rr = best(b, rm.rr);
+    return out;
+  }
   function computeStats(tally, tableStyle, pool, ctx) {
     const mwCtx = !!(ctx && ctx.multiway);
     const t = Object.assign({}, EMPTY_TALLY, tally || {});
@@ -773,6 +824,13 @@ function ENGINE() {
       stats.sbPlay = clamp(betaRate((t.sbCall || 0) + (t.sbRaise || 0), t.sbOpp, p0, cw.k), 0.05, 0.99);
       stats.raw.sbPlay = t.sbOpp ? ((t.sbCall || 0) + (t.sbRaise || 0)) / t.sbOpp : null;
       if (cwOpt === true || (cwOpt && typeof cwOpt === 'object')) stats.callWidth = cw;
+    }
+    // Preflop raises as a mix (RAISE_MIX, the prior's raiseMix; ctx.raiseMix false is the v1.8.69 rule, an object replaces
+    // fields, true turns it on for a prior without it), with the player's own shares from their shown raises.
+    const rmOpt = ctx && ctx.raiseMix;
+    if (rmOpt !== false && (prior.raiseMix || rmOpt === true || (rmOpt && typeof rmOpt === 'object'))) {
+      const rm = Object.assign({}, RAISE_MIX, prior.raiseMix || {}, rmOpt && typeof rmOpt === 'object' ? rmOpt : {});
+      stats.raiseMix = Object.assign({}, rm, raiseMixOwn(t.shows, rm));
     }
     // Folding to a bet after they already bet or raised this hand: their range is strong by then,
     // so this is much lower than their overall fold rate.
@@ -1149,6 +1207,22 @@ function ENGINE() {
       const Wn = buildRange(Object.assign({}, stats, { rangeNoise: eps }), ...args, true);
       return ll((j) => Wn[j]);
     });
+    // RAISE_MIX: the shown hand's log-likelihood at each mix share, for a raise or a first re-raise the mix applies to
+    // (raiseMixOwn learns the player's own shares from them).
+    let ml = null;
+    const pre0 = (show.actions || {}).pre;
+    if (pre0 === 'raise' || pre0 === '3bet') {
+      const rm0 = stats.raiseMix || RAISE_MIX;
+      const probe = Object.assign({}, stats, { raiseMix: Object.assign({}, rm0, { m: 0.5, rr: 0.5 }) });
+      const pre = show.position && stats.byPos && stats.byPos[show.position] ? Object.assign({}, stats, stats.byPos[show.position]) : stats;
+      const allin = reraiseShove(pre0, show.sizes, stats.shoveRange || SHOVE_RANGE);
+      if (raiseMixOf(pre0, show.sizes, probe.raiseMix, allin) > 0 && pre.vpip > 0) {
+        ml = RAISE_MIXES.map((x) => {
+          const Wm = buildRange(Object.assign({}, stats, { raiseMix: Object.assign({}, rm0, { m: x, rr: x }) }), ...args, true);
+          return ll((j) => Wm[j]);
+        });
+      }
+    }
     const agg = ['flop', 'turn', 'river'].some((nm) => { const a = STREET_ACTION_MAP[(show.actions || {})[nm]]; return a === 'bet' || a === 'raise'; });
     let total = 0, above = 0, same = 0, live = 0;
     for (let j = 0; j < NUM_COMBOS; j++) {
@@ -1163,7 +1237,7 @@ function ENGINE() {
       top: Math.round(((above + same / 2) / total) * 1000) / 1000,
       lr: Math.round((W[k] / (total / live)) * 100) / 100,
       sq: Math.round(sq * 1000) / 1000,
-      tl, nl, agg, v: FIT_VERSION,
+      tl, nl, agg, v: FIT_VERSION, ...(ml ? { ml } : {}),
     };
   }
 
@@ -1289,12 +1363,24 @@ function ENGINE() {
   }
 
   const WAR_MIX = 2.2;
-  function preflopRange(stats, action, sizePre, bigWidth, shoveWidth, deep) {
+  // Two class-weight ranges mixed as hand distributions: `ow` gets the share m of the mass (RAISE_MIX).
+  function mixClassWeights(cw, ow, m) {
+    let a = 0, b = 0;
+    for (let i = 0; i < 169; i++) { a += CLASS_COMBO_COUNT[i] * cw[i]; b += CLASS_COMBO_COUNT[i] * ow[i]; }
+    if (!(a > 0) || !(b > 0) || !(m > 0)) return;
+    const k = (m * a) / ((1 - m) * b);
+    let mx = 0;
+    for (let i = 0; i < 169; i++) { cw[i] += k * ow[i]; if (cw[i] > mx) mx = cw[i]; }
+    if (mx > 1) for (let i = 0; i < 169; i++) cw[i] /= mx;
+  }
+  function preflopRange(stats, action, sizePre, bigWidth, shoveWidth, deep, mix) {
     const cw = new Float64Array(169);
     let raiseWidth = 1; // re-raising range width, for the floor below
     if (action === 'raise') {
       // A huge raise that keeps chips behind (BIG_RAISE_RANGE): the top `bigWidth` of hands at most.
       cw.set(topClassWeights(bigWidth != null ? Math.min(stats.pfr, bigWidth) : stats.pfr));
+      // RAISE_MIX: the share `mix` of their raises comes from everything they play.
+      if (mix > 0 && bigWidth == null) mixClassWeights(cw, topClassWeights(Math.max(stats.vpip, stats.pfr)), mix);
     } else if (action === '3bet' || action === '4bet' || action === '5bet') {
       // Each further re-raise keeps the share of the previous raising range that re-raises again
       // (`fourBet`). A min-reraise (raising by no more than the raise before, `sizePre` <= 1.25)
@@ -1307,6 +1393,8 @@ function ENGINE() {
       else if (action === '5bet') w = Math.max(0.015, w * fb * fb);
       cw.set(topClassWeights(w));
       raiseWidth = w;
+      // RAISE_MIX: the share `mix` of their first re-raises comes from everything they play.
+      if (mix > 0 && action === '3bet') mixClassWeights(cw, topClassWeights(Math.max(stats.vpip, w)), mix);
       // Raise wars (4-bets and 5-bets) mix premiums with ordinary hands: of 9 hands shown from
       // them in the logs, 4 were AA-JJ and 5 were K4s, Q9o, KTo, QJo and A8o, nearly all from the
       // players who raise a lot of what they play. So the narrow range gets up to the same mass
@@ -1592,6 +1680,7 @@ function ENGINE() {
     4: { aggr: 2.8, lead: 0.38, stab: 0.88, none: 0.86 },
     5: { aggr: 1.9, lead: 0.4, stab: 0.52, none: 1.22 },
   };
+  const AFTER_CALL_PLAN = { 4: { lead: 0.47 }, 5: { lead: 0.35 } };
   const AGGR_ACT = /^(bet|raise|\dbet)$/;
   // Hero's multiway bets after the flop (v1.8.28, off since v1.8.42: input.mwBetFold true turns it on, a number sets the odds): the
   // first players to answer (heads-up reads, before anyone has stayed) fold more than read to bets of about half the
@@ -2220,7 +2309,8 @@ function ENGINE() {
     if (wide != null) pre = Object.assign({}, pre, { callWide: wide });
     const shove = reraiseShove(actions.pre, sizes, stats.shoveRange) ? Math.max(pre.vpip * stats.shoveRange.vpip, stats.shoveRange.min) : null;
     const deep = stats.deepShove && reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE) ? deepShoveBlend(sizes, stats.deepShove) : null;
-    let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep);
+    let W = preflopRange(pre, actions.pre || 'pending', sizes && sizes.pre, bigRaiseLine(sizes, stats.bigRaise) ? stats.bigRaise.width : null, shove, deep,
+      stats.raiseMix ? raiseMixOf(actions.pre, sizes, stats.raiseMix, reraiseShove(actions.pre, sizes, stats.shoveRange || SHOVE_RANGE)) : 0);
     const dead = new Uint8Array(52);
     deadCards.forEach((c) => { dead[c] = 1; });
     for (let k = 0; k < NUM_COMBOS; k++) if (dead[COMBO_HI[k]] || dead[COMBO_LO[k]]) W[k] = 0;
@@ -2961,7 +3051,7 @@ function ENGINE() {
   // reach on that river card, `turn`); behind it the advice is main's. Per player (`own`): a log-odds offset u on the
   // fold, fitted on the player's own answers to hero's heads-up river bets (tally.rvAns) against the group's fold by bet
   // size (sigmoid(g0 + g1 ln(bet in bb / 8))), normal prior sd tau, moves their line so its fold over their range moves by u.
-  // `oop` (v1.8.71): only where hero is first to act on the river (out of position), and the turn part only where hero is
+  // `oop` (v1.8.75): only where hero is first to act on the river (out of position), and the turn part only where hero is
   // out of position on the turn; in position the advice is main's.
   const RIVER_LINE = { on: false, a: 0.44, b: 0.1, w: 0.16, bb0: 8, guard: 0.5, turn: true, oop: false, own: { tau: 0.2, g0: -0.457, g1: 0.168, max: 60 } };
   function riverLineOf(input) {
@@ -4416,6 +4506,90 @@ function ENGINE() {
   // hero's turn bets rank draws as buildRange's call ranges do (respDraw 2). Off: alone it lost in the simulator (v16r
   // -2.7 +- 4.5, v17r -11.6 +- 9.5 bb/100); with riverValue on v18r it added +7.5 +- 4.7 over riverValue alone, and
   // riverValue lost (CLAUDE.md, Tried and kept off 10-11 Dec).
+  // TURN_LINES.band (null; e.g. { band: [0.5, 0.7], bandOop: true }): the read's lines only where hero's turn equity
+  // against the opponent's range (over every river card, inside the turn solver) is in [lo, hi), and with bandOop only
+  // where hero is first to act out of position with nothing to call; elsewhere the turn solve is main's, bit for bit.
+  // From the turn oracle (11 Dec, v19r bots): main over-rates out-of-position turn checks with 0.5-0.7 equity, the turn
+  // solver's river after a check-check about 5bb a decision too high (the bots' check-backs are stronger than the tree's),
+  // and turnLines was +0.46 +- 0.17bb a decision there and lost with strong hands and in position.
+  // TURN_RAISE (off; input.turnRaise: a number sets mul, an object replaces fields): in the heads-up turn solver, an
+  // opponent facing hero's bet raises the top raiseFreq x mul of their range instead of the top raiseFreq (turn nodes, and
+  // river nodes when streets has 5).
+  // TURN_RAISE.own (per player; null keeps the group's mul for everyone): mul moves by exp(u), fitted on the player's own first
+  // answers to hero's heads-up turn bets (tally.tnAns: { y 0 fold / 1 call / 2 raise, f, ck, eq }), with a guard only those
+  // with hero's equity at or over it. Each answer's raise is read as predictAction's heads-up raise at its size and line x
+  // mul x exp(u); u has a normal prior, sd own.tau (Newton steps). Returns { mul (0.1 to 1.5), u, n }.
+  const TURN_RAISE = { mul: 0.5, streets: [4], guard: null, own: null };
+  function turnRaiseOwn(stats, TRS, list) {
+    const own = TRS.own;
+    if (!own || !(own.tau > 0) || !Array.isArray(list) || !list.length) return { mul: TRS.mul, u: 0, n: 0 };
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const obs = [];
+    for (const a of list.slice(-(own.max || 120))) {
+      if (!a || !(a.f > 0) || (TRS.guard > 0 && !(a.eq != null && a.eq >= TRS.guard))) continue;
+      const pa = predictAction(base, { kind: 'face', n: 4, frac: a.f, mw: false, checked: a.ck ? true : false });
+      obs.push({ r: clamp(pa.raise / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.005, 0.6), y: a.y === 2 ? 1 : 0 });
+    }
+    if (!obs.length) return { mul: TRS.mul, u: 0, n: 0 };
+    const prec = 1 / (own.tau * own.tau);
+    let u = 0;
+    for (let it = 0; it < 10; it++) {
+      // q = r x m with m = mul x exp(u): dq/du = q; log-likelihood y log q + (1 - y) log(1 - q).
+      let g = -u * prec, h = -prec;
+      for (const o of obs) { const q = clamp(o.r * TRS.mul * Math.exp(u), 1e-4, 0.95); g += o.y - (1 - o.y) * q / (1 - q); h -= (1 - o.y) * q / ((1 - q) * (1 - q)); }
+      u = clamp(u - g / h, -1.6, 1.1);
+    }
+    return { mul: clamp(TRS.mul * Math.exp(u), 0.1, 1.5), u, n: obs.length };
+  }
+  // AFTER_CALL_TREE (off; input.afterCallTree: true turns it on, an object replaces fields): in the turn solver's river
+  // subgames after the opponent only called hero's turn bet (no bet of theirs on the flop or turn), their first river
+  // action bets at these odds of their river rate: `lead` when they act first (hero in position), `stab` when hero
+  // checked first, with `bluff` of the read's bluff share (READ_PRIORS.home.afterCall's bluff part). Logs (all to 11 Dec,
+  // heads-up, every chance scored against the read's P(bet)): leads after calling hero's turn bet 0.238 where the read
+  // says 0.458 (n 101, odds 0.35; halves 0.39 / 0.31), bets after his river check 0.406 against 0.470 (n 64, odds 0.75).
+  // Without it the tree's caller leads and stabs the river at their whole river rate (0.48 in the tree).
+  // `guard` (0 = none): value only. Where hero's turn equity against the opponent's range (over every river card) is under
+  // it, the solve runs without AFTER_CALL_TREE (main's tree, bit for bit), so it can't add a bet with a weak hand.
+  // `shown` (heads-up; false = off): the same guard on the equity the advice shows (the Monte Carlo's share). Where the
+  // solve used AFTER_CALL_TREE and that share is under `guard`, the turn is solved again without it (main's solve). The
+  // two equities differ by sampling noise, so with the first guard alone a bet could still be advised at a shown equity a
+  // hair under the guard (2 of 3,106 fresh oracle decisions, at 0.444 and 0.4498); `shownGuard` sets that check's own
+  // level (tests; it is `guard` when unset). `mw` false: heads-up only (the logs and
+  // the oracle it was judged on are heads-up).
+  // `own` (null = off; { tau, max }): per player, heads-up. A log-odds offset u on both odds from the player's own chances
+  // (tally.acRiv: their first river action with nothing to call after only calling hero's turn bet; { s 'l' / 'k', p the
+  // read's P(bet) then, y 1 bet }), scored against the group's odds on the read's P(bet), normal prior sd tau, the newest
+  // `max`. Logs to 11 Dec: nobody had more than 15 such chances, and a per-player offset scored no better than the group's
+  // odds out of sample (sd 0.3 / 0.5 / 1: -0.1 / -0.3 / -1.5 nats over 101 leads), so the prior is tight and the group's
+  // odds are each player's starting point.
+  const AFTER_CALL_TREE = { lead: 0.35, stab: 0.75, bluff: 0.5, guard: 0, shown: false, mw: true, own: null };
+  function afterCallTreeOf(input) {
+    const v = input.afterCallTree;
+    if (!v) return null;
+    return Object.assign({}, AFTER_CALL_TREE, typeof v === 'object' ? v : {});
+  }
+  // AFTER_CALL_TREE.own: the player's offset { u, n } from their tally.acRiv entries.
+  function afterCallOwn(AC, list) {
+    const own = AC && AC.own;
+    if (!own || !Array.isArray(list) || !list.length) return { u: 0, n: 0 };
+    const tau = own.tau > 0 ? own.tau : 0.3, prec = 1 / (tau * tau);
+    const obs = [];
+    for (const e of list.slice(-(own.max > 0 ? own.max : 60))) {
+      if (!e || (e.s !== 'l' && e.s !== 'k') || !(e.p > 0 && e.p < 1)) continue;
+      const odds = e.s === 'k' ? AC.stab : AC.lead;
+      if (!(odds > 0)) continue;
+      obs.push({ z: Math.log(e.p / (1 - e.p)) + Math.log(odds), y: e.y ? 1 : 0 });
+    }
+    if (!obs.length) return { u: 0, n: 0 };
+    let u = 0;
+    for (let it = 0; it < 12; it++) {
+      let g = -u * prec, h = -prec;
+      for (const o of obs) { const q = 1 / (1 + Math.exp(-(o.z + u))); g += o.y - q; h -= q * (1 - q); }
+      u = clamp(u - g / h, -1.5, 1.5);
+    }
+    return { u, n: obs.length };
+  }
+  function turnRaiseOf(input) { const v = input.turnRaise; if (v == null || v === false) return null; if (typeof v === 'number') return Object.assign({}, TURN_RAISE, { mul: v }); return Object.assign({}, TURN_RAISE, typeof v === 'object' ? v : {}); }
   const TURN_LINES = { on: false, line: true, lineTurn: true, retilt: true, tiltAhead: true, respDraw: 2 };
   function turnLinesOf(input) {
     const v = input.turnLines;
@@ -4525,6 +4699,36 @@ function ENGINE() {
     if (!H || !O) return null;
     const h0 = H.local[heroCombo];
     if (h0 < 0) return null;
+    // Hero's equity against the opponent's range over the river cards (AFTER_CALL_TREE's guard, TURN_LINES.band).
+    let eqRange = null;
+    const heroEq = () => {
+      if (eqRange != null) return eqRange;
+      let tw = 0, got = 0;
+      const a = H.hi[h0], b = H.lo[h0];
+      for (const c of rivers) {
+        const RH = H.R[c], RO = O.R[c];
+        if (!RH.valid[h0]) continue;
+        const me = RH.score[h0];
+        for (let i = 0; i < O.n; i++) {
+          const w = O.w[i];
+          if (!(w > 0) || !RO.valid[i] || O.hi[i] === a || O.hi[i] === b || O.lo[i] === a || O.lo[i] === b) continue;
+          tw += w; const v = RO.score[i];
+          if (v < me) got += w; else if (v === me) got += w / 2;
+        }
+      }
+      eqRange = tw > 0 ? got / tw : 0;
+      return eqRange;
+    };
+    let AC = cfg.afterCall || null;
+    if (AC && AC.guard > 0 && !(heroEq() >= AC.guard)) AC = null;
+    // TURN_LINES.band ([lo, hi]; with bandOop only where hero is first to act out of position with nothing to call): the
+    // read's lines only where hero's equity against the range is inside the band; elsewhere main's tree, bit for bit.
+    let RM = cfg.riverModel || null, TA = cfg.tiltAhead || null, RDR = cfg.respDraw;
+    if (RM && RM.band) {
+      const spot = !RM.bandOop || (heroFirst && !heroIP && !(toCall > 0));
+      const e = spot ? heroEq() : -1;
+      if (!(spot && e >= RM.band[0] && e < RM.band[1])) { RM = null; TA = null; RDR = cfg.respDrawOff; }
+    }
     let meanH = 0;
     for (let i = 0; i < H.n; i++) meanH += H.w[i];
     meanH /= H.n;
@@ -4601,8 +4805,8 @@ function ENGINE() {
       const q = rangeQuantiles(oppW, st4.ehs);
       for (let i = 0; i < O.n; i++) qTurn[i] = q[O.idx[i]];
     }
-    // Answers to hero's turn bets rank draws higher (cfg.respDraw, RESP_DRAW).
-    const respT = respScore(st4, cfg.respDraw);
+    // Answers to hero's turn bets rank draws higher (cfg.respDraw, RESP_DRAW; RDR after TURN_LINES.band).
+    const respT = respScore(st4, RDR);
     let qTurnR = null;
     if (respT !== st4.ehs) {
       const q = rangeQuantiles(oppW, respT);
@@ -4697,13 +4901,20 @@ function ENGINE() {
       }
       return (tieCache[c] = out);
     }
-    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr, ln, cl) {
+    function fixedStrategy(acts, facingFrac, vsRaise, rootRaise, q, n5, aggS, ties, abs, qr, ln, cl, ac) {
       const st = streetStats(oppStats, n5);
-      const bf = clamp(st.betFreq, 0.05, 0.9), vr = valueShare(oppStats, betFrac);
+      let bf = clamp(st.betFreq, 0.05, 0.9), vr = valueShare(oppStats, betFrac);
+      // AFTER_CALL_TREE (cfg.afterCall; ac 'lead' or 'stab'): their first river action after only calling hero's turn bet
+      // in the tree bets at those odds of their river rate, with `bluff` of the bluffs.
+      if (ac && facingFrac == null) {
+        bf = clamp(oddsScale(st.betFreq, ac === 'stab' ? AC.stab : AC.lead), 0.03, 0.9); vr = 1 - (1 - vr) * AC.bluff;
+      }
       const N = O.n, nA = acts.length, s = new Float32Array(nA * N), pr = new Float64Array(nA);
       const hasRaise = facingFrac != null && acts.some((a) => !a.isCall && a.kind !== 'fold');
       const foldQ = facingFrac == null ? 0 : aggS * foldAtSize(oppStats, facingFrac, n5);
-      const rq = 1 - clamp(st.raiseFreq, 0.02, 0.3);
+      // TURN_RAISE (cfg.turnRaise, off): the read's raise share facing hero's bet x mul on the streets listed.
+      const trm = cfg.turnRaise && facingFrac != null && !vsRaise && !rootRaise && cfg.turnRaise.streets.includes(n5) ? cfg.turnRaise.mul : 1;
+      const rq = 1 - clamp(st.raiseFreq, 0.02, 0.3) * trm;
       // RIVER_CHECK_LINE on a river card after hero's check: the shift that keeps the read's rate over their reach (cl.r).
       let clShift = 0;
       if (cl && facingFrac == null) {
@@ -4757,7 +4968,7 @@ function ENGINE() {
     const turnBets = (cfg.turnBets || [0.33, 0.66, 1]).slice(0, 3), riverBets = (cfg.riverBets || [0.33, 0.66, 1]).slice(0, 3);
     const raiseFracs = (cfg.raiseFracs || [1]).slice(0, 2);
     let nodes = 0;
-    function makeNode(n5, card, player, hIn, oIn, facing, raisesLeft, lastToAct, vsRaise, fr, oppAgg, q, nb = 0) {
+    function makeNode(n5, card, player, hIn, oIn, facing, raisesLeft, lastToAct, vsRaise, fr, oppAgg, q, nb = 0, acl = false) {
       nodes++;
       const potNow = P0 + hIn + oIn;
       const myIn = player === 0 ? hIn : oIn;
@@ -4766,16 +4977,17 @@ function ENGINE() {
       const add = (a, k) => { if (!acts.some((x) => x.kind === a.kind && Math.abs(x.amount - a.amount) < 1e-9)) { acts.push(a); kids.push(k); } };
       const after = (amt) => (player === 0 ? [hIn + amt, oIn] : [hIn, oIn + amt]);
       // A call or check that ends the street: river cards next, or a showdown.
-      const close = (h, o, frc, agg) => {
+      const close = (h, o, frc, agg, oc) => {
         if (n5 === 5) return { term: 'show', card, hIn: h, oIn: o, nb };
         if (h >= maxIn(0) - 1e-9 || o >= maxIn(1) - 1e-9) return { term: 'allin', hIn: h, oIn: o, nb };
-        return { chance: true, hIn: h, oIn: o, fr: frc, oppAgg: agg, subs: new Array(52), nb };
+        return { chance: true, hIn: h, oIn: o, fr: frc, oppAgg: agg, subs: new Array(52), nb, acl: !!oc };
       };
       if (facing > 0) {
         add({ kind: 'fold', amount: 0 }, { term: 'fold', winner: 1 - player, hIn, oIn, card });
         const c = Math.min(facing, left);
         const [h2, o2] = after(c);
-        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg));
+        // The opponent only called hero's turn bet (no bet or raise of theirs on the turn): AFTER_CALL_TREE's river.
+        add({ kind: c >= left - 1e-9 ? 'allin' : 'call', amount: c, isCall: true }, (frc) => close(h2, o2, frc, oppAgg, !!AC && n5 === 4 && player === 1 && !oppAgg && !(toCall > 0)));
         if (raisesLeft > 0 && left > facing + 1e-9) {
           for (const rf of (player === 0 ? raiseFracs : [1])) {
             const r = Math.min(left, round(facing + rf * (potNow + facing)));
@@ -4785,7 +4997,7 @@ function ENGINE() {
           }
         }
       } else {
-        add({ kind: 'check', amount: 0 }, (frc) => (lastToAct ? close(hIn, oIn, frc, oppAgg) : makeNode(n5, card, 1 - player, hIn, oIn, 0, raisesLeft, true, false, frc, oppAgg, q, nb)));
+        add({ kind: 'check', amount: 0 }, (frc) => (lastToAct ? close(hIn, oIn, frc, oppAgg) : makeNode(n5, card, 1 - player, hIn, oIn, 0, raisesLeft, true, false, frc, oppAgg, q, nb, acl && 'stab')));
         const fracs = player === 0 ? (n5 === 4 ? turnBets : riverBets) : [betFrac];
         for (const f of fracs) {
           const b = Math.min(left, Math.max(bigBlind, round(f * potNow))); // a bet is at least the big blind
@@ -4803,9 +5015,9 @@ function ENGINE() {
         const aggS = n5 === 4 ? aggAlways : (oppAgg ? aggIfBet : aggAlways);
         // Hero raising the bet the opponent made before this decision: their range is their betting range.
         const rootRaise = !!vsRaise && n5 === 4 && toCall > 0 && oIn === 0;
-        // With the line model (cfg.riverModel.rq) an answer to hero's river bet ranks hands inside the range that reached it
+        // With the line model (cfg.riverModel.rq, RM) an answer to hero's river bet ranks hands inside the range that reached it
         // (after the opponent's own river check), as the river solver does.
-        const rmq = cfg.riverModel && cfg.riverModel.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
+        const rmq = RM && RM.rq !== false && n5 === 5 && facing > 0 && !vsRaise ? riverQuantiles(fr, card) : q;
         const ln = cfg.line && n5 === 5 && facing > 0 && !vsRaise && heroAhead(fr, card, cfg.line.guard) ? lineAt(fr, card, facing) : null;
         // RIVER_CHECK_LINE (turn part): the opponent's river decision after hero's river check (lastToAct), hero ahead of
         // their reach on that card. Their reach there, valid on the card, sets the rate the line keeps.
@@ -4817,8 +5029,8 @@ function ENGINE() {
         }
         n.fixed = fixedStrategy(acts, facing > 0 ? facing / (potNow - facing) : null, !!vsRaise, rootRaise, rmq, n5, aggS, n5 === 5 ? riverTies(card) : null,
           !ln && n5 === 5 && cfg.madeCall > 0 && facing > 0 && !vsRaise && !heroAhead(fr, card) ? riverAbs(card) : null,
-          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln, cl);
-        if (cfg.riverModel && !(facing > 0) && (n5 === 5 || cfg.riverModel.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
+          n5 === 4 && qTurnR && facing > 0 && !vsRaise ? qTurnR : null, ln, cl, acl && n5 === 5 && !(facing > 0) ? acl : null);
+        if (RM && !(facing > 0) && (n5 === 5 || RM.turn !== false) && lineModel(n.fixed, acts, fr, potNow, n5, oIn, oppAgg, card)) n.lineFixed = true;
         // Reach under the read's strategy, so river subgames know the read's range there.
         n.kids = kids.map((k, j) => {
           if (typeof k !== 'function') return k;
@@ -4829,12 +5041,12 @@ function ENGINE() {
       } else n.kids = kids.map((k) => (typeof k === 'function' ? k(fr) : k));
       return n;
     }
-    // The read's line model (applyAction) at the opponent's first action of a street (cfg.riverModel): checks keep the
+    // The read's line model (applyAction) at the opponent's first action of a street (cfg.riverModel, RM): checks keep the
     // slow-play floor and the range noise, bets the noise and the strength tilt the river solver gives a bet (a betting line's
     // learned tilt in place of the passive one, the chips of the bet, a bet into hero's river check). Each hand's check and
     // bet weights are those lines' weights for it, the line frequencies stay the read's.
     function lineModel(s, acts, w0, potNow, n5, oIn, oppAgg, card) {
-      const rm = cfg.riverModel, N = O.n, nA = acts.length, sts = streetStats(oppStats, n5);
+      const rm = RM, N = O.n, nA = acts.length, sts = streetStats(oppStats, n5);
       let ci = -1;
       for (let j = 0; j < nA; j++) if (acts[j].kind === 'check') ci = j;
       if (ci < 0 || nA < 2) return false;
@@ -4937,10 +5149,10 @@ function ENGINE() {
       return (ch.rt[c] = g);
     }
     // The strength tilt the river solver will give the opponent's range at the river and the turn root's read lacks
-    // (cfg.tiltAhead): the chips-in tilt for the chips added on the turn, and the betting lines' learned tilt in place of
+    // (cfg.tiltAhead, TA): the chips-in tilt for the chips added on the turn, and the betting lines' learned tilt in place of
     // the passive one once they bet or raised the turn. Ranked by turn strength inside the read's reach, as buildRange.
     function tiltAhead(ch) {
-      const ta = cfg.tiltAhead;
+      const ta = TA;
       if (!ta) return null;
       let dl = 0;
       const ct = oppStats.chipTilt;
@@ -4974,7 +5186,7 @@ function ENGINE() {
     }
     function riverRoot(ch, c) {
       const q = riverQuantiles(ch.fr, c);
-      return makeNode(5, c, heroIP ? 1 : 0, ch.hIn, ch.oIn, 0, 1, false, false, ch.fr, ch.oppAgg, q, ch.nb);
+      return makeNode(5, c, heroIP ? 1 : 0, ch.hIn, ch.oIn, 0, 1, false, false, ch.fr, ch.oppAgg, q, ch.nb, ch.acl && 'lead');
     }
     const fr0 = Float64Array.from(O.w);
     const root = toCall > 0
@@ -5063,10 +5275,10 @@ function ENGINE() {
           const vH = H.R[c].valid, vO = O.R[c].valid, mH = P.mH, mO = P.mO;
           for (let i = 0; i < H.n; i++) mH[i] = vH[i] ? rH[i] : 0;
           for (let i = 0; i < O.n; i++) mO[i] = vO[i] ? rO[i] : 0;
-          if (cfg.riverModel && heroIP && cfg.riverModel.retilt !== false) {
+          if (RM && heroIP && RM.retilt !== false) {
             const g = retilt(n, c);
             if (g) tiltReach(mO, g, n, c);
-          } else if (cfg.tiltAhead) {
+          } else if (TA) {
             if (n.tf === undefined) n.tf = tiltAhead(n);
             if (n.tf) tiltReach(mO, n.tf, n, c);
           }
@@ -5223,10 +5435,10 @@ function ENGINE() {
         for (const c of sample) {
           k.maskCopy(mH.byteOffset, rH.byteOffset, H.K.R[c].mask, ev(H.n));
           k.maskCopy(mO.byteOffset, rO.byteOffset, O.K.R[c].mask, ev(O.n));
-          if (cfg.riverModel && heroIP && cfg.riverModel.retilt !== false) {
+          if (RM && heroIP && RM.retilt !== false) {
             const g = retilt(n, c);
             if (g) tiltReach(mO, g, n, c);
-          } else if (cfg.tiltAhead) {
+          } else if (TA) {
             if (n.tf === undefined) n.tf = tiltAhead(n);
             if (n.tf) tiltReach(mO, n.tf, n, c);
           }
@@ -5297,14 +5509,14 @@ function ENGINE() {
     const norm = tot[h0] > 0 ? tot[h0] : 1;
     let t = 0;
     for (let a = 0; a < root.acts.length; a++) t += root.sum[a * SH + h0];
-    return {
+    return Object.assign({
       iterations: ran, combos: [H.n, O.n], nodes,
       actions: root.acts.map((a, j) => ({
         kind: a.kind, amount: a.amount, frac: a.frac,
         freq: t > 0 ? root.sum[j * SH + h0] / t : 1 / root.acts.length,
         ev: root.vals[j][h0] / norm,
       })),
-    };
+    }, AC ? { ac: true } : {});
   }
 
   // ---------- Flop solver (computer only) ----------
@@ -6749,7 +6961,39 @@ function ENGINE() {
   // opponent's fold to hero's bets moves by b x (hero's showdown share - 0.5) in log-odds. The share is a quick Monte
   // Carlo (EQ_FOLD.iters, fixed seed, no solvers) unless input.eqFoldEq gives it.
   // side: 'both' (b x (share - at)), 'weak' (only lower folds, share under at) or 'strong' (only higher folds).
-  const EQ_FOLD = { b: 0.75, iters: 3000, streets: [3, 4, 5], side: 'both', at: 0.5 };
+  const EQ_FOLD = { b: 0.75, iters: 3000, streets: [3, 4, 5], side: 'both', at: 0.5, own: null };
+  // EQ_FOLD.own (per player; null keeps the group's b for everyone): on the turn b moves by u, fitted on the player's own
+  // first answers to hero's heads-up turn bets with hero's equity known (tally.tnAns: { y 0 fold / 1 call / 2 raise, f,
+  // ck, eq }). Each answer is scored as predictAction's heads-up fold at its size and line plus (b + u) x z, z hero's
+  // equity over `at` on EQ_FOLD's side; u has a normal prior, sd own.tau (Newton steps). Returns { b (at least 0), u, n }.
+  function eqFoldZ(EQF, eq) {
+    const z = +eq - (EQF.at != null ? EQF.at : 0.5);
+    return EQF.side === 'weak' ? Math.min(0, z) : EQF.side === 'strong' ? Math.max(0, z) : z;
+  }
+  function eqFoldOwn(stats, EQF, list) {
+    const own = EQF.own;
+    if (!own || !(own.tau > 0) || !Array.isArray(list) || !list.length) return { b: EQF.b, u: 0, n: 0 };
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const obs = [];
+    for (const a of list.slice(-(own.max || 120))) {
+      if (!a || a.eq == null || !(a.f > 0) || !isFinite(+a.eq)) continue;
+      const z = eqFoldZ(EQF, a.eq);
+      if (!z) continue;
+      const pa = predictAction(base, { kind: 'face', n: 4, frac: a.f, mw: false, checked: a.ck ? true : false });
+      const p = clamp(pa.fold / Math.max(1e-9, pa.fold + pa.call + pa.raise), 0.02, 0.98);
+      obs.push({ l: Math.log(p / (1 - p)), z, y: a.y === 0 ? 1 : 0 });
+    }
+    if (!obs.length) return { b: EQF.b, u: 0, n: 0 };
+    const prec = 1 / (own.tau * own.tau);
+    let u = 0;
+    for (let it = 0; it < 8; it++) {
+      let g = -u * prec, h = -prec;
+      for (const o of obs) { const q = 1 / (1 + Math.exp(-(o.l + o.z * (EQF.b + u)))); g += o.z * (o.y - q); h -= o.z * o.z * q * (1 - q); }
+      u = clamp(u - g / h, -3, 3);
+    }
+    // Never past zero: the player's own answers can take the shift away, not turn it around (the side stays one way).
+    return { b: Math.max(0, EQF.b + u), u, n: obs.length };
+  }
   function eqFoldOf(input) {
     const v = input.eqFold;
     if (v == null || v === false) return null;
@@ -6857,6 +7101,15 @@ function ENGINE() {
     const INIT = street > 0 && input.initiative && Array.isArray(input.history)
       ? (typeof input.initiative === 'object' ? input.initiative : INITIATIVE) : null;
     const initR = INIT ? initiativeRoles(input.history) : null;
+    // AFTER_CALL_PLAN (off; input.afterCallPlan: true turns it on, an object replaces the odds): in the lookahead's later
+    // streets (makePlan), a player who only called hero's bet on the street before and acts first on the next one bets
+    // ('lead') at these odds of their bet rate; the initiative read (INIT) wins where it is on. Only the plan, never the
+    // ranges. Logs (all to 11 Dec, heads-up, each chance against the read's P(bet)): turn leads after calling hero's flop
+    // bet 0.187 where the read says 0.318 (n 235, odds 0.47, halves 0.42 / 0.51; refitted in time order +9.2 nats), river
+    // leads after calling his turn bet odds 0.35 (n 101, +9.5); bets after his check (stab) are on target on the turn
+    // (odds 0.98, n 125) and not supported out of sample on the river, so they are left as read.
+    const PAC = street > 0 && street < 5 && input.afterCallPlan
+      ? (typeof input.afterCallPlan === 'object' ? input.afterCallPlan : AFTER_CALL_PLAN) : null;
     // Multiway bet folds (MW_BET_FOLD, v1.8.28; per player since v1.8.29; off since v1.8.42): input.mwBetFold true turns
     // it on, a number sets the table's odds, an object replaces fields ({ tau: 0 }: the table's odds for everyone, as in
     // v1.8.28). On the hands after it was merged (6-11 Nov) it read the all-fold at hero's 40%+ multiway bets 0.38 where
@@ -6908,6 +7161,8 @@ function ENGINE() {
         callWidth: input.callWidth,
         // Raises after the flop follow preflop aggression (RAISE_LINK; false is the v1.8.64 rule, a number sets the slope).
         raiseLink: input.raiseLink,
+        // Preflop raises as a mix (RAISE_MIX; false is the v1.8.69 rule, an object replaces fields).
+        raiseMix: input.raiseMix,
       };
       const stats = computeStats(o.tally, tableStyle, input.pool, ctx);
       // Heads-up fold rates for the lookahead once everyone else has folded (playOut).
@@ -6941,6 +7196,15 @@ function ENGINE() {
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
         }
       }
+      // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, reported for the hand log
+      // (stats.raiseMixOwn, `on` whether the read used them). input.raiseMix false skips it.
+      if (input.raiseMix !== false) {
+        const own = stats.raiseMix || raiseMixOwn(o.tally && o.tally.shows, RAISE_MIX);
+        if (own.n || own.nrr) {
+          stats.raiseMixOwn = { m: own.m, rr: own.rr, n: own.n, nrr: own.nrr, on: !!stats.raiseMix };
+          if (statsHU) statsHU.raiseMixOwn = stats.raiseMixOwn;
+        }
+      }
       if (input.flopBigRaise) { stats.flopBigRaise = true; if (statsHU) statsHU.flopBigRaise = true; }
       // input.reraiseLines: false reads a re-raise war after the flop as one raise again (before v1.8.10).
       if (input.reraiseLines === false) { stats.reraiseLines = false; if (statsHU) statsHU.reraiseLines = false; }
@@ -6959,7 +7223,13 @@ function ENGINE() {
         if (betaMw && c > 0) stats.commitOdds = Math.exp(betaMw * c);
         if (beta && c > 0 && statsHU) statsHU.commitOdds = Math.exp(beta * c);
       }
-      { const EQF = eqFoldOf(input); if (EQF && !ctx.multiway && input.eqFoldEq != null && EQF.streets.includes(street)) { const z = +input.eqFoldEq - (EQF.at != null ? EQF.at : 0.5); stats.eqFoldOdds = Math.exp(EQF.b * (EQF.side === 'weak' ? Math.min(0, z) : EQF.side === 'strong' ? Math.max(0, z) : z)); } }
+      { const EQF = eqFoldOf(input);
+        if (EQF && !ctx.multiway && input.eqFoldEq != null && EQF.streets.includes(street)) {
+          // Per player on the turn (EQ_FOLD.own): their own answers to hero's turn bets move b.
+          const own = EQF.own && street === 4 ? eqFoldOwn(stats, EQF, o.tally && o.tally.tnAns) : null;
+          if (own && own.n) stats.eqFoldOwn = own;
+          stats.eqFoldOdds = Math.exp((own ? own.b : EQF.b) * eqFoldZ(EQF, input.eqFoldEq));
+        } }
       if (input.bigBetMedium === false) { stats.bigBetMedium = null; if (statsHU) statsHU.bigBetMedium = null; }
       // input.afterCall: false turns READ_PRIORS.home.afterCall off, an object replaces it (simulator).
       if (input.afterCall != null) {
@@ -7454,7 +7724,7 @@ function ENGINE() {
         st.foldShift = (VARIANTS[v].foldShift || 0) + (opps[i].stats.foldShift || 0);
         plans[key] = makePlan({ stats: st, sampler: opps[i].sampler },
           { street, dead, current, runouts, seed: (seed ^ (0x5bd1e995 + i * 7919)) >>> 0, samples: input.planSamples, aggro: opps[i].aggroFold,
-            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, resp: respNow, initiative: INIT, heroIP: heroIPvs[i] });
+            draws: planDraws[i] || (planDraws[i] = {}), madeCall: PMC, resp: respNow, initiative: INIT || PAC, heroIP: heroIPvs[i] });
       }
       return plans[key];
     }
@@ -7995,27 +8265,48 @@ function ENGINE() {
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
     }
-    // Computer mode, heads-up turn: solve the turn and the river together.
-    if (!solved && street === 4 && opps.length === 1 && input.turnSolver === true && stack > 0) {
+    // Computer mode, heads-up turn: solve the turn and the river together. huTurnCfg() is the solve's settings (also used by
+    // AFTER_CALL_TREE.shown's second solve, acShownCheck).
+    const huTurnCfg = () => {
       const o = opps[0], oi = input.opponents[0], TL = turnLinesOf(input);
       const heroStats = computeStats({}, HERO_STYLE);
       const heroActs = Object.assign({ pre: 'call', flop: 'call' }, input.heroActions || {});
       const aggS = aggScaleOf(o.stats);
-      const ts = turnSolve({ raisePrice: input.raisePrice !== false,
+      const oppWT = buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+      // TURN_RAISE.guard: only with hero's hand beating that share of their range (value only).
+      const TRS = turnRaiseOf(input), trOK = TRS && (!(TRS.guard > 0) || rangeShare(heroCombo, oppWT, board, strengths[4].hs) >= TRS.guard);
+      // Per player (TURN_RAISE.own): their own answers to hero's turn bets move the multiplier.
+      const trOwn = trOK && TRS.own ? turnRaiseOwn(o.stats, TRS, oi.tally && oi.tally.tnAns) : null;
+      const trUse = trOK ? (trOwn && trOwn.n ? Object.assign({}, TRS, { mul: trOwn.mul }) : TRS) : null;
+      return { raisePrice: input.raisePrice !== false,
         board, heroCombo, strengths4: strengths[4], bigBlind,
         heroW: buildRange(heroStats, heroActs, strengths, board, input.heroSizes, input.heroPfAggressor, input.heroPosition, true),
-        oppW: buildRange(o.stats, o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position),
+        oppW: oppWT,
         oppStats: Object.assign({}, o.stats, { foldShift: 0 }), p: o.stats.exploitWeight,
-        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD,
+        aggScale: o.aggroFold ? aggS : 1, aggScaleIfAgg: aggS, madeCall: TMC, madeCallGuard: RV && RV.turn ? RV.guard : null, respDraw: TL && TL.respDraw ? TL.respDraw : RD, respDrawOff: RD,
         line: RLN && RLN.turn && (!RLN.oop || !inPosition) ? Object.assign({}, RLN, { u: riverLineOwn(RLN, oi.tally && oi.tally.rvAns).u }) : null,
         checkLine: RCL && RCL.turn ? RCL : null,
         pot: potWin, toCall, stack: isFinite(stack) ? stack : 100 * bigBlind + pot,
         heroFirst: toCall <= 0 && o.pending, heroIP: inPosition,
         iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
         turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
-        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null,
+        riverModel: TL, tiltAhead: TL && TL.tiltAhead ? {} : null, turnRaise: trUse, afterCall: acHU(oi),
         oppAggLine: ['flop', 'turn'].some((x) => /bet|raise/.test((o.actions && o.actions[x]) || '')),
-      });
+      };
+    };
+    // AFTER_CALL_TREE heads-up, with the player's own offset (AFTER_CALL_TREE.own; acOwnUse for the result).
+    let acOwnUse = null;
+    function acHU(oi) {
+      const AC = afterCallTreeOf(input);
+      if (!AC || !AC.own) return AC;
+      const own = afterCallOwn(AC, oi && oi.tally && oi.tally.acRiv);
+      acOwnUse = { u: Math.round(own.u * 1000) / 1000, n: own.n };
+      if (!own.n) return AC;
+      const m = Math.exp(own.u);
+      return Object.assign({}, AC, { lead: AC.lead * m, stab: AC.stab * m });
+    }
+    if (!solved && street === 4 && opps.length === 1 && input.turnSolver === true && stack > 0) {
+      const ts = turnSolve(huTurnCfg());
       if (ts) { solved = Object.assign(ts, { kind: 'turn' }); target = Math.min(target, 6000); }
     }
     // Computer mode, multiway turn (2-4 opponents, no side pots): the turn solver against the
@@ -8042,6 +8333,7 @@ function ENGINE() {
           iterations: input.turnIterations, timeMs: input.turnTimeMs, riverSamples: input.turnRiverSamples, seed,
           turnBets: input.turnBets, riverBets: input.turnRiverBets, raiseFracs: input.turnRaises,
           multi: { kappa: field.kappa, K: opps.length, rho: input.turnFieldRho != null ? input.turnFieldRho : 0.4 },
+          afterCall: ((AC) => (AC && AC.mw !== false ? AC : null))(afterCallTreeOf(input)),
         });
         if (ts) { solved = Object.assign(ts, { kind: 'turn', field: opps.length, multiway: opps.length }); target = Math.min(target, 6000); }
       }
@@ -8360,7 +8652,7 @@ function ENGINE() {
       // Close spots: play a mix, so friends' helpers can't learn a fixed pattern. The better
       // option gets 50-100% depending on its edge, and the seed picks which one to show.
       let mix = null;
-      if (solved) return solvedResult();
+      if (solved) { acShownCheck(); return solvedResult(); }
       if (close && runnerUp && input.mix !== false) {
         const fb = Math.round((0.5 + 0.5 * clamp(margin / closeThreshold, 0, 1)) * 20) / 20;
         mix = [{ kind: best.kind, amount: best.amount, label: best.label, freq: fb },
@@ -8411,6 +8703,24 @@ function ENGINE() {
       const base = scenarios.find((s) => s.kind !== 'fold');
       const share = base && base.showdowns ? base.shareSum / base.showdowns : 1;
       return share < +input.mwRaiseEq;
+    }
+
+    // AFTER_CALL_TREE.shown (heads-up): a turn solve that used the after-call tree, with the equity the advice shows (the
+    // Monte Carlo's share, as finish() reports it) under the guard, is replaced by the solve without it (main's solve). In
+    // the computer's and phone's final pass (solves merged from the workers) it gets input.turnRedoMs.
+    let acShown = null;
+    function acShownCheck() {
+      const AC = afterCallTreeOf(input);
+      // The player's offset for the result where the workers did the solve (the computer's and phone's final pass).
+      if (AC && AC.own && !acOwnUse && solved && solved.kind === 'turn' && opps.length === 1 && street === 4) acHU(input.opponents[0]);
+      if (!AC || !AC.shown || !(AC.guard > 0) || !solved || solved.kind !== 'turn' || !solved.ac || opps.length !== 1 || street !== 4) return;
+      const base = scenarios.find((s) => s.kind !== 'fold');
+      const share = base && base.showdowns ? base.shareSum / base.showdowns : 1;
+      if (share >= (AC.shownGuard != null ? AC.shownGuard : AC.guard)) return;
+      const cfg = Object.assign(huTurnCfg(), { afterCall: null });
+      if (input.turnRedoMs > 0) { cfg.timeMs = input.turnRedoMs; if (!cfg.iterations) cfg.iterations = 20000; }
+      const ts = turnSolve(cfg);
+      if (ts) { solved = Object.assign(ts, { kind: 'turn' }); acShown = { share: Math.round(share * 1000) / 1000 }; }
     }
 
     // Advice from the river solve: its frequencies and EVs for hero's real hand.
@@ -8503,6 +8813,8 @@ function ENGINE() {
         ...(rvUse ? { riverValue: rvUse } : {}),
         ...(rlnUse ? { riverLine: rlnUse } : {}),
         ...(rclUse ? { checkLine: rclUse } : {}),
+        ...(acShown ? { afterCallShown: acShown } : {}),
+        ...(acOwnUse ? { afterCallOwn: acOwnUse } : {}),
         heroPot: hpt ? { tilt: hpt.tilt, n: hpLearned ? hpLearned.n : 0, ramp: Math.round(heroPotRamp * 100) / 100, own: opps.map((o) => o.stats.heroPotOwn || null) } : null,
         solver: solved ? { kind: solved.kind || 'river', iterations: solved.iterations, runs: solved.runs || 1, exploitWeight: opps[0].stats.exploitWeight, field: solved.field || solved.multiway || 0 } : null,
         equity, potOdds, hero: heroInfo, impliedOddsNeeded,
@@ -8544,7 +8856,7 @@ function ENGINE() {
       target = 0;
     }
 
-    const solvedOut = () => (solved ? { kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) } : null);
+    const solvedOut = () => (solved ? Object.assign({ kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) }, solved.ac ? { ac: true } : {}) : null);
     return { step, result, partial, solvedOut, target, scenarios };
   }
 
@@ -8560,7 +8872,7 @@ function ENGINE() {
       n++; its += g.iterations || 0;
     }
     acts.forEach((a) => { a.freq /= n; a.ev /= n; });
-    return { kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts };
+    return Object.assign({ kind: got[0].kind, iterations: its, runs: n, field: got[0].field || got[0].multiway || 0, actions: acts }, got.some((g) => g.ac) ? { ac: true } : {});
   }
 
   // Which solver will decide this spot (keep in step with createAnalysis): 'preflop', 'flop' and
@@ -8653,7 +8965,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -8707,6 +9019,8 @@ ENGINE();
   const MAX_CHK_TO = 240;
   const MAX_RV_BETS = 240;
   const MAX_RV_ANS = 60;
+  const MAX_TN_ANS = 120;
+  const MAX_AC_RIV = 60;
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -8716,7 +9030,7 @@ ENGINE();
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -8800,6 +9114,15 @@ ENGINE();
       // First answers to hero's river bets heads-up (v1.8.69, RIVER_LINE's per-player offset): { y: 1 fold / 0 call or
       // raise, b: the bet in big blinds, t: time }. Newest MAX_RV_ANS.
       rvAns: [],
+      // First answers to hero's turn bets heads-up (v1.8.75, data for per-player turn reads: TURN_RAISE, EQ_FOLD): { y: 0
+      // fold / 1 call / 2 raise, f: hero's bet over the pot before it, b: the bet in big blinds, ck: 1 when they had checked
+      // the turn to hero, eq: hero's showdown share against their range from the advice for that bet (null without one),
+      // t: time }. Newest MAX_TN_ANS.
+      tnAns: [],
+      // Their first river action with nothing to call heads-up, after only calling hero's turn bet (no bet or raise of
+      // theirs on the flop or turn; v1.8.74, AFTER_CALL_TREE's per-player offset): { s: 'l' they act first (a lead) / 'k'
+      // after hero's river check, p: the read's P(bet) then, y: 1 bet, t: time }. Newest MAX_AC_RIV.
+      acRiv: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -8829,7 +9152,7 @@ ENGINE();
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns') continue;
+      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -8887,6 +9210,14 @@ ENGINE();
     for (const t of list) for (const a of t.rvAns || []) ra.push(a);
     ra.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.rvAns = ra.slice(-MAX_RV_ANS);
+    const ta = [];
+    for (const t of list) for (const a of t.tnAns || []) ta.push(a);
+    ta.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+    out.tnAns = ta.slice(-MAX_TN_ANS);
+    const ar = [];
+    for (const t of list) for (const a of t.acRiv || []) ar.push(a);
+    ar.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+    out.acRiv = ar.slice(-MAX_AC_RIV);
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -9606,6 +9937,13 @@ ENGINE();
           const rd = this.scorePrediction(r.tally, Object.assign(d, { pos: this.posGroup(p.id) }), this.readTally(p.auth));
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
+          // Their first river action heads-up after only calling hero's turn bet (tally.acRiv, AFTER_CALL_TREE's per-player
+          // offset): a lead, or a bet or check after hero's river check.
+          if (d.kind === 'open' && rd && street === 5 && !multiway) {
+            const me = h.players[this.heroId()];
+            const s = me && !me.folded && me.id !== p.id && p.seq.river.length === 1 ? PatioTracker.afterCallRole(p.seq, me.seq) : null;
+            if (s) PatioTracker.addAcRiv(r.tally, rd, s, kind === 'bet', this.now());
+          }
         }
         // A chance to bet after hero checked to them with only the two of them left (tally.chkTo, Mark mode's part 2).
         if (!(facing > 0) && (kind === 'check' || kind === 'bet') && !multiway) {
@@ -9617,11 +9955,30 @@ ENGINE();
           h.rvOpen = null;
           PatioTracker.addRvAns(r.tally, kind === 'fold', facing / h.bigBlind, this.now());
         }
+        // The first answer to hero's turn bet with only the two of them left (tally.tnAns).
+        if (street === 4 && facing > 0 && !multiway && (kind === 'fold' || kind === 'call' || kind === 'raise') && h.tnOpen && h.tnOpen.id === p.id && h.bigBlind > 0) {
+          const o = h.tnOpen;
+          h.tnOpen = null;
+          PatioTracker.addTnAns(r.tally, kind === 'fold' ? 0 : kind === 'call' ? 1 : 2, o.f, o.bet / h.bigBlind, o.ck, o.eq, this.now());
+        }
       }
       // Hero opens the river betting with one player left: that player's answer is counted (above).
       if (street === 5 && isHero) {
         const left = Object.values(h.players).filter((x) => !x.folded && x.id !== p.id);
         h.rvOpen = kind === 'bet' && !(facing > 0) && left.length === 1 ? left[0].id : null;
+      }
+      // Hero opens the turn betting with one player left: that player's answer is counted (above), with the equity from the
+      // advice for this bet (logAction has just matched it).
+      if (street === 4 && isHero) {
+        const left = Object.values(h.players).filter((x) => !x.folded && x.id !== p.id);
+        h.tnOpen = null;
+        if (kind === 'bet' && !(facing > 0) && left.length === 1 && potBefore > 0) {
+          // A rebuild replays raw events with no advice shown: the stored hand's advice stands in (replayEntries).
+          const advs = (h.advice && h.advice.length ? h.advice : this.replayAdvice) || [];
+          const adv = advs.slice().reverse().find((a) => a && a.street === 4 && /^bet/.test(a.did || ''));
+          const o = left[0];
+          h.tnOpen = { id: o.id, f: added / potBefore, bet: added, ck: !!(o.seq.turn && o.seq.turn[0] === 'check'), eq: adv && adv.equity != null ? adv.equity : null };
+        }
       }
       if (r) this.extraStats(p, r.tally, kind, facing, key);
       // Hero's opening bet into 2+ opponents after the flop, and each answer to it until someone stays (MW_BET_FOLD's
@@ -9770,6 +10127,7 @@ ENGINE();
       }
       if (h.started) this.logHand();
       this.rescoreStale(this.rescoreLimit != null ? this.rescoreLimit : 6);
+      this.fillRaiseMl(this.rescoreLimit != null ? this.rescoreLimit : 6, Object.values(h.players).map((p) => p.auth));
       this.emit('handEnd', h);
       this.emit('save', this.db);
     }
@@ -9983,6 +10341,40 @@ ENGINE();
             const fit = this.scorer(sh, others);
             if (fit) sh.fit = fit;
           } catch (e) { /* keep the old fit */ }
+        }
+      }
+      return done;
+    }
+
+    // Shows scored before v1.8.74 were scored on the old read of raises (the top PFR of hands) and have no fit.ml (the
+    // shown raise's log-likelihood at each RAISE_MIX share, which the player's own shares are learned from). Up to `limit`
+    // of them a hand are scored again on the current read, like rescoreStale (the show itself left out); `first` lists
+    // the accounts to do first (the players dealt into this hand, so the reads in use fill in before the rest). Only
+    // shows whose preflop line is a raise or a first re-raise are touched, and until its turn comes a show keeps its old
+    // fit, so no learned read goes blank meanwhile (a FIT_VERSION bump would leave every show out until rescored). A
+    // show the mix doesn't apply to (an all-in re-raise, a raise to 8bb+) reads as before, keeps its fit and is tried
+    // once (`mlTried`). Returns how many shows were scored.
+    fillRaiseMl(limit, first) {
+      if (!this.scorer || !(limit > 0)) return 0;
+      let done = 0;
+      const seen = new Set(), order = [];
+      const add = (id) => { if (id != null && this.db.players[id] && !seen.has(id)) { seen.add(id); order.push(id); } };
+      for (const a of first || []) for (const id of this.groupOf(a)) add(id);
+      for (const id of Object.keys(this.db.players)) add(id);
+      for (const id of order) {
+        const r = this.db.players[id];
+        for (const sh of (r.tally && r.tally.shows) || []) {
+          if (done >= limit) return done;
+          const pre = sh && sh.actions && sh.actions.pre;
+          if (!sh || sh.folded || !sh.fit || sh.fit.ml || sh.mlTried || (pre !== 'raise' && pre !== '3bet')) continue;
+          sh.mlTried = 1;
+          done++;
+          try {
+            const rt = this.readTally(id) || r.tally;
+            const others = Object.assign({}, rt, { shows: (rt.shows || []).filter((x) => x !== sh) });
+            const fit = this.scorer(sh, others);
+            if (fit && Array.isArray(fit.ml)) { sh.fit = fit; delete sh.mlTried; }
+          } catch (e) { /* keep the fit as it is */ }
         }
       }
       return done;
@@ -10321,6 +10713,51 @@ ENGINE();
       return n;
     }
 
+    // First answers to hero's turn bets heads-up, from hands stored before v1.8.75 (tally.tnAns), oldest first, with hero's
+    // equity from the advice logged for that bet. Meant to run once, before any hand of this version. Returns how many were
+    // added.
+    tagTnAns(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      let n = 0;
+      for (const e of list) {
+        const bb = e.bigBlind || 0;
+        if (!(bb > 0)) continue;
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        const folded = new Set(), ids = {}, checked = new Set();
+        const adv = (e.advice || []).filter((a) => a && a.street === 4 && /^bet/.test(a.did || ''));
+        let open = null;
+        log.forEach((x, i) => {
+          if (x.st === 'turn') {
+            const left = e.players.filter((p) => p && !folded.has(p.name));
+            if (x.hero) {
+              open = null;
+              if (x.act === 'bet' && !(x.facing > 0) && left.length === 2 && x.pot > 0) {
+                const o = left.find((p) => !p.hero);
+                const a = adv.length ? adv[adv.length - 1] : null;
+                open = o ? { name: o.name, f: x.amt / x.pot, bet: x.amt, ck: checked.has(o.name), eq: a && a.equity != null ? a.equity : null } : null;
+              }
+            } else if (open && open.name === x.who && x.facing > 0 && (x.act === 'fold' || x.act === 'call' || x.act === 'raise')) {
+              const id = ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw));
+              const r = id && this.db.players[id];
+              if (r) { PatioTracker.addTnAns(r.tally || (r.tally = blankTally()), x.act === 'fold' ? 0 : x.act === 'call' ? 1 : 2, open.f, open.bet / bb, open.ck, open.eq, (e.t || 0) + i); n++; }
+              open = null;
+            }
+            if (!x.hero && x.act === 'check') checked.add(x.who);
+          }
+          if (x.act === 'fold') folded.add(x.who);
+        });
+      }
+      return n;
+    }
+
     // The small blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored
     // before, oldest first, as the live tracker counts them (the player who posted the small blind, at their first action
     // with no raise before it). These are decayed counts, so each chance is shrunk by DECAY once for every later stored hand
@@ -10414,6 +10851,49 @@ ENGINE();
             }
           }
           if (x.st === 'flop') { flopActed.add(x.who); if (x.act === 'bet') flopBet = true; }
+        });
+      }
+      return n;
+    }
+
+    // AFTER_CALL_TREE's chances from hands stored before v1.8.74 (tally.acRiv), oldest first, each with the current read's
+    // P(bet) (as tagBetRecent). Needs the predictor. Meant to run once, before any hand of this version. Returns how many
+    // were added.
+    tagAcRiv(entries) {
+      if (!this.predictor) return 0;
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      const reads = {};
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act && x.act !== 'sb' && x.act !== 'bb');
+        const folded = new Set(), seqs = {}, ids = {};
+        const seqOf = (name) => seqs[name] || (seqs[name] = { flop: [], turn: [], river: [] });
+        const heroName = (e.players.find((q) => q && q.hero) || {}).name;
+        log.forEach((x, i) => {
+          if (x.st === 'river' && !x.hero && !(x.facing > 0) && (x.act === 'check' || x.act === 'bet') && heroName != null && !folded.has(heroName)
+            && !seqOf(x.who).river.length && e.players.filter((q) => q && !folded.has(q.name)).length === 2) {
+            const sr = PatioTracker.afterCallRole(Object.assign({}, seqOf(x.who), { river: [x.act] }), seqOf(heroName));
+            const id = sr ? (ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw))) : null;
+            const r = id && this.db.players[id];
+            if (r) {
+              try {
+                const key = (this.canon ? this.canon(id) : id) + '|5';
+                const rd = reads[key] || (reads[key] = this.predictor(this.readTally(id) || r.tally || blankTally(), { kind: 'open', n: 5, out: x.act, cbet: false, mw: false })[0]);
+                PatioTracker.addAcRiv(r.tally || (r.tally = blankTally()), rd, sr, x.act === 'bet', (e.t || 0) + i);
+                n++;
+              } catch (err) { /* optional */ }
+            }
+          }
+          if (x.st === 'flop' || x.st === 'turn' || x.st === 'river') seqOf(x.who)[x.st].push(x.act);
+          if (x.act === 'fold') folded.add(x.who);
         });
       }
       return n;
@@ -10605,6 +11085,9 @@ ENGINE();
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
           pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          // v1.8.74: the player's own shares of raises (m) and first re-raises (rr) that come from everything they play
+          // (RAISE_MIX), with the showdown raises (n) and re-raises (nrr) they rest on.
+          rm: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,
           certainty: o.stats.certainty != null ? r2(o.stats.certainty) : undefined,
         }));
       }
@@ -10781,11 +11264,40 @@ ENGINE();
       if (t.rvAns.length > MAX_RV_ANS) t.rvAns.splice(0, t.rvAns.length - MAX_RV_ANS);
     }
 
+    // A first answer to hero's turn bet heads-up (tally.tnAns): fold / call / raise (0 / 1 / 2), hero's bet over the pot,
+    // the bet in big blinds, whether they had checked to hero, hero's equity from the advice (or null), and when.
+    static addTnAns(t, y, f, bb, ck, eq, time) {
+      if (!t.tnAns) t.tnAns = [];
+      const r3 = (x) => Math.round(x * 1000) / 1000;
+      t.tnAns.push({ y: y | 0, f: r3(+f || 0), b: Math.round((+bb || 0) * 10) / 10, ck: ck ? 1 : 0, eq: eq != null && isFinite(+eq) ? r3(+eq) : null, t: time || 0 });
+      if (t.tnAns.length > MAX_TN_ANS) t.tnAns.splice(0, t.tnAns.length - MAX_TN_ANS);
+    }
+
     // A chance to bet after hero's check, heads-up (tally.chkTo): the street, whether they bet, and when.
     static addChkTo(t, street, bet, time) {
       if (!t.chkTo) t.chkTo = [];
       t.chkTo.push({ n: street, y: bet ? 1 : 0, t: time || 0 });
       if (t.chkTo.length > MAX_CHK_TO) t.chkTo.splice(0, t.chkTo.length - MAX_CHK_TO);
+    }
+
+    // AFTER_CALL_TREE's chance (tally.acRiv): the player's and hero's street actions (seq: { flop, turn, river } of action
+    // kinds; the player's river action is their first). 'l' when the player acts first on the river, 'k' after hero's river
+    // check; null unless hero bet the turn, the player called it and never bet or raised on the flop or turn.
+    static afterCallRole(seq, heroSeq) {
+      const aggr = (k) => k !== 'check' && k !== 'call' && k !== 'fold';
+      const f = (seq && seq.flop) || [], tn = (seq && seq.turn) || [], ht = (heroSeq && heroSeq.turn) || [], hr = (heroSeq && heroSeq.river) || [];
+      if (f.some(aggr) || tn.some(aggr) || tn[tn.length - 1] !== 'call' || !ht.includes('bet') || ht.some((k) => k !== 'bet' && k !== 'check')) return null;
+      if (!hr.length) return 'l';
+      return hr.length === 1 && hr[0] === 'check' ? 'k' : null;
+    }
+    // A chance of AFTER_CALL_TREE's (tally.acRiv): which one ('l' / 'k'), the read's probabilities `rd` ({ check, bet }),
+    // whether they bet, and when.
+    static addAcRiv(t, rd, s, bet, time) {
+      const sum = Math.max(0, rd.check || 0) + Math.max(0, rd.bet || 0);
+      if (!(sum > 0)) return;
+      if (!t.acRiv) t.acRiv = [];
+      t.acRiv.push({ s, p: Math.round((Math.max(0, rd.bet || 0) / sum) * 10000) / 10000, y: bet ? 1 : 0, t: time || 0 });
+      if (t.acRiv.length > MAX_AC_RIV) t.acRiv.splice(0, t.acRiv.length - MAX_AC_RIV);
     }
 
     static addBetRecent(t, rd, bet, time) {
@@ -10971,6 +11483,7 @@ ENGINE();
       const base = (e.t || 0) - ((last && last.t) || 0);
       let cur = base;
       t.clock = () => cur;
+      t.replayAdvice = Array.isArray(e.advice) ? e.advice : null;
       for (const r of e.raw) {
         cur = base + (r.t || 0);
         if (r.s) {
@@ -10981,6 +11494,7 @@ ENGINE();
         try { t.handle(r.ev, r.d, r.s ? snap : null); } catch (err) { /* a broken event skips itself */ }
       }
       if (t.hand && !t.hand.finished) t.finishHand();
+      t.replayAdvice = null;
       if (o.yieldEvery && ++i % o.yieldEvery === 0) {
         if (o.onProgress) o.onProgress(i, list.length);
         await new Promise((res) => setTimeout(res, 0));
@@ -11000,7 +11514,7 @@ ENGINE();
   // hand from the first one that differs on goes back to where it stood before it, and the hands from there that stay
   // in are replayed. Every count shrinks by the same factor each hand (DECAY) and what a hand adds to it depends only on
   // its events, so a count then = (count now - what those hands added, replayed from zero) / the shrink they applied,
-  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, chkTo, rvBets, rvAns; newest kept) lose the entries those hands added at
+  // exactly. Lists (shows, jamShows, mwFolds, vsRaise, betRecent, pfRecent, chkTo, rvBets, rvAns, tnAns, acRiv; newest kept) lose the entries those hands added at
   // their end, and get back the older ones they pushed out of a full list from the stored hands before. The read's own
   // accuracy (pred.read / pred.pop) is what the read predicted at the time, so it is matched by replaying the same hands
   // from the state then with the reads as they were, until the replay ends where the reads are now.
@@ -11015,7 +11529,7 @@ ENGINE();
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo', 'rvBets', 'rvAns'];
+    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo', 'rvBets', 'rvAns', 'tnAns', 'acRiv'];
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -11074,7 +11588,7 @@ ENGINE();
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS };
+    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV };
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;
@@ -11652,7 +12166,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.72";
+var PATIO_VERSION = "1.8.75";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -11688,7 +12202,8 @@ function slim(r) {
           chipTilt: o.stats.chipTilt ? { tilt: o.stats.chipTilt.tilt, slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
           vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
           betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
-          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined
+          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          raiseMixOwn: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined
         },
         topClasses: o.grid.topClasses.slice(0, 8).map(function (c) { return c.name; }),
         heroVs: o.heroVs, foldToBest: o.foldToBest, summary: o.summary || '', bluffChance: o.bluffChance
@@ -11999,7 +12514,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        })
+        }, turn ? { turnRedoMs: tMs } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {
@@ -12879,7 +13394,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -12896,6 +13411,8 @@ function slim(r) {
       if (!d.mcTagged) { tracker.tagMwChips(hands); d.mcTagged = 1; }
       if (!d.sbTagged) { tracker.tagSbPlay(hands); d.sbTagged = 1; }
       if (!d.raTagged) { tracker.tagRvAns(hands); d.raTagged = 1; }
+      if (!d.tnTagged) { tracker.tagTnAns(hands); d.tnTagged = 1; }
+      if (!d.acTagged) { tracker.tagAcRiv(hands); d.acTagged = 1; }
       saveDb(true);
     });
   }

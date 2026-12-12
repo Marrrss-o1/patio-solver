@@ -250,7 +250,7 @@ function playHand(cfg) {
     return {
       seat: i, n, hand: g.hands[i], board: g.board, street: g.board.length, bb, sb,
       pot: g.put.reduce((a, b) => a + b, 0), toCall: Math.max(0, g.cur - g.bet[i]), cur: g.cur, myBet: g.bet[i], stack: g.stack[i],
-      put: g.put[i], lastRaise: g.lastRaise, raises: g.raises, nLive: lv.length, nOpp: lv.length - 1, pos: pos[i], btn: g.btn,
+      put: g.put[i], lastRaise: g.lastRaise, raises: g.raises, nLive: lv.length, nOpp: lv.length - 1, liveSeats: lv, pos: pos[i], btn: g.btn,
       isBtn: i === g.btn, pfAgg: g.pfAgg, lastAgg: g.lastAgg, limpers: g.limpers, limped: g.limped[i], seq: g.seq[i], potAtStreet: g.potAtStreet,
       // How many live players act after this seat on this street (0 = last to act).
       behind: (() => { const order = seatOrderFrom(g.btn, n).filter((j) => !g.folded[j]); return order.length - 1 - order.indexOf(i); })(),
@@ -401,7 +401,7 @@ function playHand(cfg) {
     }
   }
   ev('game:game_ended', {});
-  const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [] };
+  const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [], acts: g.nAct };
   if (flopInfo) res.flop = Object.assign(flopInfo, { ca: corr.chance + corr.action, net: nets[hero] });
   if (log) {
     res.entry = {

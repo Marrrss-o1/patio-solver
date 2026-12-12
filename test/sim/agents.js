@@ -77,6 +77,9 @@ function solverAgent(opts = {}) {
   // And its raise read's link to preflop aggression (input.raiseLink, RAISE_LINK), which raise lines' ranges use.
   const rlOpt = opts.solver && opts.solver.raiseLink;
   if (rlOpt !== undefined) scoreCtx = Object.assign({}, scoreCtx || {}, { raiseLink: rlOpt });
+  // And its mixed raise ranges (input.raiseMix, RAISE_MIX), which the shows of raisers are scored on.
+  const rmOpt = opts.solver && opts.solver.raiseMix;
+  if (rmOpt !== undefined) scoreCtx = Object.assign({}, scoreCtx || {}, { raiseMix: rmOpt });
   tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool(), scoreCtx);
   if (typeof E.makePredictor === 'function') {
     tracker.predictor = E.makePredictor(() => style, predPool, rlOpt !== undefined ? { raiseLink: rlOpt } : undefined); tracker.fitVersion = E.FIT_VERSION;
