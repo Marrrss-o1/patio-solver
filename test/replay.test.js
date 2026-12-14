@@ -3897,10 +3897,10 @@ test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet
   // switched off, the tag alone changes nothing.
   assert.strictEqual(E.MARK_MODE.parts.riverAnswer, false);
   assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: false, checkedTo: false, riverBets: false } }))), evs(E.analyzeSync(spot('Ah Ad'))));
-  // The default (parts 2 and 3 on) is main's advice here: hero is in position with nothing to call, so they don't apply.
+  // The default (part 2 on) is main's advice here: hero is in position with nothing to call, so it doesn't apply.
   const dflt = E.analyzeSync(spot('Ah Ad', 'mark'));
   assert.deepStrictEqual(evs(dflt), evs(E.analyzeSync(spot('Ah Ad'))));
-  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo']);
   assert.deepStrictEqual(evs(E.analyzeSync(spot('Ah Ad', 'mark', { markMode: { riverAnswer: true } }))), evs(E.analyzeSync(spot('Ah Ad', 'mark', on))));
   // A value bet: the solve is the one without the floor, so he folds more and the bet is worth less.
   const v = E.analyzeSync(spot('Ah Ad', 'mark', on)), vOff = E.analyzeSync(spot('Ah Ad', undefined, { riverMadeCall: false })), vMain = E.analyzeSync(spot('Ah Ad'));
@@ -4558,7 +4558,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   // The default (no markMode in the input) is that bet.
   const dflt = raw('Ks Kd', L(40, 4, 0));
   assert.deepStrictEqual(evs(dflt), evs(never));
-  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo']);
   assert.deepStrictEqual(dflt.markMode.used, never.markMode.used);
   assert.ok(chk(never) < chk(off) - 10, `check ${chk(off)} -> ${chk(never)}`);
   // One way only: a player who bets more than the read when checked to keeps the read's rate (a higher one would add
@@ -4682,8 +4682,8 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   const spot = (hero, list, extra, opp) => raw(hero, list, Object.assign({}, OFF, extra), opp);
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const ev = (r, k) => r.ranked.find((x) => x.kind === k).ev;
-  // On by default since v1.8.61 (MARK_MODE.parts.riverBets). Switched off, his list alone changes nothing.
-  assert.strictEqual(E.MARK_MODE.parts.riverBets, true);
+  // On by default in v1.8.61-75, off since v1.8.76 (MARK_MODE.parts.riverBets). Switched off, his list alone changes nothing.
+  assert.strictEqual(E.MARK_MODE.parts.riverBets, false);
   const off = spot('Ah 9h', strong);
   assert.deepStrictEqual(evs(off), evs(spot('Ah 9h', [])));
   assert.deepStrictEqual(off.markMode, { parts: [] });
@@ -4693,11 +4693,11 @@ test('Mark mode part 3 (riverBets): facing Mark\'s big river bet heads-up, his r
   assert.strictEqual(off.best.kind, 'call');
   assert.strictEqual(on.best.kind, 'fold');
   assert.ok(ev(on, 'call') < ev(off, 'call') - 8, `call ${ev(off, 'call')} -> ${ev(on, 'call')}`);
-  // The default (no markMode in the input) is that fold.
+  // The default (no markMode in the input) is the read's call: part 3 is off, and part 2 doesn't apply facing a bet.
   const dflt = raw('Ah 9h', strong);
-  assert.deepStrictEqual(evs(dflt), evs(on));
-  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo', 'riverBets']);
-  assert.deepStrictEqual(dflt.markMode.used, on.markMode.used);
+  assert.deepStrictEqual(evs(dflt), evs(off));
+  assert.deepStrictEqual(dflt.markMode.parts, ['checkedTo']);
+  assert.ok(!(dflt.markMode.used && dflt.markMode.used.riverBets), JSON.stringify(dflt.markMode));
   assert.deepStrictEqual(on.markMode.parts, ['riverBets']);
   const u = on.markMode.used.riverBets;
   assert.strictEqual(u.n, 40); assert.strictEqual(u.weak, 0);

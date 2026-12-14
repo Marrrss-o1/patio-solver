@@ -1169,13 +1169,13 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     tagged not below -1 SE) with Marwin's OK, or, where the simulator can't judge the part, on his logged hands with
     Marwin's OK (the merge bar's exception; part 3). `MARK=1 npm run test:extension` / `test:mobile` tap "This is
     Mark", check the badges, then turn it off.
-  - State (v1.8.68): parts 2 and 3 are on, part 1 is off (`MARK_MODE.parts` { riverAnswer: false, checkedTo: true,
-    riverBets: true }; `input.markMode: { riverAnswer: true }` is the v1.8.61-67 default, `{ riverAnswer: true,
-    checkedTo: false, riverBets: false }` the v1.8.60 one). Parts 1 to 3 went on in v1.8.61 (Marwin, 9 Dec, with all
-    seven parts in front of him: "Both on, merge as v1.8.61"); part 1 went off in v1.8.68 on its v19r re-check (below).
-    Parts 4 to 7 were researched and not built. Watch, from his new hands: part 2 on the turn, where its two simulator
-    runs disagree and his logs have the biggest leak; his shown big river bets turning up weak again, or bluff-catchers
-    that would have won where part 3 folds (its count follows every show, one way only).
+  - State (v1.8.76): part 2 is on, parts 1 and 3 are off (`MARK_MODE.parts` { riverAnswer: false, checkedTo: true,
+    riverBets: false }; `input.markMode: { riverBets: true }` is the v1.8.68-75 default, `{ riverAnswer: true,
+    riverBets: true }` the v1.8.61-67 one, `{ riverAnswer: true, checkedTo: false, riverBets: false }` the v1.8.60 one).
+    Parts 1 to 3 went on in v1.8.61 (Marwin, 9 Dec, with all seven parts in front of him: "Both on, merge as v1.8.61");
+    part 1 went off in v1.8.68 on its v19r re-check, part 3 in v1.8.76 by its own rule (below). Parts 4 to 7 were
+    researched and not built. Watch, from his new hands: part 2 on the turn, where its two simulator runs disagree and his
+    logs have the biggest leak; his shown big river bets turning value-heavy again (part 3's list keeps filling).
   - Part 1, his river answers (`MARK_MODE.parts.riverAnswer`, on in v1.8.57-67, off since v1.8.68 (re-check below);
     `input.markMode: { riverAnswer: true }` turns it on):
     at hero's heads-up river decisions with nothing to call against Mark, the river solver reads his answer to hero's
@@ -1332,9 +1332,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         mechanism confirmed in both runs. Watch the turn: the two runs disagree there (+3.5 ± 2.8, then -1.5 ± 1.5),
         while his logs have the turn as the biggest leak.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markchecked2/ (RESULTS.md, CHUNKS.md, out/).
-  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, on since v1.8.61 on his logged hands with
-    Marwin's OK, 9 Dec: no win in its simulator run, and the bot it ran on can't judge its folds, below;
-    `input.markMode: { riverBets: false }` turns it off, an object replaces
+  - Part 3, how weak his big river bets are (`MARK_MODE.parts.riverBets`, on in v1.8.61-75 on his logged hands with
+    Marwin's OK, 9 Dec: no win in its simulator run, and the bot it ran on can't judge its folds, below; off since
+    v1.8.76 by its own rule (end of this note); `input.markMode: { riverBets: true }` turns it on, an object replaces
     `MARK_RIVER_BETS` {k 10, cut 0.4, from 15, sd false, folds true} fields): facing Mark's river first bet heads-up,
     where the river solver decides, with 15bb or more of his chips in the pot (CHIP_TILT's line), the weak hands of
     his betting range (beating under 0.4 of all hands on the board) are scaled by m <= 1 so that their share is his
@@ -1416,6 +1416,24 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
         bets), it goes off again.
       Files: /mnt/project-files/patio-solver/sims/2026-12-09-markbets/ (RESULTS.md, CHUNKS.md, pool.js, firstdiff.js,
       ownspots.js, botrate.js, tdcalls.js, added.js).
+    - Off since v1.8.76 (14 Dec review; the coordinator's call under the project's rule for log-judged parts), by that
+      rule. His shown river first bets with 15bb+ in, each against the read and part 3's rate from his earlier shows
+      (scripts/2026-12-14-review/p3/: p3cal14.js, p3own.js):
+      | | shown | weak | weak share | the read | part 3 |
+      | --- | --- | --- | --- | --- | --- |
+      | before December | 79 | 4 | 0.051 | 0.154 | 0.081 |
+      | 1-12 Dec | 44 | 7 | 0.159 | 0.170 | 0.066 |
+      | 14 Dec | 16 | 5 | 0.313 | 0.124 | 0.092 |
+      | since 1 Dec | 60 | 12 | 0.200 | 0.157 | 0.073 |
+      Since 1 Dec 12 weak where part 3 expected 4.4 (z +3.8); at showdowns alone 5 of 34 (read 0.172, part 3 0.075). In
+      time order it gained 4.1 nats on the read before December and lost 2.6 since. On 14 Dec it changed one pick: #86,
+      84 on Ad 2s 4d 5d 2h (two pair with the board's twos) facing his 18bb river bet into 36bb, his weak share 0.33 ->
+      0.22 (55 shows, 11 weak), equity 0.235, a fold; without it a call (0.33, +6.5bb). Marwin called; he had QJ high.
+      That day he showed 6 river bluffs and his cards in all 27 pots he won without a showdown. Across all logs Marwin's
+      heads-up river decisions facing his bets read 0.323 and were 0.328 with his cards seen (n 90): the plain read is on
+      target there. Off, the advice is bit-identical to v1.8.75 with `{ riverBets: false }`; the tracker's list
+      (`tally.rvBets`) is kept, so the part can be scored again on his later shows. Files: analysis/2026-12-14-session.md,
+      scripts/2026-12-14-review/.
   - Part 4, his answers to hero's river raises: researched, not built (9 Dec;
     /mnt/project-files/patio-solver/scripts/2026-12-09-markmode/p4/README.md).
     - What he does: as the river bettor he folded 10 of hero's 15 heads-up raises where the river solver's answer folds
