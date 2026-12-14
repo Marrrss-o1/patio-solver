@@ -23,6 +23,8 @@ const pfStrength = (h) => 1 - ORDER[className(h)] / 168;
 const pfPct = (h) => E.describeHero(h, []).topPercent / 100;
 const sig = (x) => 1 / (1 + Math.exp(-x));
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+// A share x moved by odds o (x o / (1 - x + x o)), kept off 0 and 1.
+const oddsS = (x, o) => { const q = Math.min(0.9999, Math.max(1e-4, x)); return (q * o) / (1 - q + q * o); };
 
 // Postflop strength, cached per hand and board: made-hand percentile and draws.
 const postCache = new Map();
@@ -391,6 +393,10 @@ const HOME_DEFAULT = {
   // (complete 0.66, raise 0.21, n 547) and 0.80 heads-up (n 300), where the bots played their VPIP (about 0.6). Null keeps
   // the old rule (bit-identical).
   sbPlay: null,
+  // pfU { r, f } (14 Dec, run.js --session; exploiters.js driftBot): log-odds offsets on this hand's preflop style. Raising
+  // (the open / small-blind raise cut, the re-raise share) x e^r in odds; folding (1 - the play cut first in, 1 - the
+  // continuing share facing a raise, after every shift) x e^f. Null: as before.
+  pfU: null,
   // v17r (10 Dec): pfRaiseW: how soft the line between raising and limping (or calling) is, in shares of all hands (the
   // usual edge is 0.04). Unraised the bot raises with probability sigmoid((c - pct) / pfRaiseW), capped by its playing
   // share, and facing one raise re-raises with sigmoid((c' - pct) / (0.7 pfRaiseW)), capped by its continuing share, with
@@ -508,7 +514,8 @@ function homeBot(params) {
         if (v.raises === 0) {
           // First in or over limpers: raise, limp/check, or fold.
           const sbRow = P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null;
-          const rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
+          let rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
+          if (P.pfU) { playTop = Math.min(0.97, 1 - oddsS(1 - playTop, Math.exp(P.pfU.f))); rTop = Math.min(playTop * 0.99, oddsS(rTop, Math.exp(P.pfU.r))); }
           let pR = sig((rTop - pct) / w);
           const pPlay = Math.max(pR, sig((playTop - pct) / w));
           if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
@@ -592,10 +599,12 @@ function homeBot(params) {
           const row = P.pfOthers[v.limpers > 0 ? 'limp' : 'open'];
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
+        if (P.pfU) cont = clamp(1 - oddsS(1 - cont, Math.exp(P.pfU.f)), 0.02, 0.97);
         const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
         const hrr = !vsHero ? orr : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;
         const rr3 = P.pf3b && P.pf3b.rr && v.raises === 2 ? P.pf3b.rr[v.seq.pre.some((k) => k === 'raise' || k === '3bet') ? 0 : 1] : 1;
-        const tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr * rr3, 0.003, cont);
+        let tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr * rr3, 0.003, cont);
+        if (P.pfU) tb = clamp(oddsS(tb, Math.exp(P.pfU.r)), 0.003, cont);
         // v10 jams (jam > 0): facing one raise, all-in with a share J of the spots, from the hands between their re-raise
         // range and jamTop x VPIP; the usual re-raises shrink by J, so they re-raise about as often in all (logs: 8 of 649
         // first raises faced were jammed, mostly from short stacks, shown hands at class rank 0.24-0.64, while the other

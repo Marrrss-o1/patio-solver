@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.76
+// @version      1.8.77
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1886,7 +1886,18 @@ function ENGINE() {
   // against a read of 0.20 (0.27 with the offsets) and folded 0.16 against 0.32 (0.28). Off since its simulator runs
   // (26 Nov, 19 chunks, 4,600 deals): v16r regulars -3.1 ± 13.8 bb/100, preflop switchers (xp:switchpf) -7.5 ± 18.5,
   // all -4.7 ± 11.0, under the +1 SE it needed.
-  const PF_RECENT = { lam: 0.95, sd: 0.5, sdFold: 0.3, max: 60 };
+  // By session (v1.8.77): a friend's preflop moves from session to session and holds within one. Over 36 of Mark's
+  // sessions with 20+ hands his raise offset on the read spreads 0.42 in log-odds beyond sampling and his fold offset
+  // 0.32, one session says nothing about the next (lag-1 correlation 0.00 and -0.11), and the first half of a session
+  // predicts the second (slope 0.35 and 0.76); the other regulars the same way, less far (scripts/2026-12-14-drift/).
+  // So hands from earlier sessions (a break of `gap` ms or more between two of the player's hands, or between their
+  // newest hand and now, input.handT) count `carry` of their lam^age weight, and lam is 0.97 over the newest `max` 150
+  // hands (the tracker keeps 150). Every friend's hand, each predicted from earlier hands (score.js there): +1.9 nats over
+  // the v1.8.48 rule to 26 Nov (where lam, carry and the sds were picked), +3.2 from 27 Nov to 13 Dec, +1.3 on 14 Dec.
+  // `{ lam: 0.95, max: 60, carry: 1 }` is the v1.8.48 rule; without input.handT the newest hand counts as this session.
+  // Still off: on v19r bots that drift by session as the friends do (run.js --session 60, profiles-v19r-drift.json),
+  // same reads, live budget, 11,500 deals, +1.2 ± 2.0 bb/100 against the +2 SE it needed (14 Dec; CLAUDE.md).
+  const PF_RECENT = { lam: 0.97, sd: 0.5, sdFold: 0.3, max: 150, gap: 45 * 60 * 1000, carry: 0.1 };
   // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
   // `parts`, on only once his logged hands and the simulator back it (or, where the simulator can't judge a part, his
@@ -1997,16 +2008,57 @@ function ENGINE() {
     }
     return u;
   }
-  // { raise, fold, n } (odds) for a player's pfRecent list (odds 1 with no list).
-  function pfRecentOdds(list, cfg) {
+  // recentOffset with each entry's own weight `w` (newest first in the walk, as recentOffset; entries under 1e-4 skipped).
+  function recentOffsetW(L, sd) {
+    if (!L.length || !(sd > 0)) return 0;
+    const prec = 1 / (sd * sd);
+    let u = 0;
+    for (let it = 0; it < 30; it++) {
+      let g = -u * prec, h = -prec;
+      for (let j = L.length - 1; j >= 0; j--) {
+        const w = L[j].w;
+        if (!(w >= 1e-4)) continue;
+        const p = clamp(L[j].p, 0.005, 0.995);
+        const q = 1 / (1 + Math.exp(-(Math.log(p / (1 - p)) + u)));
+        g += w * ((L[j].y ? 1 : 0) - q); h -= w * q * (1 - q);
+      }
+      const step = g / h;
+      u = clamp(u - step, -2, 2);
+      if (Math.abs(step) < 1e-7) break;
+    }
+    return u;
+  }
+  // { raise, fold, n, sess } (odds) for a player's pfRecent list (odds 1 with no list). `now`: the hand's start time
+  // (input.handT), to tell whether their newest hand was in this session; `sess` is how many of the list's hands are.
+  function pfRecentOdds(list, cfg, now) {
     const out = { raise: 1, fold: 1, n: 0 };
     if (!cfg || !Array.isArray(list) || !list.length) return out;
     const L = list.slice(-(cfg.max || 60)).filter((a) => a && a.f >= 0 && a.r >= 0 && a.f + a.r <= 1 + 1e-9);
     if (!L.length) return out;
     const lam = cfg.lam != null ? cfg.lam : 0.95;
-    out.raise = Math.exp(recentOffset(L.map((a) => ({ p: a.r, y: a.y === 2 })), cfg.sd, lam));
-    out.fold = Math.exp(recentOffset(L.map((a) => ({ p: a.f, y: a.y === 0 })), cfg.sdFold != null ? cfg.sdFold : cfg.sd, lam));
-    out.n = L.length;
+    const sdF = cfg.sdFold != null ? cfg.sdFold : cfg.sd;
+    const carry = cfg.carry != null ? cfg.carry : 1;
+    if (carry === 1) {
+      out.raise = Math.exp(recentOffset(L.map((a) => ({ p: a.r, y: a.y === 2 })), cfg.sd, lam));
+      out.fold = Math.exp(recentOffset(L.map((a) => ({ p: a.f, y: a.y === 0 })), sdF, lam));
+      out.n = L.length;
+      return out;
+    }
+    // Weights newest first: lam^age, times carry once a break of `gap` or more lies between the entry and now.
+    const gap = cfg.gap || 45 * 60 * 1000;
+    const W = new Array(L.length);
+    let w = 1, f = 1, sess = 0, later = now > 0 ? now : 0;
+    for (let j = L.length - 1; j >= 0; j--) {
+      const t = L[j].t || 0;
+      if (f === 1 && t > 0 && later > 0 && later - t >= gap) f = carry;
+      if (f === 1) sess++;
+      W[j] = w * f;
+      if (t > 0) later = t;
+      w *= lam;
+    }
+    out.raise = Math.exp(recentOffsetW(L.map((a, j) => ({ p: a.r, y: a.y === 2, w: W[j] })), cfg.sd));
+    out.fold = Math.exp(recentOffsetW(L.map((a, j) => ({ p: a.f, y: a.y === 0, w: W[j] })), sdF));
+    out.n = L.length; out.sess = sess;
     return out;
   }
   // A read's preflop rates moved by PF_RECENT's odds (new objects; the rest of stats as it was).
@@ -7195,9 +7247,9 @@ function ENGINE() {
       // Recent preflop (PF_RECENT): their preflop raise and fold rates move with their newest hands, on every street.
       // Off by default: the offsets are still worked out and reported (stats.pfRecent.on false).
       if (PRC) {
-        const pr = pfRecentOdds(o.tally && o.tally.pfRecent, PRC);
+        const pr = pfRecentOdds(o.tally && o.tally.pfRecent, PRC, input.handT);
         if (pr.n) {
-          stats.pfRecent = { raise: pr.raise, fold: pr.fold, n: pr.n, on: PRon };
+          stats.pfRecent = { raise: pr.raise, fold: pr.fold, n: pr.n, sess: pr.sess, on: PRon };
           if (statsHU) statsHU.pfRecent = stats.pfRecent;
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
         }
@@ -9021,7 +9073,7 @@ ENGINE();
   const MAX_MW_FOLDS = 40;
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
-  const MAX_PF_RECENT = 60;
+  const MAX_PF_RECENT = 150; // PF_RECENT's window since v1.8.77 (60 before)
   const MAX_CHK_TO = 240;
   const MAX_RV_BETS = 240;
   const MAX_RV_ANS = 60;
@@ -11090,7 +11142,7 @@ ENGINE();
           // v1.8.45: the player's recent-betting odds (BET_RECENT) and how many chances to bet they rest on.
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
-          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, sess: o.stats.pfRecent.sess, on: !!o.stats.pfRecent.on } : undefined,
           // v1.8.74: the player's own shares of raises (m) and first re-raises (rr) that come from everything they play
           // (RAISE_MIX), with the showdown raises (n) and re-raises (nrr) they rest on.
           rm: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,
@@ -11459,6 +11511,8 @@ ENGINE();
           // Every known opponent's counts added up, for the engine's table prior.
           pool: this.poolTally(),
           heroPotShows: this.heroPotShows(),
+          // When the hand started (ms): PF_RECENT tells this session's hands from earlier ones by it.
+          handT: h.t0 || null,
           iterations: opponents.length > 2 ? 16000 : 24000,
           // Fresh seed each decision, so close spots get mixed rather than always the same advice.
           seed: (Math.random() * 4294967296) >>> 0,
@@ -12172,7 +12226,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.76";
+var PATIO_VERSION = "1.8.77";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -12208,7 +12262,7 @@ function slim(r) {
           chipTilt: o.stats.chipTilt ? { tilt: o.stats.chipTilt.tilt, slope: o.stats.chipTilt.slope, n: o.stats.chipTilt.n } : undefined,
           vsRaiseRead: o.stats.vsRaiseRead ? { odds: o.stats.vsRaiseRead.odds, nCold: o.stats.vsRaiseRead.nCold, mult: o.stats.vsRaiseRead.mult, nBet: o.stats.vsRaiseRead.nBet } : undefined,
           betRecent: o.stats.betRecent ? { odds: o.stats.betRecent.odds, n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
-          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          pfRecent: o.stats.pfRecent ? { raise: o.stats.pfRecent.raise, fold: o.stats.pfRecent.fold, n: o.stats.pfRecent.n, sess: o.stats.pfRecent.sess, on: !!o.stats.pfRecent.on } : undefined,
           raiseMixOwn: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined
         },
         topClasses: o.grid.topClasses.slice(0, 8).map(function (c) { return c.name; }),

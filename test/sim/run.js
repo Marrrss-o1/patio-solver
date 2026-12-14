@@ -55,6 +55,9 @@
 //   --warm N           hands played per block (baseline in hero's seat) before measuring, so the solver starts
 //                      with reads like Marwin's (default 300; 0 = start every block with no reads)
 //   --a-cold, --b-cold that variant skips the warm-up (no reads at the start of each block, like a reinstall)
+//   --session N        the table plays sessions of N hands (warm-up included): every tracker's clock runs a minute a
+//                      hand with two hours between sessions, and a bot whose profile carries `drift` (exploiters.js
+//                      driftBot; profiles-v19r-drift.json) draws a new preflop style each session
 // Speed
 //   --workers N        worker threads (default: all cores)
 //   --block N          deals per block (default 100); results do not depend on the number of workers
@@ -170,6 +173,8 @@ function buildConfig(args) {
     tag: args.tag || null, quiet: !!args.quiet, variants, profiles: loadProfiles(args['bot-params'] ? JSON.parse(args['bot-params']) : null),
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
     mark: args.mark ? String(args.mark) : null,
+    // --session N: sessions of N hands (blockSetup's clock, drifting bots).
+    session: args.session ? Math.max(1, Math.round(+args.session)) : 0,
     // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
     fork: !!(args.fork || args['fork-check'] || args['fork-rollouts']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
     // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
@@ -284,10 +289,14 @@ function blockSetup(cfg, block, heroOpts, tick) {
   const n = cfg.n, rots = cfg.dup ? n : 1;
   const specs = lineup(cfg, block);
   const isSolver = (s) => !!(cfg.solverBots && cfg.solverBots[s]);
-  const shared = specs.map((s) => (isSolver(s) ? null : makeSeatBot(s, cfg.profiles)));
-  // Bots that change with time (exploiters.js switch) get the hand number: warm-up hands, then each deal's rotations
-  // (the same number in every variant).
-  const onHand = (k) => { for (const b of shared) if (b && b.onHand) b.onHand(k); };
+  // --session: each seat's drift seed (the same in every variant), and one clock for every tracker and copy from the hand
+  // number: a minute a hand, two hours between sessions (so a read that looks at session breaks sees them).
+  const sess = cfg.session > 0 ? { k: 0 } : null;
+  if (sess) heroOpts = Object.assign({}, heroOpts || {}, { clock: () => 1.7e12 + sess.k * 60000 + Math.floor(sess.k / cfg.session) * 7200000 });
+  const shared = specs.map((s, j) => (isSolver(s) ? null : makeSeatBot(s, cfg.profiles, { session: cfg.session, seed: Math.floor(keyed(cfg.seed, block, 7919, j) * 4294967296) >>> 0 })));
+  // Bots that change with time (exploiters.js switch, drift) get the hand number: warm-up hands, then each deal's
+  // rotations (the same number in every variant).
+  const onHand = (k) => { if (sess) sess.k = k; for (const b of shared) if (b && b.onHand) b.onHand(k); };
   // Solver opponents keep reads (of hero too), so each variant gets its own copy; they watch the table from their seat.
   const botSets = cfg.variants.map(() => specs.map((s, j) => (isSolver(s)
     ? solverAgent({ src: cfg.solverBots[s].src, iters: cfg.iters, riverIters: cfg.riverIters, budget: cfg.budget, blueprint: '' }) : shared[j])));
@@ -813,6 +822,7 @@ function blockKey(cfg) {
   if (cfg.seatStacks) k.push({ seatStacks: cfg.seatStacks });
   if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
+  if (cfg.session) k.push({ session: cfg.session, drift: crypto.createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).update(fs.readFileSync(path.join(__dirname, 'bots.js'))).digest('hex').slice(0, 12) });
   if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
   if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.

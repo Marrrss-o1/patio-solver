@@ -138,6 +138,9 @@ node test/sim/run.js ...  # THE simulator for measuring changes: duplicate deals
                          # v19r 42 -> 29 (default), 22 -> 16 (live), by table size 124 -> 115. Still short: heads-up
                          # folds to 25bb+ river bets (0.48 against 0.61, z -1.5), so value bets get paid a little
                          # more than at the table. test/sim/README.md, v19r.
+node test/sim/run.js ... --session N   # sessions of N hands: trackers' clocks break between them, and with
+                         # BOTPROFILES=test/sim/profiles-v19r-drift.json each regular's preflop style drifts by session as
+                         # the friends' does (14 Dec; test/sim/README.md, "Session drift, v19r-drift")
 node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, "Same reads in both arms"): one table history.
                          # A plays every hand; B's tracker watches the same hands and B's solver is asked at each of A's
                          # decisions; a hand where B picks something else is replayed for B from that decision (a copy of
@@ -1718,9 +1721,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     become bets -13.3 ± 6.0 (101 hands). The friends' drift on the logs lasted sessions (Jagger and Mark, 21-24 Nov),
     not 100 hands, so a switcher on a longer period is the open question. Files: sims/2026-11-24-betrecent/ (runsb.sh,
     firstdiff.js, phase.js).
-- Recent preflop (v1.8.48, `PF_RECENT` {lam 0.95, sd 0.5, sdFold 0.3, max 60}; off: `input.pfRecent: true` turns it on,
-  an object turns it on and replaces fields, `false` doesn't compute it): BET_RECENT's idea for preflop. The tracker
-  keeps each player's newest 60 hands with the read's P(fold) and P(raise) for that hand and what they did
+- Recent preflop (v1.8.48, `PF_RECENT` {lam 0.97, sd 0.5, sdFold 0.3, max 150, gap 45 min, carry 0.1} since v1.8.77,
+  by session below; off: `input.pfRecent: true` turns it on, an object turns it on and replaces fields, `false` doesn't
+  compute it): BET_RECENT's idea for preflop. The tracker keeps each player's newest 150 hands (60 before v1.8.77) with the read's P(fold) and P(raise) for that hand and what they did
   (`tally.pfRecent` { f, r, y 0 fold / 1 call / 2 raise, t }, out of decay, merged over linked ids by time; stored hands
   fill it in once with the current read, `tagPfRecent`, `db.prTagged`). `pfRecentOdds` fits two log-odds offsets (raise,
   prior sd 0.5; fold, sd 0.3; weight 0.95^age), so a player with few hands keeps about the plain read, and on, the engine
@@ -1739,6 +1742,35 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     switches looser / tighter every 300 hands) heads-up -9.2 ± 24.8, 4-handed +18.9 ± 35.6, `xp:switchpf` (every 100)
     4-handed -42.8 ± 44.2 (pooled -7.5 ± 18.5); all -4.7 ± 11.0. So it is off. Files:
     /mnt/project-files/patio-solver/sims/2026-11-26-pfrecent/ (RESULTS.md, logs/).
+  - By session (v1.8.77, still off; `{ lam: 0.95, max: 60, carry: 1 }` is the v1.8.48 rule): hands before a break of 45
+    minutes or more (between two of the player's hands, or before this hand: `input.handT`, the hand's start, which the
+    tracker now passes) count a tenth, lam 0.97 over the newest 150. `pfRecentOdds` returns `sess` (hands this session);
+    advice reads carry `pr` {raise, fold, n, sess, on} (both panels' slim pass `sess`).
+    - Why (14 Dec review: Mark raised 56 of his 77 hands where his read said about 23; Marwin: "do whatever to fix this";
+      scripts/2026-12-14-drift/ README.md): each friend's preflop moves between sessions and holds within one. Each
+      friend's every preflop chance in time order against the read from earlier hands, one offset a session of 20+
+      chances: the spread beyond sampling is 0.395 (raise) and 0.273 (fold) in log-odds for people with 5+ sessions,
+      Mark 0.42 / 0.32 over 36 sessions; one session says almost nothing about the next (lag-1 correlation about 0), the
+      first half of a session predicts the second (Mark: slope 0.35 raising, 0.76 folding).
+    - Logs in time order (score.js; lam, carry and the sds picked on hands to 26 Nov): over the read +34.8 ± 8.4 nats to
+      26 Nov, +24.2 ± 6.9 from 27 Nov to 13 Dec, +19.1 ± 4.8 on 14 Dec; over the v1.8.48 rule +1.9 ± 2.8, +3.2 ± 2.8,
+      +1.3 ± 0.9 (Mark since 27 Nov +21.2 ± 6.2 over the read). A prior sd per person (k 5 / 10 / 20 sessions) did not
+      beat the group's (14 Dec -3.2 to -1.2), so each player moves by their own offsets at the group's sd. The same session
+      idea for BET_RECENT gains nothing (betting drift carries across sessions). On 14 Dec's 288 decisions (frozen
+      captures through this tracker, live budget, mix off) 34 picks change, all near ties: against Mark six opens get
+      smaller (to 11 -> 5), three calls of his raise become re-raises to 32-33, a few flop value bets grow.
+    - Simulator: the v19r bots keep one style, so `run.js --session N` and profiles-v19r-drift.json give each regular a
+      preflop style that drifts by session at its own measured spread (exploiters.js driftBot, bots.js `pfU`;
+      test/sim/README.md "Session drift, v19r-drift"). Live budget, `--stack-mix real`, `--session 60`, B on vs A main;
+      rule set before the runs: on only if the same-reads run on the drifting bots pools above +2 SE, the same reads on
+      plain v19r and the classic run on the drifting bots not below -1 SE. Same reads, drifting bots: heads-up
+      -1.3 ± 2.6 (6,100 deals), 3-handed +6.7 ± 5.3 (3,000), 4-handed +4.6 ± 4.4 (2,400); pooled +1.2 ± 2.0 (+0.6 SE,
+      11,500 deals; by hands +2.9 ± 2.3), so it stays off. Classic +6.6 ± 6.2 (8,100), plain v19r -2.1 ± 5.9 (1,400, the
+      rest stopped). Against the Mark bot (f1) heads-up -1.1 ± 3.7 and -7.4 ± 5.6 (two runs). The preflop forks themselves
+      are worth +0.0 ± 1.3 bb/100; the flop decisions that follow from moved ranges go both ways (value bets that grow
+      +2.5 ± 0.6, checks that become bets -1.2 ± 0.8). The v1.8.48 rule on the same heads-up deals -0.1 ± 4.5. So the read
+      follows a friend's session and predicts it far better, but what it changes is near ties. Files:
+      /mnt/project-files/patio-solver/sims/2026-12-14-pfsession/ (CHUNKS.md, RESULTS.md, out/), scripts/2026-12-14-drift/.
 - Raised bettors fold less (v1.7.4): continueRule scales a raised bettor's fold-to-bet by 0.55 (was 0.75;
   `input.raiseAggFold`). Logs: a bettor who got raised folded 6 of 19 times (32%), called 9, re-raised 3; x0.75 gave
   about 45-50% at the usual raise sizes, so hero's raises (weak ones most) looked better than they are. Simulator

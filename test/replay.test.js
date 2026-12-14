@@ -1947,8 +1947,54 @@ test('pfRecent (v1.8.48): each hand\'s preflop kept per player, the same from st
   assert.ok(Math.abs(offR.opponents[0].stats.pfRecent.raise - aggro.opponents[0].stats.pfRecent.raise) < 1e-12);
   assert.strictEqual(offF.opponents[0].stats.pfRecent, undefined);
   assert.strictEqual(plain.opponents[0].stats.pfRecent, undefined);
-  assert.deepStrictEqual(Object.keys(aggro.opponents[0].stats.pfRecent), ['raise', 'fold', 'n', 'on']);
+  assert.deepStrictEqual(Object.keys(aggro.opponents[0].stats.pfRecent), ['raise', 'fold', 'n', 'sess', 'on']);
   assert.ok(facing(L('2'.repeat(20)), { pfRecent: { sd: 0.5 } }).opponents[0].stats.pfRecent.on, 'an object turns it on');
+});
+
+test('pfRecent by session (v1.8.77): hands before a 45-minute break count a tenth; the hand time decides', () => {
+  const MIN = 60 * 1000, H = 60 * MIN;
+  // A list of hands a minute apart, starting at t0; ys: 0 fold, 1 call, 2 raise.
+  const L = (ys, t0, f, r) => ys.split('').map((y, i) => ({ f: f || 0.5, r: r || 0.2, y: +y, t: t0 + i * MIN }));
+  const O = (list, now, cfg) => E.pfRecentOdds(list, Object.assign({}, E.PF_RECENT, cfg || {}), now);
+  assert.strictEqual(E.PF_RECENT.max, 150);
+  assert.strictEqual(E.PF_RECENT.carry, 0.1);
+  // Yesterday he raised everything, today he has folded 10 hands in a row: today's hands rule the read.
+  const old = L('2'.repeat(40), 1e12), today = L('0'.repeat(10), 1e12 + 24 * H);
+  const both = old.concat(today), nowT = today[today.length - 1].t + MIN;
+  const sess = O(both, nowT), flat = O(both, nowT, { carry: 1 });
+  assert.strictEqual(sess.sess, 10, 'ten hands this session');
+  assert.ok(sess.raise < 1 && flat.raise > sess.raise, `raise odds by session ${sess.raise}, without ${flat.raise}`);
+  assert.ok(sess.fold > flat.fold, `fold odds by session ${sess.fold}, without ${flat.fold}`);
+  // A new session that has not started for him yet (an hour since his newest hand): everything is an earlier session,
+  // so the offsets shrink toward the plain read.
+  const fresh = O(old, old[old.length - 1].t + H), same = O(old, old[old.length - 1].t + MIN);
+  assert.strictEqual(fresh.sess, 0);
+  assert.strictEqual(same.sess, 40);
+  assert.ok(Math.log(fresh.raise) > 0 && Math.log(fresh.raise) < Math.log(same.raise) / 2, `fresh ${fresh.raise}, same session ${same.raise}`);
+  // Without a hand time the newest hand counts as this session; a list without times is one session.
+  assert.strictEqual(O(both).sess, 10);
+  const untimed = both.map((a) => Object.assign({}, a, { t: 0 }));
+  assert.strictEqual(O(untimed, nowT).sess, 50);
+  // carry 1 ignores the times (the v1.8.48 rule's weights).
+  assert.strictEqual(JSON.stringify(O(both, nowT, { carry: 1 })), JSON.stringify(O(untimed, nowT, { carry: 1 })));
+  // Through the engine: input.handT is the hand's time. With his hands an hour old his recent raising counts a tenth.
+  const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6, pfFold: 30, pfCall: 15, pfRaise: 5 };
+  const facing = (handT) => E.analyzeSync({ hero: C('Ah 9d'), board: [], pot: 9, toCall: 4, stack: 300, bigBlind: 2, inPosition: true,
+    mix: false, seed: 7, iterations: 3000, pfRecent: true, handT,
+    opponents: [{ name: 'A', tally: Object.assign({}, T2, { pfRecent: L('2'.repeat(20), 1e12, 0.6, 0.1) }), actions: { pre: 'raise' }, committed: 6, stack: 294 }] });
+  const lastT = 1e12 + 19 * MIN;
+  const inSess = facing(lastT + MIN), later = facing(lastT + 2 * H);
+  assert.strictEqual(inSess.opponents[0].stats.pfRecent.sess, 20);
+  assert.strictEqual(later.opponents[0].stats.pfRecent.sess, 0);
+  assert.ok(later.opponents[0].stats.pfr < inSess.opponents[0].stats.pfr, `pfr ${later.opponents[0].stats.pfr} after a break, ${inSess.opponents[0].stats.pfr} in the session`);
+  // The tracker passes the hand's start time (h.t0), at every decision of the recorded hand.
+  const tk = new T({ players: {} }); let clockT = 5e11; tk.clock = () => clockT;
+  const got = [];
+  tk.on((type, p) => { if (type === 'turn' && p.isHero) got.push(tk.solverInput('typical')); });
+  for (const m of real) { clockT += 1000; if (m.ev === 'hook:attached') { tk.snap = m.snap; continue; } tk.handle(m.ev, m.data, m.snap); }
+  const inputs = got.filter((b) => b && b.input);
+  assert.ok(inputs.length >= 1, 'hero decided');
+  for (const b of inputs) assert.ok(b.input.handT > 5e11 && b.input.handT <= clockT, 'handT ' + b.input.handT);
 });
 
 test('short raises (v1.8.48): an all-in a few chips over the call is worth the call plus those chips', () => {
