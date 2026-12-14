@@ -33,7 +33,7 @@
   const MAX_MW_FOLDS = 40;
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
-  const MAX_PF_RECENT = 60;
+  const MAX_PF_RECENT = 150; // PF_RECENT's window since v1.8.77 (60 before)
   const MAX_CHK_TO = 240;
   const MAX_RV_BETS = 240;
   const MAX_RV_ANS = 60;
@@ -2471,6 +2471,8 @@
           // Every known opponent's counts added up, for the engine's table prior.
           pool: this.poolTally(),
           heroPotShows: this.heroPotShows(),
+          // When the hand started (ms): PF_RECENT tells this session's hands from earlier ones by it.
+          handT: h.t0 || null,
           iterations: opponents.length > 2 ? 16000 : 24000,
           // Fresh seed each decision, so close spots get mixed rather than always the same advice.
           seed: (Math.random() * 4294967296) >>> 0,

@@ -662,6 +662,27 @@ bots, seed and block size), so a third arm can be added later without replaying 
   friends, most at 25bb+: a change that reads more folds to value bets isn't flattered by them.
   v19r with `--stack-mix real` is the main check from 10 Dec night (late); v18r is the second look. Files:
   /mnt/project-files/patio-solver/sims/2026-12-10-v19r/ (RESULTS.md, tc/, live/, tc19/), scripts/2026-12-10-research/v19/.
+* Session drift, v19r-drift (14 Dec; `BOTPROFILES=test/sim/profiles-v19r-drift.json`, played with `--session N`):
+  v19r whose regulars change their preflop style from session to session as the friends do. `--session N` makes the
+  table play sessions of N hands (the warm-up included): every tracker's clock runs a minute a hand with two hours
+  between sessions, so a read that looks at session breaks (PF_RECENT since v1.8.77) sees them, and a bot whose profile
+  carries `drift` { r, f, rho } draws log-odds offsets uR (sd r) and uF (sd f, correlation rho) each session from its
+  seat's seed (the same in every variant; exploiters.js `driftBot`). They go on as the home bot's `pfU` (bots.js):
+  raising (the open and small-blind raise cuts, the re-raise share) x e^uR in odds, folding (1 - the play cut first in,
+  1 - the continuing share facing a raise, after every fitted shift) x e^uF. After the flop it plays as v19r. Without
+  `--session` the profiles play exactly as v19r.
+  - The friends (all logs to 14 Dec, scripts/2026-12-14-drift/ drift.js: each friend's every preflop chance in time order
+    against the read from earlier hands, one MLE offset a session of 20+ chances, the spread beyond sampling by
+    DerSimonian-Laird): people with 5+ sessions raise 0.395 and fold 0.273 between sessions; Mark (f1) 0.42 / 0.32 over 36
+    sessions. One session says almost nothing about the next (lag-1 correlation about 0), the first half of a session
+    predicts the second (slope 0.35 on raising, 0.76 on folding), and the two offsets move against each other (about
+    -0.5). Each bot's `seen` [r, f] is its regular's spread shrunk to the group's by 10 sessions (mkprofiles.js).
+  - Calibration (dcheck2.js: bot-only hands watched by a tracker wired as hero's, offsets measured as drift.js measures
+    the friends, 150 sessions of 60 hands): the tracker measures less than the bot draws (raise 0.73-0.87, fold 0.39-0.78),
+    so the drawn r and f are `seen` x 1.3 and x 1.6. Measured then, against `seen`: 4-handed raise 0.45 / 0.29 / 0.54
+    (0.41 / 0.27 / 0.53), fold 0.34 / 0.33 / 0.43 (0.31 / 0.29 / 0.35); 3-handed raise 0.41 / 0.29, fold 0.30 / 0.23;
+    heads-up f1 raise 0.42 (0.41), fold 0.22 (0.31). The plain v19r bots measure 0.00.
+  - `--fork-check` with `--session` proves the copies (3-handed, 120 deals: 336 of 336, bad 0).
 * Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
   2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
   into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },
