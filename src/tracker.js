@@ -2102,7 +2102,7 @@
           // v1.8.45: the player's recent-betting odds (BET_RECENT) and how many chances to bet they rest on.
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
-          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, sess: o.stats.pfRecent.sess, on: !!o.stats.pfRecent.on } : undefined,
           // v1.8.74: the player's own shares of raises (m) and first re-raises (rr) that come from everything they play
           // (RAISE_MIX), with the showdown raises (n) and re-raises (nrr) they rest on.
           rm: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,

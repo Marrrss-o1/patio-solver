@@ -33,7 +33,7 @@
   const MAX_MW_FOLDS = 40;
   const MAX_VS_RAISE = 60;
   const MAX_BET_RECENT = 60;
-  const MAX_PF_RECENT = 60;
+  const MAX_PF_RECENT = 150; // PF_RECENT's window since v1.8.77 (60 before)
   const MAX_CHK_TO = 240;
   const MAX_RV_BETS = 240;
   const MAX_RV_ANS = 60;
@@ -2102,7 +2102,7 @@
           // v1.8.45: the player's recent-betting odds (BET_RECENT) and how many chances to bet they rest on.
           br: o.stats.betRecent ? { odds: r2(o.stats.betRecent.odds), n: o.stats.betRecent.n, on: !!o.stats.betRecent.on } : undefined,
           // v1.8.48: the player's recent preflop odds (PF_RECENT: raise and fold) and how many hands they rest on.
-          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, on: !!o.stats.pfRecent.on } : undefined,
+          pr: o.stats.pfRecent ? { raise: r2(o.stats.pfRecent.raise), fold: r2(o.stats.pfRecent.fold), n: o.stats.pfRecent.n, sess: o.stats.pfRecent.sess, on: !!o.stats.pfRecent.on } : undefined,
           // v1.8.74: the player's own shares of raises (m) and first re-raises (rr) that come from everything they play
           // (RAISE_MIX), with the showdown raises (n) and re-raises (nrr) they rest on.
           rm: o.stats.raiseMixOwn ? { m: o.stats.raiseMixOwn.m, rr: o.stats.raiseMixOwn.rr, n: o.stats.raiseMixOwn.n, nrr: o.stats.raiseMixOwn.nrr, on: !!o.stats.raiseMixOwn.on } : undefined,
@@ -2471,6 +2471,8 @@
           // Every known opponent's counts added up, for the engine's table prior.
           pool: this.poolTally(),
           heroPotShows: this.heroPotShows(),
+          // When the hand started (ms): PF_RECENT tells this session's hands from earlier ones by it.
+          handT: h.t0 || null,
           iterations: opponents.length > 2 ? 16000 : 24000,
           // Fresh seed each decision, so close spots get mixed rather than always the same advice.
           seed: (Math.random() * 4294967296) >>> 0,

@@ -1879,6 +1879,8 @@
   // hands (the tracker keeps 150). Every friend's hand, each predicted from earlier hands (score.js there): +1.9 nats over
   // the v1.8.48 rule to 26 Nov (where lam, carry and the sds were picked), +3.2 from 27 Nov to 13 Dec, +1.3 on 14 Dec.
   // `{ lam: 0.95, max: 60, carry: 1 }` is the v1.8.48 rule; without input.handT the newest hand counts as this session.
+  // Still off: on v19r bots that drift by session as the friends do (run.js --session 60, profiles-v19r-drift.json),
+  // same reads, live budget, 11,500 deals, +1.2 ± 2.0 bb/100 against the +2 SE it needed (14 Dec; CLAUDE.md).
   const PF_RECENT = { lam: 0.97, sd: 0.5, sdFold: 0.3, max: 150, gap: 45 * 60 * 1000, carry: 0.1 };
   // Mark mode (v1.8.56): reads and settings built only from Mark's own hands, for the opponent the tracker tags as Mark
   // (input.opponents[i].profile 'mark': his read group carries the panel's Mark tag). Each part is its own switch in
