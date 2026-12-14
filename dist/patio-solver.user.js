@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.75
+// @version      1.8.76
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1895,8 +1895,8 @@ function ENGINE() {
   // { riverAnswer: true } part 1 on).
   // The result's markMode says when it was on and which parts shaped the advice.
   // Parts (each went on once the simulator or, where it can't judge, his logged hands backed it, with Marwin's OK;
-  // input.markMode { riverAnswer: true } is the v1.8.61-67 default, { riverAnswer: true, checkedTo: false, riverBets: false }
-  // the v1.8.60 one):
+  // input.markMode { riverBets: true } is the v1.8.68-75 default, { riverAnswer: true, riverBets: true } the v1.8.61-67 one,
+  // { riverAnswer: true, checkedTo: false, riverBets: false } the v1.8.60 one):
   // - riverAnswer (part 1, on in v1.8.57-67, off since v1.8.68): his answers to hero's heads-up river bets.
   //   RIVER_MADE_CALL's floor (a hand that beats 55% of all hands never folds to hero's river bet) stops holding for him:
   //   by the rule 72% of his range had to call hero's 25bb+ river bets since 21 Nov, 31% did (n 16). Without the floor the
@@ -1920,8 +1920,9 @@ function ENGINE() {
   //   advice is main's, so the part adds value bets and can't add a bluff (Marwin, 3 Dec). In the first simulator run
   //   202 of the 1,076 checks it turned into bets had under 0.5 equity, near ties flipped by the changed rate, and all
   //   of its gain was at 0.7+. Nothing else of the read moves, his ranges neither.
-  // - riverBets (part 3, on since v1.8.61 on his logged hands, Marwin's OK, 9 Dec: its simulator run was no win, on a
-  //   bot that pays bluff-catchers off where he doesn't, sims/2026-12-09-markbets/): how weak his river first bets are
+  // - riverBets (part 3, on in v1.8.61-75 on his logged hands, Marwin's OK, 9 Dec: its simulator run was no win, on a
+  //   bot that pays bluff-catchers off where he doesn't, sims/2026-12-09-markbets/; off since v1.8.76 by its own rule,
+  //   below): how weak his river first bets are
   //   once the pot is big. The read's betting range keeps bluffs and noise at every size, and with 15bb or more in
   //   (CHIP_TILT's line) his don't: at a showdown such a bet was a hand beating under 0.4 of all hands 2 times in 74,
   //   where the read says 0.16 (z -3.2; under 15bb in on target, 0.31 against 0.30, n 36; everyone else with 15bb+ in
@@ -1939,7 +1940,12 @@ function ENGINE() {
   //   the advice is that solve unless the reweighted one folds at least half the time, so the part never turns a raise
   //   into a call (those lost 12.7 +- 2.4bb each in its simulator run; his folds to river raises, part 4, say the
   //   same).
-  const MARK_MODE = { parts: { riverAnswer: false, checkedTo: true, riverBets: true } };
+  //   Off since v1.8.76 (14 Dec review, analysis/2026-12-14-session.md), by the rule it went on with: bluff-catchers it
+  //   folds turning out ahead, or weak hands in his shown big river bets. Since 1 Dec 12 of his 60 shown river first bets
+  //   with 15bb+ in were weak, where its rate expected 4.4 (0.073; the read 0.157; z +3.8), and in time order it lost 2.6
+  //   nats to the read there (it had gained 4.1 before December); on 14 Dec it folded 84 (two pair with the board's
+  //   twos) to his QJ high (#86). tally.rvBets keeps filling, so it can be looked at again.
+  const MARK_MODE = { parts: { riverAnswer: false, checkedTo: true, riverBets: false } };
   const MARK_RIVER = { guard: 0.5 };
   const MARK_CHECKED = { k: 10, guard: 0.5 };
   const MARK_RIVER_BETS = { k: 10, cut: 0.4, from: 15, sd: false, folds: true };
@@ -12166,7 +12172,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.75";
+var PATIO_VERSION = "1.8.76";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
