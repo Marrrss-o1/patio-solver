@@ -15,13 +15,21 @@
 //   --seat-stacks LIST stacks in big blinds for the bot seats, every hand (e.g. 20 = seat 1 at 20bb, the rest --stack)
 //   --stack-mix FILE   draw every seat's stack each deal from a file of quantiles by table size (`real`:
 //                      stacks-real.json, the stacks at Marwin's tables since 21 Nov, his own and the others'), between
-//                      5 and 500bb; the same stacks for every rotation and variant of a deal (--seat-stacks wins)
+//                      5 and 500bb; the same stacks for every rotation and variant of a deal (--seat-stacks wins).
+//                      A row with `pairs` takes one real hand's stacks a deal instead (stacks-tada-hu.json: Marwin's
+//                      and Tada's in their 228 heads-up hands)
 //   --bot-params JSON  overrides for every friend profile's bot parameters (friends, home:<id>), e.g.
 //                      '{"sizeTell":-0.6}' (bigger bets with weaker hands, as in the logs; see bots.js)
 //   --bb CHIPS         big blind in chips (default 2, like the real lobby; small blind is half)
 //   --tada ID          Tada mode (v1.8.78): as --mark, with the Tada tag (db.profiles.tada); both can be given
 //   --mark ID          Mark mode (v1.8.56): every seat played by profile ID (home:ID, or an exploiter on @home:ID) is
 //                      tagged as Mark in hero's reads, as the panel tags his accounts, so the solver gets his profile
+//   --seed-read FILE   (15 Dec, Tada plan 6.2) every block starts with a real player's read: the seats played by
+//                      --tada's profile (else the file's `profile`; home:<id>, as --tada finds them) get `tally` (his read as the panel
+//                      had it, e.g. Tada's before 14 Dec) in every hero's tracker, and `rest` (the rest of that table's
+//                      counts) sits in a record no seat plays, so the pool prior reading him is the real one too. With
+//                      --warm 0 the read is his as it really stood; --warm N adds N hands against the bot (a mature read).
+//                      scripts/2026-12-15-tada/bot/seedread.js writes the file from a frozen solver input.
 // What is measured
 //   --agent X          solver (default) | baseline | bot:<spec>
 //   --a-opts JSON      extra analyzeSync input for A, e.g. '{"preflopSolver":false}'
@@ -175,6 +183,8 @@ function buildConfig(args) {
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
     mark: args.mark ? String(args.mark) : null,
     tada: args.tada ? String(args.tada) : null,
+    // --seed-read FILE: { profile, tally, rest } (seedRead below).
+    seedRead: args['seed-read'] ? JSON.parse(fs.readFileSync(String(args['seed-read']), 'utf8')) : null,
     // --session N: sessions of N hands (blockSetup's clock, drifting bots).
     session: args.session ? Math.max(1, Math.round(+args.session)) : 0,
     // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
@@ -201,12 +211,20 @@ function loadStackMix(spec, n) {
   const file = spec === 'real' ? path.join(__dirname, 'stacks-real.json') : spec;
   const t = JSON.parse(fs.readFileSync(file, 'utf8')).tables[String(Math.min(5, n))];
   if (!t) throw new Error('--stack-mix: no row for ' + n + ' players in ' + file);
+  // A row with `pairs` (15 Dec, stacks-tada-hu.json): each deal takes one real hand's stacks, hero's first, so the stacks
+  // keep their real relation (heads-up they add up to the buy-ins; drawn apart, the effective stack would run too deep).
+  if (Array.isArray(t.pairs)) return { file: path.basename(file), pairs: t.pairs };
   return { file: path.basename(file), hero: t.hero, others: t.others };
 }
 // A deal's stacks in chips: each seat drawn from the quantiles (linear between them), keyed by the deal and seat.
 function mixStacks(cfg, d, salt) {
   const q = (Q, u) => { const x = u * (Q.length - 1), j = Math.min(Q.length - 2, Math.floor(x)); return Q[j] + (Q[j + 1] - Q[j]) * (x - j); };
   const out = [];
+  if (cfg.stackMix.pairs) {
+    const P = cfg.stackMix.pairs, row = P[Math.min(P.length - 1, Math.floor(keyed(cfg.seed, d, salt, 9100) * P.length))];
+    for (let i = 0; i < cfg.n; i++) out.push(Math.round(Math.min(500, Math.max(5, row[i % row.length])) * 2) / 2 * cfg.bb);
+    return out;
+  }
   for (let i = 0; i < cfg.n; i++) {
     const bbs = Math.min(500, Math.max(5, q(i === 0 ? cfg.stackMix.hero : cfg.stackMix.others, keyed(cfg.seed, d, salt, 9100 + i))));
     out.push(Math.round(bbs * 2) / 2 * cfg.bb);
@@ -290,6 +308,23 @@ function truthRow(cfg, name, d, rot, dl, vw, input, res) {
 
 // A block's table before its first measured deal: the bots, every variant's hero (after the warm-up), the deals and
 // the stacks. heroOpts: extra options for the solver heroes; tick: called before every warm-up hand (--fork's clock).
+// --seed-read: puts a real read into tracker t before the block's first hand. Each seat j played by home:<who> (--tada's
+// profile if given, else the file's `profile`; account
+// 'P' + (j + 1), name NAMES[j + 1]) gets a copy of S.tally; S.rest (the other players' counts added up, the table's pool less
+// him) goes in a record 'seed:rest' that no seat plays, so it only joins the pool. Times in the tally's lists (show `at`,
+// list entries' `t`) move so the newest is two hours before the tracker's clock: his read is from a session ago.
+function seedRead(t, S, specs, who) {
+  const tally = JSON.parse(JSON.stringify(S.tally));
+  let maxT = -Infinity;
+  const each = (f) => { for (const v of Object.values(tally)) if (Array.isArray(v)) for (const e of v) if (e && typeof e === 'object') for (const k of ['t', 'at']) if (typeof e[k] === 'number') f(e, k); };
+  each((e, k) => { if (e[k] > maxT) maxT = e[k]; });
+  if (maxT > -Infinity) { const off = t.now() - 7200000 - maxT; each((e, k) => { e[k] += off; }); }
+  specs.forEach((s, j) => {
+    if (s !== 'home:' + who && !String(s).endsWith('@home:' + who)) return;
+    t.db.players['P' + (j + 1)] = { name: NAMES[j + 1], tally: JSON.parse(JSON.stringify(tally)) };
+  });
+  if (S.rest) t.db.players['seed:rest'] = { name: 'seed:rest', tally: JSON.parse(JSON.stringify(S.rest)) };
+}
 function blockSetup(cfg, block, heroOpts, tick) {
   const n = cfg.n, rots = cfg.dup ? n : 1;
   const specs = lineup(cfg, block);
@@ -316,6 +351,7 @@ function blockSetup(cfg, block, heroOpts, tick) {
     specs.forEach((s, j) => { if (s === 'home:' + who || String(s).endsWith('@home:' + who)) ids['P' + (j + 1)] = 1; }); // a tag time (truthy)
     if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = Object.assign(h.tracker.db.profiles || {}, { [name]: { ids, by: 'hand', at: 0 } });
   }
+  if (cfg.seedRead) for (const h of heroes) if (h.tracker) seedRead(h.tracker, cfg.seedRead, specs, cfg.tada || cfg.seedRead.profile);
   const stacks0 = new Array(n).fill(cfg.stack);
   if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) stacks0[i + 1] = x; });
   const stacksFor = (d, salt) => {
@@ -830,6 +866,7 @@ function blockKey(cfg) {
   if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
   if (cfg.tada) k.push({ tada: cfg.tada });
+  if (cfg.seedRead) k.push({ seedRead: crypto.createHash('sha1').update(JSON.stringify(cfg.seedRead)).digest('hex').slice(0, 12) });
   if (cfg.session) k.push({ session: cfg.session, drift: crypto.createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).update(fs.readFileSync(path.join(__dirname, 'bots.js'))).digest('hex').slice(0, 12) });
   if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
   if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });

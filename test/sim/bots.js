@@ -429,11 +429,16 @@ const HOME_DEFAULT = {
   // more than the bot's level shifts allow: first to act on the flop he bet 29 of 30 strong hands and 10 of 10 draws, 5 of
   // 15 air (the bot 0.83 / 0.73 / 0.71); after hero's river check he bets strong hands and air and checks medium ones.
   clsOpen: null,
+  // showWin (15 Dec, Tada bot): the probability that the bot turns its cards up when it wins without a showdown after the
+  // flop (game.js; heads-up he showed 66 of his 67). 0: never, as every bot before.
+  showWin: 0,
   // v17r (10 Dec): sbPlay { hu | mw: [play, raise] }: in the small blind with nobody raised yet (heads-up the small blind
   // is the button and acts first), the bot plays (completes or raises) its top `play` share of hands and raises its top
   // `raise` share, in place of VPIP and PFR. The friends since 21 Nov play 0.87 of their small blinds 3+ handed
   // (complete 0.66, raise 0.21, n 547) and 0.80 heads-up (n 300), where the bots played their VPIP (about 0.6). Null keeps
-  // the old rule (bit-identical).
+  // the old rule (bit-identical). A third number (Tada bot, 15 Dec) is the softness of the play cut (default 0.04, the
+  // preflop edge): his shown button hands include the bottom of any ranking (23o, 72o, 43o limped; 62o, 63o, 83o shown
+  // folded), which a soft cut fits better than any re-ranking (scripts/2026-12-15-tada/bot/pffit.js).
   sbPlay: null,
   // pfU { r, f } (14 Dec, run.js --session; exploiters.js driftBot): log-odds offsets on this hand's preflop style. Raising
   // (the open / small-blind raise cut, the re-raise share) x e^r in odds; folding (1 - the play cut first in, 1 - the
@@ -560,7 +565,7 @@ function homeBot(params) {
           let rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
           if (P.pfU) { playTop = Math.min(0.97, 1 - oddsS(1 - playTop, Math.exp(P.pfU.f))); rTop = Math.min(playTop * 0.99, oddsS(rTop, Math.exp(P.pfU.r))); }
           let pR = sig((rTop - pct) / w);
-          const pPlay = Math.max(pR, sig((playTop - pct) / w));
+          const pPlay = Math.max(pR, sig((playTop - pct) / (sbRow && sbRow[2] > 0 ? sbRow[2] : w)));
           if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
           if (P.pfTrap > 0) pR = (1 - P.pfTrap) * pR + P.pfTrap * Math.min(1, softShare(rTop, playTop, w) / Math.max(1e-6, softShare(1, playTop, w))) * pPlay;
           const out = [];

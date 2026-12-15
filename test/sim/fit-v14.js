@@ -275,8 +275,13 @@ const TN = args.includes('--turn-cell');
 const PF_OTHERS = args.includes('--pf-others'), OTHERS_RAISE = args.includes('--others-raise');
 // --skip abs,ro (v17r): cells whose key starts with one of these are left alone in this pass
 const SKIP = (opt('skip', '') || '').split(',').filter(Boolean);
+// --only open.hero,hero.hu (15 Dec, Tada plan 6.2): only cells whose key starts with one of these move (the rest left alone).
+const ONLY = (opt('only', '') || '').split(',').filter(Boolean);
+// --set open.hero.hu.turn=0.32,... (15 Dec, the adjusted Tada): these cells' targets, given outright (no shrink, no real
+// count needed): the fitted bot's habit moved part of the way back to what the read expects, to price a change of habit.
+const SET = Object.fromEntries((opt('set', '') || '').split(',').filter(Boolean).map((kv) => { const [k, v] = kv.split('='); return [k, +v]; }));
 const BBB = (b) => (b < 8 ? 0 : b < 25 ? 1 : 2); // bots.js bbBucket
-function realMark(hands, W, from) {
+function realMark(hands, W, from, to) {
   // W: one name, or several joined by commas (v17r --group: every regular's answers pooled)
   const WS = new Set(String(W).split(',')), isW = (n) => WS.has(n);
   const T = {}, rc = {};
@@ -284,6 +289,7 @@ function realMark(hands, W, from) {
   for (const h of hands) {
     if (!h.log || !h.players || !h.players.some((p) => p.hero) || !h.players.some((p) => isW(p.name))) continue;
     if (from != null && !(h.t >= from)) continue;
+    if (to != null && !(h.t < to)) continue;
     const n = h.players.length;
     rc[n] = (rc[n] || 0) + 1;
     const log = h.log.filter((x) => x.act);
@@ -390,7 +396,8 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     const t = T[key] || { n: 0, k: 0 }, arr = cells[key] || [];
     const head = `${key.padEnd(22)} real ${t.n ? (t.k / t.n).toFixed(3) : '  -  '} (${t.n})`;
     if (SKIP.some((p) => key.startsWith(p + '.'))) { rows.push(`${head}, skipped (--skip)`); continue; }
-    if ((t.n < minN && gShare(key) == null) || arr.length < 30) { rows.push(`${head}, ${arr.length} bot decisions: too few, left alone`); continue; }
+    if (ONLY.length && !ONLY.some((p) => key === p || key.startsWith(p + '.'))) { rows.push(`${head}, left alone (--only)`); continue; }
+    if (arr.length < 30 || (SET[key] == null && t.n < minN && gShare(key) == null)) { rows.push(`${head}, ${arr.length} bot decisions: too few, left alone`); continue; }
     let f0, lo = -1.2, hi = 1.2, dir = 1;
     if (key.startsWith('pf.') || key.startsWith('pfo.')) { f0 = (x) => mean(arr, (d) => pfFold(d, x)); dir = -1; lo = -0.5; hi = 0.5; }
     else if (key.startsWith('open.')) { f0 = (x) => mean(arr, (d) => { const q = clamp(d.p, 1e-4, 1 - 1e-4); return sig(Math.log(q / (1 - q)) + x); }); lo = -4; hi = 4; }
@@ -401,7 +408,7 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
     } else f0 = (x) => mean(arr, (d) => foldWith(d, x));
     const before = f0(0);
     const toward = gShare(key) != null ? gShare(key) : before;
-    const target = (t.k + K * toward) / (t.n + K);
+    const target = SET[key] != null ? SET[key] : (t.k + K * toward) / (t.n + K);
     const x = dir > 0 ? solve(f0, target, lo, hi) : solve((c) => -f0(c), -target, lo, hi);
     const xr = Math.round(x * 1000) / 1000;
     const part = key.split('.');
@@ -418,6 +425,7 @@ function fitMark(dumps, T, rc, tag, K, minN, G) {
   }
   for (const [rk, pk] of [['rr', 'pf'], ['rro', 'pfo']]) for (let b = 0; b < 5; b++) {
     const key = `${rk}.${b}`, t = T[key];
+    if (ONLY.length && !ONLY.some((p) => key === p || key.startsWith(p + '.'))) continue;
     const arr = [].concat(cells[`${pk}.open.${b}`] || [], cells[`${pk}.limp.${b}`] || []);
     if (!arr.length) continue;
     const cs = (d) => fit[pk][`${pk}.${d.limpers > 0 ? 'limp' : 'open'}.${b}`] || 0;
@@ -482,9 +490,11 @@ if (require.main === module && args.includes('--mark')) {
   const real = loadHands(list('real'), { quiet: true });
   const W = opt('who', 'MARKP'), tag = opt('tag', 'mark'), id = opt('profile', 'mark');
   const from = opt('from', null) ? Date.parse(opt('from', null)) : null;
-  const { T, rc } = realMark(real, W, from);
+  // --to ISO (15 Dec, the one-day fits): real hands before this time only.
+  const to = opt('to', null) ? Date.parse(opt('to', null)) : null;
+  const { T, rc } = realMark(real, W, from, to);
   console.log(`${W}: real hands by table size ${JSON.stringify(rc)}; dumps: ${dumps.map((d) => d.n).join(', ')}`);
-  const G = opt('group-who', null) ? realMark(real, opt('group-who', null), from).T : null;
+  const G = opt('group-who', null) ? realMark(real, opt('group-who', null), from, to).T : null;
   const { fit, rows } = fitMark(dumps, T, rc, tag, +opt('k', 10), +opt('min', 8), G);
   console.log(rows.join('\n'));
   const out = opt('out', null);

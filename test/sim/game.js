@@ -388,6 +388,21 @@ function playHand(cfg) {
   const back = payouts(g.put, g.folded, scores, new Float64Array(n));
   const nets = g.put.map((p, i) => back[i] - p);
   const shown = g.hands.map(() => []);
+  // A bot whose profile carries showWin (Tada bot, 15 Dec: he showed 66 of the 67 heads-up pots he won without a showdown)
+  // turns its cards up when it wins without a showdown after the flop, with that probability (keyed, so the same in every
+  // variant). Every listener but the bot sees the cards, as at a showdown; the trackers record a show after everyone
+  // folded (show.sd false) and the pot in tally.showWin. Profiles without it never show (bit-identical).
+  if (lv.length === 1 && lv[0] !== hero && g.board.length >= 3) {
+    const w = lv[0], P = cfg.seats[w] && cfg.seats[w].params;
+    if (P && P.showWin > 0 && keyed(cfg.seed, w, g.nAct, 4242) < P.showWin) {
+      shown[w] = g.hands[w].map(E.cardToString);
+      for (const l of listeners) {
+        if (l.seat === w) continue;
+        evTo(l, 'game:update_card_data', { cardData: cardData(g.hands[w][0], uids[w][0]) });
+        evTo(l, 'game:update_card_data', { cardData: cardData(g.hands[w][1], uids[w][1]) });
+      }
+    }
+  }
   if (lv.length >= 2) {
     g.board = g.boardAll;
     for (const i of lv) {
@@ -400,7 +415,13 @@ function playHand(cfg) {
       }
     }
   }
-  ev('game:game_ended', {});
+  // The payout, as the game sends it (docs/protocol.md): each player paid back chips, by account. The trackers settle the
+  // hand from it (tally.wonSD / wonNoSD / showWin, the hand log's net) as at the table; before 15 Dec they settled from the
+  // next hand's stacks, which the simulator resets, so every result read 0 and nothing was counted. No read the engine
+  // uses changes (the advice is bit-identical), except Tada mode's show rate (SHOW_WIN), which needs tally.showWin.
+  const winnersInfo = {};
+  for (let i = 0; i < n; i++) if (back[i] > 0) winnersInfo['P' + i] = { wonAmount: back[i], refundUncalledBetsAmount: 0, playerData: { authUserId: 'P' + i, posType: 's' + (i + 1) } };
+  ev('game:game_ended', { endPopupData: { gameResults: { winnersInfo, sidePotsWithWinners: [] } } });
   const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [], acts: g.nAct };
   if (flopInfo) res.flop = Object.assign(flopInfo, { ca: corr.chance + corr.action, net: nets[hero] });
   // Env SIM_CARDS=1: every seat's hole cards of the hand just played, by name (module.exports.lastCards), for checking a

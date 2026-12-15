@@ -791,6 +791,44 @@ bots, seed and block size), so a third arm can be added later without replaying 
     position his checking range is weaker than read (hero's share +0.07 / +0.15 / +0.20 over the read by street). The
     same direction everywhere, about half to two thirds of the table's size, with the read learned over a 300-hand
     warm-up rather than his real one.
+* Tada bot variants and run options (15 Dec, plan 6.2; `BOTPROFILES=test/sim/profiles-v19r-tada-var.json`, heads-up only:
+  the file holds `tada` as handed over and the variants beside it, so `--bots friends` there would seat them too).
+  - `tadaW`: `tada` with `showWin` 0.985 (bots.js; game.js): it turns its cards up when it wins without a showdown after
+    the flop, as he did 66 of 67 times heads-up. Every listener but the bot sees them; the trackers record a show after
+    everyone folded and the pot in `tally.showWin` (Tada mode's show rate, SHOW_WIN). Profiles without it never show.
+  - The payout: game.js now sends the game's `game_ended` payout (winnersInfo by account), so the sim's trackers settle
+    each hand as at the table. Before, they settled from the next hand's stacks, which the sim resets, so every hand's
+    result read 0 and `wonSD` / `wonNoSD` / `showWin` never counted. No read the engine plays on uses them (advice
+    bit-identical: same per-deal results before and after on a heads-up Tada block, a 3-handed friends block and a
+    same-reads block), except SHOW_WIN.
+  - `tadaE`: `tadaW` with a soft play cut on the button (`sbPlay.hu` [0.791, 0.123, 0.12]: the third number is the cut's
+    softness, default 0.04; still 0.772 of hands played). His 75 known button hands (shown folds 62o, 26o, 63o, 83o, 39o;
+    limps 23o, 72o, 43o) fit it +7.6 nats over the hard cut (scripts/2026-12-15-tada/bot/pffit.js). It does not move the
+    flop strength rows: no top-77% range under any ranking or edge flops weaker than 0.31-0.34 strong on his boards
+    (pfflop.js), so those three rows stay (below).
+  - `--seed-read FILE` (run.js): every block starts with a real read of the seat played by `--tada`'s profile (else the
+    file's `profile`): `tally` goes in every hero's tracker as that seat's record, `rest` (the table's other counts) in a
+    record no seat plays, so the pool prior reading him is the real one too. List times move so his newest entry is two
+    hours before the block's clock. scripts/2026-12-15-tada/bot/seedread.js writes the file from a frozen solver input;
+    seed-tada-pre14.json is his read at his first heads-up decision on 14 Dec. `--warm 0` plays from his real read,
+    `--warm 1000` adds a mature one.
+  - `--stack-mix test/sim/stacks-tada-hu.json`: a `pairs` row deals one real hand's stacks (Marwin's, Tada's) a deal, from
+    their 228 heads-up hands. Their stacks add up to the buy-ins, so drawing each seat apart would run the effective stack
+    too deep (median 95bb against the real 71bb; `real` gives 75, but 101 / 130 at the 75th / 90th percentile against 130 /
+    147).
+  - fit-v14.js --mark: `--to ISO` (real hands before it; with `--from`, one day), `--only cell,prefix` (only those cells
+    move), `--set cell=share,...` (those cells' targets outright, for the adjusted Tada).
+  - The three strength rows the bot fails (flop calls before acting too strong and too few draws, turn check-backs too
+    strong) come from his button range, not the bot's flop play. The bot's own answer by class (flopans.js on the table
+    check's entries) folds 90 of 625 (air 0.48, draws 0.18 of its folds) and calls with strong 0.30, draws 0.10, air 0.24;
+    his known calls hold strong 0.17, draws 0.25, air 0.14. Even calling every draw it holds would take its draws only to
+    about 0.14, since its whole range facing the bet holds 0.10 draws. His known button hands are more suited (0.39
+    against at most 0.31 for any 77% range) and lower; part of that is the known selection (draws reach a show more
+    often), and the rest the bot cannot reach with a 77% play share. Against the bot's every hand the gaps are about 2 SE;
+    3 rows of 56 over 2 SE is about what chance gives (2.8).
+  - Big third barrels: the bot's are strong 0.59, medium 0.28, weak 0.13 (n 46; barrel3.js), his 8 of 8 strong, the read
+    0.24 weak; its river size tell is the group's (`sizeTell` -0.6: bigger bets weaker). So for T3 the bot already sits
+    about halfway between him and the read: it is the adjusted Tada for that cell, and a T3 run on it prices half the habit.
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that
