@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.80
+// @version      1.8.81
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1992,10 +1992,10 @@ function ENGINE() {
   // false ignores the tag; an object replaces parts' switches. The result's tadaMode (present only when the tag is on)
   // says which parts shaped the advice (`used`).
   // On since v1.8.80 (Marwin, 15 Dec, for the rematch: "Yes just for tada"): T1 and T2 on the flop, the version the
-  // simulator tested (no own-list gate). They won on the Tada bot (same reads +16.4 ± 3.0 bb/100, classic +23.6 ± 7.3, his
+  // simulator tested (no own-list gate; since v1.8.81 each waits for 20 of his own answers, TADA_CHECKED.min). They won on the Tada bot (same reads +16.4 ± 3.0 bb/100, classic +23.6 ± 7.3, his
   // 40 changed picks replayed +146bb) and lost on the guard (a regular without the habit tagged as Tada, -4.7 ± 1.7), so
   // they are for the account tagged Tada alone: nobody else's advice changes. { checkedTo: false, foldBefore: false } is
-  // v1.8.79's (no part).
+  // v1.8.79's (no part); { checkedTo: { min: 0 }, foldBefore: { streets: [3], min: 0, list: 'ans' } } is v1.8.80's.
   //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, on; input.tadaMode: { checkedTo: false } turns it
   //   off, an object sets `k`, `guard` and `min`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
   //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
@@ -2004,7 +2004,8 @@ function ENGINE() {
   //   true is the flop and the turn, an object replaces TADA_FOLD_BEFORE's fields): hero first to act against him alone on
   //   the flop or turn with nothing to call, so hero's bet meets him before he has acted on the street. His fold there is
   //   the read's, moved in log-odds by an offset u from
-  //   his own such answers (tally.ans: cell 'u', hero the bettor, heads-up, these streets), each against the read's P(fold)
+  //   his own such answers (tally.ansHero since v1.8.81, tally.ans before: cell 'u', hero the bettor, heads-up, these
+  //   streets), each against the read's P(fold)
   //   when he gave it, normal prior sd TADA_FOLD_BEFORE.sd, and only down (u <= 0): it removes bets that work by folds
   //   and prices value bets on the calls he gives; it never adds a bet that needs a fold. The river is recorded, not used.
   // T4's read (`huPre`, F4, off: input.tadaMode { huPre: true } turns it on, an object replaces TADA_HU_PRE's fields): at a
@@ -2058,16 +2059,19 @@ function ENGINE() {
   }
   const TADA_MODE = { parts: { checkedTo: true, foldBefore: { streets: [3] }, huPre: false, lines: false } };
   const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
-  // `min` (both parts, 0: off): the part acts only once his own list holds that many answers (T1: chances on this street;
-  // T2: answers on TADA_FOLD_BEFORE.streets). A candidate, not yet tested: against a regular without the habit (v19r's f5
-  // tagged as Tada) every decision the parts moved came from a list of 6-19 answers, where a one-way part applies whenever
-  // the list's noise points its way (guard -4.7 ± 1.7 bb/100); on the Tada bot, whose lists held 40+, they won (+16.4 ± 3.0
-  // same reads).
-  const TADA_CHECKED = { k: 10, guard: 0.5, min: 0 };
-  // `list` (T2): 'ans' reads his answers from tally.ans, which keeps everyone's bets (at a table of three or more only 10-15
-  // of his answers to hero heads-up stay in it, 5-handed 3-7); 'ansHero' from tally.ansHero (v1.8.81), the same answers
-  // kept apart, newest 240 (a candidate with `min`, not yet tested).
-  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 0, list: 'ans' };
+  // `min` (both parts, v1.8.81; 0 is v1.8.80's rule): the part acts only once his own list holds that many answers (T1:
+  // chances on this street; T2: answers on TADA_FOLD_BEFORE.streets). v1.8.79's guard (a regular without the habit, v19r's
+  // f5, tagged as Tada) lost -4.7 ± 1.7 bb/100 with every decision the parts moved coming from a list of 6-19 answers, where
+  // a one-way part applies whenever the list's noise points its way; on the Tada bot, whose lists held 40+, they won
+  // (+16.4 ± 3.0 same reads). With min 20 and T2 on ansHero the same guard, its warm-ups long enough for f5's lists to
+  // reach 20, came out +1.0 ± 2.2 (3-handed +1.8 ± 4.7, 4-handed -0.5 ± 4.2, 5-handed +1.5 ± 3.0; 3,600 deals, the parts
+  // acting at 853 decisions, every one on a list of 20+). Tada's own lists were full already (15 Dec: chances 23 / 35 / 34
+  // by street, 64 flop answers), so his advice is v1.8.80's; the gate keeps a young list (a new account, a mis-tag) still.
+  const TADA_CHECKED = { k: 10, guard: 0.5, min: 20 };
+  // `list` (T2): 'ansHero' (v1.8.81) reads his answers from tally.ansHero, his answers to hero heads-up kept apart, newest
+  // 240; 'ans' (v1.8.80) from tally.ans, which keeps everyone's bets, so at a table of three or more only 10-15 of his
+  // answers to hero heads-up stayed in it (5-handed 3-7), however long the reads ran.
+  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero' };
   // T2's offset: { u (<= 0), odds exp(u), n answers, fold their fold share, read the read's mean P(fold) }.
   function foldBeforeOdds(list, cfg) {
     const L = [];
@@ -12724,7 +12728,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.80";
+var PATIO_VERSION = "1.8.81";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.

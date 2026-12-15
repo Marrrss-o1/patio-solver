@@ -4963,7 +4963,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['checkedTo'], used: { checkedTo: u } });
 });
 
-test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him since v1.8.80, from his own chances after hero\'s check', () => {
+test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him since v1.8.80, from his own chances after hero\'s check, once he has 20 (v1.8.81)', () => {
   const C2 = (s) => s.split(' ').map(E.parseCard);
   const L = (n, st, y) => Array.from({ length: n }, (_, i) => ({ n: st, y, t: i + 1 }));
   const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
@@ -4974,21 +4974,20 @@ test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him si
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const ON = { tadaMode: { checkedTo: true, foldBefore: false } };
   assert.strictEqual(E.TADA_MODE.parts.checkedTo, true);
-  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5, min: 0 });
+  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5, min: 20 });
   // Off: his list changes nothing.
   const off = spot('Ks Kd', L(40, 4, 0), 'tada');
   assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [], 'tada')));
   assert.deepStrictEqual(off.tadaMode, { parts: [] });
-  // The gate (`min`, off by default): with { min: 20 }, under 20 of his chances on this street the part waits, main's
-  // advice bit for bit; chances on other streets don't count.
-  const G20 = { tadaMode: { checkedTo: { min: 20 }, foldBefore: false } };
+  // The gate (`min`, 20 since v1.8.81): under 20 of his chances on this street the part waits, main's advice bit for bit;
+  // chances on other streets don't count. { min: 0 } is v1.8.80's rule (no gate).
   for (const list of [L(19, 4, 0), L(19, 4, 0).concat(L(30, 3, 0), L(30, 5, 0))]) {
-    const w = spot('Ks Kd', list, 'tada', G20);
+    const w = spot('Ks Kd', list, 'tada', ON);
     assert.deepStrictEqual(evs(w), evs(off));
     assert.ok(!w.tadaMode.used, JSON.stringify(w.tadaMode));
   }
-  assert.strictEqual(spot('Ks Kd', L(20, 4, 0), 'tada', G20).tadaMode.used.checkedTo.n, 20);
-  assert.strictEqual(spot('Ks Kd', L(19, 4, 0), 'tada', ON).tadaMode.used.checkedTo.n, 19);
+  assert.strictEqual(spot('Ks Kd', L(20, 4, 0), 'tada', ON).tadaMode.used.checkedTo.n, 20);
+  assert.strictEqual(spot('Ks Kd', L(19, 4, 0), 'tada', { tadaMode: { checkedTo: { min: 0 }, foldBefore: false } }).tadaMode.used.checkedTo.n, 19);
   // On: the same advice as Mark mode's part 2 on the same spot and list, with Tada mode's own `used`.
   const on = spot('Ks Kd', L(40, 4, 0), 'tada', ON);
   const mk = spot('Ks Kd', L(40, 4, 0), 'mark', { markMode: { checkedTo: true, riverBets: false } });
@@ -5021,7 +5020,7 @@ test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him si
   assert.deepStrictEqual(t.hand.advice[0].tadaMode, { on: true, parts: ['checkedTo'], used: { checkedTo: on.tadaMode.used.checkedTo } });
 });
 
-test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has acted, from his own answers, down only; on for the flop since v1.8.80', () => {
+test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has acted, from his own answers, down only; on for the flop since v1.8.80, once he has 20 answers (v1.8.81)', () => {
   const C2 = (s) => s.split(' ').map(E.parseCard);
   // His answers: cell 'u' (not acted), hero the bettor, heads-up, on street n, at the read's P(fold) p; y 0 fold / 1 call.
   const A = (cnt, n, y, extra) => Array.from({ length: cnt }, (_, i) => Object.assign({ n, f: 0.5, b: 6, k: 2, h: 1, c: 'u', p: 0.4, y, t: i + 1 }, extra));
@@ -5033,7 +5032,7 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const folds = (r) => r.scenarios.filter((x) => x.kind === 'bet').map((x) => x.foldPct);
   const ON = { tadaMode: { checkedTo: false, foldBefore: true } };
-  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4], min: 0, list: 'ans' });
+  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero' });
   // The offset: calls at a read of 0.4 pull it down, folds can't push it up, other cells and multiway answers don't count.
   const o1 = E.foldBeforeOdds(A(30, 3, 1), E.TADA_FOLD_BEFORE);
   assert.ok(o1.u < -0.5 && o1.n === 30 && o1.fold === 0 && Math.abs(o1.read - 0.4) < 1e-9, JSON.stringify(o1));
@@ -5056,21 +5055,24 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   assert.deepStrictEqual(dflt.tadaMode, { parts: ['checkedTo', 'foldBefore'], used: on.tadaMode.used });
   // Down only: a player who folds more than read keeps the read, bit for bit.
   assert.deepStrictEqual(evs(spot('Ks Qd', A(30, 3, 0), 'tada', ON)), evs(off));
-  // The gate (`min`, off by default): with { min: 20 }, under 20 answers on these streets the part waits, main's advice
-  // bit for bit; answers on a street the part leaves out don't open it (flop only, 19 flop and 30 turn answers).
-  const G20 = (o) => ({ tadaMode: { checkedTo: false, foldBefore: Object.assign({ min: 20 }, o) } });
-  const w19 = spot('Ks Qd', A(19, 3, 1), 'tada', G20());
+  // The gate (`min`, 20 since v1.8.81): under 20 answers on these streets the part waits, main's advice bit for bit;
+  // answers on a street the part leaves out don't open it (flop only, 19 flop and 30 turn answers). { min: 0 } is
+  // v1.8.80's rule (no gate).
+  const G = (o) => ({ tadaMode: { checkedTo: false, foldBefore: Object.assign({}, o) } });
+  const w19 = spot('Ks Qd', A(19, 3, 1), 'tada', ON);
   assert.deepStrictEqual(evs(w19), evs(off));
   assert.ok(!w19.tadaMode.used, JSON.stringify(w19.tadaMode));
-  assert.strictEqual(spot('Ks Qd', A(20, 3, 1), 'tada', G20()).tadaMode.used.foldBefore.n, 20);
-  assert.strictEqual(spot('Ks Qd', A(19, 3, 1), 'tada', ON).tadaMode.used.foldBefore.n, 19);
-  assert.ok(!spot('Ks Qd', A(19, 3, 1).concat(A(30, 4, 1)), 'tada', G20({ streets: [3] })).tadaMode.used);
-  // `list` 'ansHero' (a candidate, off: v1.8.81) reads his answers from tally.ansHero; the default reads tally.ans.
+  assert.strictEqual(spot('Ks Qd', A(20, 3, 1), 'tada', ON).tadaMode.used.foldBefore.n, 20);
+  assert.strictEqual(spot('Ks Qd', A(19, 3, 1), 'tada', G({ min: 0 })).tadaMode.used.foldBefore.n, 19);
+  assert.ok(!spot('Ks Qd', A(19, 3, 1).concat(A(30, 4, 1)), 'tada', G({ streets: [3] })).tadaMode.used);
+  // `list` 'ansHero' (the default since v1.8.81) reads his answers from tally.ansHero; 'ans' (v1.8.80) from tally.ans. A
+  // tally without ansHero (an input from an older tracker) is read from tally.ans.
   const sep = { tally: Object.assign({}, T2, { ans: [], ansHero: A(30, 3, 1) }) };
-  assert.ok(!spot('Ks Qd', [], 'tada', ON, sep).tadaMode.used);
-  const viaHero = spot('Ks Qd', [], 'tada', { tadaMode: { checkedTo: false, foldBefore: { list: 'ansHero' } } }, sep);
+  assert.ok(!spot('Ks Qd', [], 'tada', G({ list: 'ans' }), sep).tadaMode.used);
+  const viaHero = spot('Ks Qd', [], 'tada', ON, sep);
   assert.deepStrictEqual(viaHero.tadaMode.used.foldBefore, on.tadaMode.used.foldBefore);
   assert.deepStrictEqual(evs(viaHero), evs(on));
+  assert.deepStrictEqual(evs(spot('Ks Qd', [], 'tada', G({ list: 'ans' }), { tally: Object.assign({}, T2, { ans: A(30, 3, 1), ansHero: [] }) })), evs(on));
   // The turn too; not the river, not after he checked (hero in position), not for an untagged player or with Tada mode off.
   const turn = (extra, list) => spot('Ks Qd', list, 'tada', Object.assign({ board: C2('Kh 8d 3c 5s'), heroActions: { pre: 'raise', flop: 'bet' } }, extra), { actions: { pre: 'call', flop: 'call', turn: '' } });
   assert.ok(turn(ON, A(30, 4, 1)).tadaMode.used.foldBefore.n === 30);
