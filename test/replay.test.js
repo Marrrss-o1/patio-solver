@@ -5032,7 +5032,7 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const folds = (r) => r.scenarios.filter((x) => x.kind === 'bet').map((x) => x.foldPct);
   const ON = { tadaMode: { checkedTo: false, foldBefore: true } };
-  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero' });
+  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero', perStreet: false, guard: 0.5 });
   // The offset: calls at a read of 0.4 pull it down, folds can't push it up, other cells and multiway answers don't count.
   const o1 = E.foldBeforeOdds(A(30, 3, 1), E.TADA_FOLD_BEFORE);
   assert.ok(o1.u < -0.5 && o1.n === 30 && o1.fold === 0 && Math.abs(o1.read - 0.4) < 1e-9, JSON.stringify(o1));
@@ -5091,6 +5091,55 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   const both = spot('Ks Qd', A(30, 3, 1), 'tada', { tadaMode: { foldBefore: true, checkedTo: true } });
   assert.deepStrictEqual(both.tadaMode.parts, ['checkedTo', 'foldBefore']);
   assert.ok(both.tadaMode.used.foldBefore);
+});
+
+test('Tada mode T2 on the river (foldBefore perStreet, off): each street from its own answers; under the no-bluff guard it never bets behind his range', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  const A = (cnt, n, y, extra) => Array.from({ length: cnt }, (_, i) => Object.assign({ n, f: 0.5, b: 6, k: 2, h: 1, c: 'u', p: 0.45, y, t: i + 1 }, extra));
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const RB = C2('Kh 8d 3c 5s 2h');
+  const spot = (hero, list, extra, board) => E.analyzeSync(Object.assign({ hero: C2(hero), board: board || RB, pot: 40, toCall: 0, stack: 280, bigBlind: 2, inPosition: false,
+    heroActions: { pre: 'raise', flop: 'bet', turn: 'check' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'blinds', mix: false, seed: 7, iterations: 4000,
+    markMode: { checkedTo: false, riverBets: false }, tadaMode: { checkedTo: false, foldBefore: false },
+    opponents: [{ name: 'T', tally: Object.assign({}, T2, { ansHero: list }), actions: board ? { pre: 'call', flop: '' } : { pre: 'call', flop: 'call', turn: 'check', river: '' }, sizes: {}, position: 'late', committed: 20, stack: 280, profile: 'tada' }] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const RIV = { tadaMode: { checkedTo: false, foldBefore: { streets: [3, 5], perStreet: true } } };
+  // perStreet: the river's offset from his river answers alone (here he calls them all), the flop's from the flop's (he
+  // folds them all: no offset), where pooling would mix the two.
+  const L = A(30, 5, 1).concat(A(30, 3, 0));
+  const per = E.foldBeforeOdds(L, Object.assign({}, E.TADA_FOLD_BEFORE, { streets: [5] }));
+  const pooled = E.foldBeforeOdds(L, Object.assign({}, E.TADA_FOLD_BEFORE, { streets: [3, 5] }));
+  assert.ok(per.u < pooled.u && per.n === 30 && pooled.n === 60, JSON.stringify([per, pooled]));
+  // The flop with the river config is the shipped flop part, bit for bit (his flop answers alone either way).
+  const flopB = C2('Kh 8d 3c');
+  const fl = (cfg) => spot('Ks Qd', A(30, 3, 1).concat(A(30, 5, 1)), Object.assign({ heroActions: { pre: 'raise' }, pot: 20, stack: 290 }, cfg), flopB);
+  assert.deepStrictEqual(evs(fl(RIV)), evs(fl({ tadaMode: { checkedTo: false, foldBefore: { streets: [3] } } })));
+  // The shipped default never touches the river.
+  const dflt = spot('Ks Qd', L, { tadaMode: undefined });
+  assert.deepStrictEqual(evs(dflt), evs(spot('Ks Qd', L)));
+  // On the river: the part applies with his river offset; the result says where hero stood against his range.
+  const hands = ['Ks Qd', 'Ad Kd', '8s 8c', '7c 6c', 'Qs Jh', 'Ac 4c', '9h 9s', 'Js Ts'];
+  let ahead = 0, behind = 0, moved = 0;
+  for (const h of hands) {
+    const off = spot(h, L), on = spot(h, L, RIV);
+    const u = on.tadaMode.used && on.tadaMode.used.foldBefore;
+    assert.ok(u && u.n === 30 && Math.abs(u.u - Math.round(per.u * 1000) / 1000) < 1e-9 && u.guardAt === 0.5 && u.eq >= 0 && u.eq <= 1, h + ' ' + JSON.stringify(on.tadaMode));
+    const up = (r) => r.best.kind === 'bet' || r.best.kind === 'raise' || r.best.kind === 'allin';
+    if (u.eq < 0.5) {
+      behind++;
+      // Behind his range the part may take a bet away, never add or grow one: guarded, the advice is main's.
+      if (up(on)) { assert.ok(u.guard === true, h); assert.deepStrictEqual(evs(on), evs(off)); }
+      else assert.ok(!u.guard, h);
+    } else {
+      ahead++;
+      if (JSON.stringify(evs(on)) !== JSON.stringify(evs(off))) moved++;
+      assert.ok(!u.guard, h);
+    }
+  }
+  assert.ok(ahead > 0 && behind > 0 && moved > 0, JSON.stringify({ ahead, behind, moved }));
+  // Guard 0: no guard (the plain offset on the river).
+  const g0 = spot('7c 6c', L, { tadaMode: { checkedTo: false, foldBefore: { streets: [5], perStreet: true, guard: 0 } } });
+  assert.ok(g0.tadaMode.used.foldBefore && !('guardAt' in g0.tadaMode.used.foldBefore) && !g0.tadaMode.used.foldBefore.guard, JSON.stringify(g0.tadaMode));
 });
 
 test('Tada mode F4 (pf2, huPre): preflop at two-player tables kept apart, the same from stored hands; his read moved there', () => {

@@ -2055,7 +2055,11 @@
   // `list` (T2): 'ansHero' (v1.8.81) reads his answers from tally.ansHero, his answers to hero heads-up kept apart, newest
   // 240; 'ans' (v1.8.80) from tally.ans, which keeps everyone's bets, so at a table of three or more only 10-15 of his
   // answers to hero heads-up stayed in it (5-handed 3-7), however long the reads ran.
-  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero' };
+  // `perStreet` (false: the offset pools the answers of every street in `streets`): each street's offset from that
+  // street's answers alone. `guard` (the river only): where the solve with his offset bets or raises (10%+ of the time)
+  // with hero's hand beating under that share of his range, the advice is the solve without it, so on the river the part
+  // removes bluffs and prices value bets, and never adds a bet behind his range (Marwin, 3 Dec: no river bluffs).
+  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero', perStreet: false, guard: 0.5 };
   // T2's offset: { u (<= 0), odds exp(u), n answers, fold their fold share, read the read's mean P(fold) }.
   function foldBeforeOdds(list, cfg) {
     const L = [];
@@ -7548,11 +7552,12 @@
       if (TM && TM.parts.foldBefore && o.profile === 'tada' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
         const fb = Object.assign({}, TADA_FOLD_BEFORE, typeof TM.parts.foldBefore === 'object' ? TM.parts.foldBefore : null);
         if (fb.streets.includes(street)) {
-          const own = foldBeforeOdds(o.tally && (fb.list === 'ansHero' && Array.isArray(o.tally.ansHero) ? o.tally.ansHero : o.tally.ans), fb);
+          const own = foldBeforeOdds(o.tally && (fb.list === 'ansHero' && Array.isArray(o.tally.ansHero) ? o.tally.ansHero : o.tally.ans), fb.perStreet ? Object.assign({}, fb, { streets: [street] }) : fb);
           if (own.n > 0 && own.n >= (fb.min > 0 ? fb.min : 0) && own.odds < 1) {
             stats.ansOdds = { street, odds: own.odds };
             if (statsHU) statsHU.ansOdds = stats.ansOdds;
             tadaUse.foldBefore = { u: Math.round(own.u * 1000) / 1000, n: own.n, fold: Math.round(own.fold * 1000) / 1000, read: Math.round(own.read * 1000) / 1000 };
+            if (street === 5 && fb.guard > 0) tadaUse.foldBefore.guardAt = fb.guard;
           }
         }
       }
@@ -8479,6 +8484,18 @@
         if (guarded) { solved = plain; markUse.riverBets.guard = true; }
         else if (plain && cfgB.folds !== false && plain.actions.some((a) => a.freq >= 0.1 && isUp(a)) && freqOf(own, (a) => a.kind === 'fold') < 0.5) { solved = plain; markUse.riverBets.kept = true; }
         markUse.eq = Math.round(eq * 1000) / 1000;
+      } else if (tadaUse.foldBefore && tadaUse.foldBefore.guardAt > 0 && toCall <= 0) {
+        // Tada mode T2 on the river, under the no-bluff guard: a solve with his lower fold that still bets or raises
+        // (10%+) with hero's hand behind TADA_FOLD_BEFORE.guard of his range gives way to the solve without it.
+        const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
+        const own = riverSolve(rcfg);
+        const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
+        solved = own;
+        if (own && own.actions.some((a) => a.freq >= 0.1 && isUp(a)) && eq < tadaUse.foldBefore.guardAt) {
+          solved = riverSolve(Object.assign({}, rcfg, { oppStats: Object.assign({}, rcfg.oppStats, { ansOdds: null }) }));
+          tadaUse.foldBefore.guard = true;
+        }
+        tadaUse.foldBefore.eq = Math.round(eq * 1000) / 1000;
       } else solved = riverSolve(rcfg);
       // The Monte Carlo then only feeds the equity readout, so it can be shorter.
       if (solved) target = Math.min(target, 6000);
