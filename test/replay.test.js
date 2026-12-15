@@ -3940,6 +3940,8 @@ test('Tada mode: the first-start pick tags the group with Tada\'s names; a group
   t.on((type, p) => { if (type === 'tadaMode') events.push(p); });
   for (let i = 0; i < 3; i++) feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
   for (let i = 0; i < 4; i++) feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  // 'Tad' is not a seed name (Jelonte's account sat as 'Tad' on 31 Oct): a bigger group that used only it is not picked.
+  for (let i = 0; i < 5; i++) feedAll(t, asPlayer(sdHand, 'J1', 'Tad'));
   assert.strictEqual(t.tadaInfo(), null, 'under 100 hands: no pick at the new hands');
   // One of Tada's accounts once sat as 'primechoo' (Mark's name): it has used more of Tada's names, so it stays Tada's.
   t.db.seen = t.db.seen || {};
@@ -4006,8 +4008,8 @@ test('Tada mode: the solver input, the result and the hand log name Tada\'s prof
   input = null;
   feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
   assert.strictEqual(input.opponents[0].profile, undefined);
-  // The engine: TADA_MODE has no parts, so the advice is the same with the tag on, off or ignored.
-  assert.deepStrictEqual(E.TADA_MODE.parts, {});
+  // The engine: every TADA_MODE part is off by default, so the advice is the same with the tag on, off or ignored.
+  assert.deepStrictEqual(E.TADA_MODE.parts, { checkedTo: false });
   const spots = [
     { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
     { hero: ['Ah', 'Td'], board: ['Ks', 'Tc', '7d'], pot: 30, toCall: 10, actions: { pre: 'call', flop: 'bet' } },
@@ -4777,6 +4779,50 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   t.hand = { board: [], finished: false };
   t.noteAdvice('Bet', 60, never);
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['checkedTo'], used: { checkedTo: u } });
+});
+
+test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, off by default, from his own chances after hero\'s check', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  const L = (n, st, y) => Array.from({ length: n }, (_, i) => ({ n: st, y, t: i + 1 }));
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const spot = (hero, list, profile, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s'), pot: 40, toCall: 0, stack: 280, bigBlind: 2, inPosition: false,
+    heroActions: { pre: 'raise', flop: 'bet' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'blinds', mix: false, seed: 7, iterations: 4000,
+    markMode: { checkedTo: false, riverBets: false },
+    opponents: [Object.assign({ name: 'T', tally: Object.assign({}, T2, { chkTo: list }), actions: { pre: 'call', flop: 'call', turn: '' }, sizes: {}, position: 'late', committed: 20, stack: 280, profile }, opp)] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const ON = { tadaMode: { checkedTo: true } };
+  assert.strictEqual(E.TADA_MODE.parts.checkedTo, false);
+  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5 });
+  // Off by default: his list changes nothing.
+  const off = spot('Ks Kd', L(40, 4, 0), 'tada');
+  assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [], 'tada')));
+  assert.deepStrictEqual(off.tadaMode, { parts: [] });
+  // On: the same advice as Mark mode's part 2 on the same spot and list, with Tada mode's own `used`.
+  const on = spot('Ks Kd', L(40, 4, 0), 'tada', ON);
+  const mk = spot('Ks Kd', L(40, 4, 0), 'mark', { markMode: { checkedTo: true, riverBets: false } });
+  assert.deepStrictEqual(evs(on), evs(mk));
+  assert.strictEqual(on.best.kind, 'bet');
+  assert.strictEqual(off.best.kind, 'check');
+  assert.deepStrictEqual(on.tadaMode, { parts: ['checkedTo'], used: { checkedTo: mk.markMode.used.checkedTo } });
+  assert.strictEqual(on.markMode, null);
+  // k and guard from the input: k 3 moves the rate further from the read.
+  const k3 = spot('Ks Kd', L(40, 4, 0), 'tada', { tadaMode: { checkedTo: { k: 3 } } });
+  assert.ok(k3.tadaMode.used.checkedTo.rate < on.tadaMode.used.checkedTo.rate, JSON.stringify([k3.tadaMode.used, on.tadaMode.used]));
+  // Value only: behind his range the advice is main's bit for bit, and one way only (a player who bets more keeps the read).
+  for (const hand of ['7s 6s', 'Qd Jc']) assert.deepStrictEqual(evs(spot(hand, L(40, 4, 0), 'tada', ON)), evs(spot(hand, L(40, 4, 0), 'tada')), hand);
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 1), 'tada', ON)), evs(off));
+  // Flop and river too; not for an untagged player, with Tada mode ignored, or in position.
+  const flop = (extra) => spot('Ks Kd', L(40, 3, 0), 'tada', Object.assign({ board: C2('Kh 8d 3c'), heroActions: { pre: 'raise' } }, extra), { actions: { pre: 'call', flop: '' } });
+  assert.ok(flop(ON).tadaMode.used && flop(ON).tadaMode.used.checkedTo.n === 40);
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), undefined, ON)), evs(spot('Ks Kd', [], undefined)));
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), 'tada', Object.assign({ tadaMode: false }, {}))), evs(spot('Ks Kd', [], undefined)));
+  const ip = (extra) => spot('Ks Kd', L(40, 4, 0), 'tada', Object.assign({ inPosition: true }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check' } });
+  assert.deepStrictEqual(evs(ip(ON)), evs(ip()));
+  // The hand log keeps it.
+  const t = new T({ players: {} });
+  t.hand = { board: [], finished: false };
+  t.noteAdvice('Bet', 60, on);
+  assert.deepStrictEqual(t.hand.advice[0].tadaMode, { on: true, parts: ['checkedTo'], used: { checkedTo: on.tadaMode.used.checkedTo } });
 });
 
 test('Mark mode part 3 (riverBets): the tracker keeps each player\'s shown river first bets, the same from stored hands', () => {

@@ -1972,7 +1972,12 @@
   // switch in `parts`, built only from his own hands and on only once his logged hands and the simulator back it; with
   // every part off (as now) Tada mode changes no advice. input.tadaMode: false ignores the tag; an object replaces parts'
   // switches. The result's tadaMode (present only when the tag is on) says which parts shaped the advice (`used`).
-  const TADA_MODE = { parts: {} };
+  //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, off; input.tadaMode: { checkedTo: true } turns it
+  //   on, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
+  //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
+  //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
+  const TADA_MODE = { parts: { checkedTo: false } };
+  const TADA_CHECKED = { k: 10, guard: 0.5 };
   function tadaModeOf(input) {
     if (input.tadaMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'tada')) return null;
     const parts = Object.assign({}, TADA_MODE.parts, input.tadaMode && typeof input.tadaMode === 'object' ? input.tadaMode : {});
@@ -7389,10 +7394,13 @@
           }
         }
       }
-      // Mark mode's part 2 (MARK_MODE.parts.checkedTo): hero first to act against him alone, so a check hands him the
-      // bet; he bets at his own rate after hero's checks on this street, when that is lower than the read's.
-      if (MM && MM.parts.checkedTo && o.profile === 'mark' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
-        const cc = Object.assign({}, MARK_CHECKED, typeof MM.parts.checkedTo === 'object' ? MM.parts.checkedTo : null);
+      // Mark mode's part 2 (MARK_MODE.parts.checkedTo), and Tada mode's T1 (TADA_MODE.parts.checkedTo, the same code with
+      // TADA_CHECKED): hero first to act against him alone, so a check hands him the bet; he bets at his own rate after
+      // hero's checks on this street, when that is lower than the read's.
+      const ckM = MM && MM.parts.checkedTo && o.profile === 'mark' ? { M: MM, def: MARK_CHECKED, use: markUse }
+        : TM && TM.parts.checkedTo && o.profile === 'tada' ? { M: TM, def: TADA_CHECKED, use: tadaUse } : null;
+      if (ckM && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
+        const cc = Object.assign({}, ckM.def, typeof ckM.M.parts.checkedTo === 'object' ? ckM.M.parts.checkedTo : null);
         const base = streetStats(stats, street).betFreq;
         const own = markCheckedRate(o.tally && o.tally.chkTo, street, base, cc);
         // Only with a made hand ahead of his range (v1.8.59, MARK_CHECKED.guard): behind it the advice is main's, so the
@@ -7402,8 +7410,8 @@
           for (const S of statsHU ? [stats, statsHU] : [stats]) {
             S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
           }
-          markUse.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
-          if (cc.guard > 0) markUse.checkedTo.ahead = Math.round(ahead * 1000) / 1000;
+          ckM.use.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
+          if (cc.guard > 0) ckM.use.checkedTo.ahead = Math.round(ahead * 1000) / 1000;
         }
       }
       const qCont = rangeQuantiles(W, respNow);
@@ -9023,7 +9031,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

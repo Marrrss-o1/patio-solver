@@ -387,6 +387,13 @@ const HOME_DEFAULT = {
   // weak hands (under 0.4) 2 times in 74 at a showdown where his read said 0.16; the plain Mark bot's 0.15-0.20 (read
   // 0.17), since its bets barely depend on strength (betw 0.3).
   bigWeak: null,
+  // Tada bot (15 Dec, Tada mode; off by default and bit-identical off). ckCut [flop, turn, river]: facing hero's first bet
+  // of the street heads-up after the bot checked first, the continue cut moves by this in place of cutShift.hero.hu (flop,
+  // turn), and the river's answer line (riverAns or heroRiverAbs) by ckCut[2]. Tada folds to Marwin's flop and turn bets
+  // 0.16 / 0.07 before he has acted (Marwin out of position) and 0.61 / 0.53 after checking first (river 0.87), so one
+  // cut per size can't give both. riverAnsBB [under 8bb, 8-25bb, 25bb+]: riverAns's line also moves by the size of hero's
+  // river bet in big blinds (riverAbsBB does this for heroRiverAbs only, which riverAns replaces).
+  ckCut: null, riverAnsBB: null,
   // v17r (10 Dec): sbPlay { hu | mw: [play, raise] }: in the small blind with nobody raised yet (heads-up the small blind
   // is the button and acts first), the bot plays (completes or raises) its top `play` share of hands and raises its top
   // `raise` share, in place of VPIP and PFR. The friends since 21 Nov play 0.87 of their small blinds 3+ handed
@@ -725,7 +732,9 @@ function homeBot(params) {
       const huAtBet = v.nLive + (v.foldsNow || 0) === 2;
       const bkt = first ? sizeBucket(v.cur / v.potAtStreet) : -1;
       const byHero = v.lastAgg === v.heroSeat;
-      if (P.cutShift && first) {
+      const ckd = !!(P.ckCut && first && byHero && huAtBet && (v.seq[STREET_OF[v.street]] || []).includes('check'));
+      if (ckd && v.street < 5) tc += P.ckCut[si] || 0;
+      if (P.cutShift && first && !(ckd && v.street < 5)) {
         const cs = P.cutShift[byHero ? 'hero' : 'others'];
         const row = cs && cs[huAtBet ? 'hu' : 'mw'];
         if (row) tc += row[bkt] || 0;
@@ -763,11 +772,13 @@ function homeBot(params) {
       if (P.riverAns && v.street === 5 && first && byHero) {
         const RA = P.riverAns, l = Math.log(clamp(v.cur / bb, 1, 200) / 8);
         absT = RA.a + RA.bb * l + (huAtBet ? 0 : RA.mw + RA.mwBB * l); absW = RA.w;
+        if (P.riverAnsBB) absT += P.riverAnsBB[bbBucket(v.cur / bb)] || 0;
+        if (ckd) absT += P.ckCut[2] || 0;
         abs = sig((hp - absT) / absW);
         pCont = abs;
       } else if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1) && !(P.heroRaiseCut && raisedByHero)) {
-        const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
-        absT = P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
+        const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) + (ckd ? P.ckCut[2] || 0 : 0);
+        absT = P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) + (ckd ? P.ckCut[2] || 0 : 0);
         absW = P.heroRiverW || 0.02;
         abs = sig((hp - P.heroRiverAbs - shift) / absW);
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
@@ -785,7 +796,7 @@ function homeBot(params) {
       const pRaise = pRv + (1 - pCont) * pRb;
       if (BOT_DUMP && v.real && (first || (P.tag && ownAgg && v.raises >= 2))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT, absW: absW != null ? absW : P.heroRiverW || 0.02, absFloor: P.heroRiverFloor && !(P.riverAns && first && byHero) ? 1 : 0, ra: P.riverAns && v.street === 5 && first && byHero ? 1 : undefined,
-        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1 });
+        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1, ck: ckd ? 1 : undefined });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];
       // Raise sizes: min-raises, all-ins and bigger raises in the friends' mix (the old bots: always raiseX).

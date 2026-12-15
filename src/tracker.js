@@ -253,8 +253,9 @@
   const MARK_SEED = { names: ['primechoo', 'markmaodjaoj', 'markmaxmoney', 'permpetch', 'permpocket', 'permpot', 'mapokerrk', 'mark'], minHands: 100 };
   // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
   // names (21 Nov - 15 Dec). A group already tagged as someone else (Mark's has used 'primechoo', and one of Tada's
-  // accounts carried it for a hand on 5 Dec) is never seeded.
-  const TADA_SEED = { names: ['primetada', 'tada', 'tad', 'tader', 'primekokomi', 'primeprime', '45suit'], minHands: 100 };
+  // accounts carried it for a hand on 5 Dec) is never seeded. 'Tad' is left out: his accounts used it, and so did
+  // Jelonte's on 31 Oct.
+  const TADA_SEED = { names: ['primetada', 'tada', 'tader', 'primekokomi', 'primeprime', '45suit'], minHands: 100 };
   // Player modes in the order profileOf reads them, with their first-start names.
   const PROFILES = ['mark', 'tada'];
   const SEEDS = { mark: MARK_SEED, tada: TADA_SEED };
