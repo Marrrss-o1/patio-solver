@@ -251,6 +251,13 @@
   // the read group that holds one of Mark's names from the logs and has the most hands (at least MARK_SEED.minHands);
   // the panel says so and can move it or turn it off.
   const MARK_SEED = { names: ['primechoo', 'markmaodjaoj', 'markmaxmoney', 'permpetch', 'permpocket', 'permpot', 'mapokerrk', 'mark'], minHands: 100 };
+  // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
+  // names (21 Nov - 15 Dec). A group already tagged as someone else (Mark's has used 'primechoo', and one of Tada's
+  // accounts carried it for a hand on 5 Dec) is never seeded.
+  const TADA_SEED = { names: ['primetada', 'tada', 'tad', 'tader', 'primekokomi', 'primeprime', '45suit'], minHands: 100 };
+  // Player modes in the order profileOf reads them, with their first-start names.
+  const PROFILES = ['mark', 'tada'];
+  const SEEDS = { mark: MARK_SEED, tada: TADA_SEED };
 
   const STREET_BY_STAGE = { pre_flop: 0, flop: 3, turn: 4, river: 5 };
   const STREET_KEY = { 0: 'pre', 3: 'flop', 4: 'turn', 5: 'river' };
@@ -481,7 +488,7 @@
       }
       for (const y of B) if (!this.db.players[y]) this.record(y, this.namesOf(y)[0]);
       this.joinGroups([B, A]);
-      this.markFollowLink(a);
+      this.profileFollowLink(a);
       if (this.linkAsks) for (const x of this.groupOf(a)) delete this.linkAsks[x];
       if (this.whoAsks) for (const x of this.groupOf(a)) delete this.whoAsks[x];
       const log = this.db.linkLog || (this.db.linkLog = []);
@@ -504,7 +511,7 @@
       if (g[0] === id) { delete same[rest[0]]; for (const k of rest.slice(1)) same[k] = rest[0]; }
       const ns = this.db.notSame || (this.db.notSame = {});
       for (const k of rest) ns[pairKey(id, k)] = this.now();
-      this.markFollowSplit(id, rest);
+      this.profileFollowSplit(id, rest);
       const log = this.db.linkLog || (this.db.linkLog = []);
       log.push({ t: this.now(), id, name: this.namesOf(id)[0], ids: rest.slice(), unlinked: true });
       if (log.length > 50) log.splice(0, log.length - 50);
@@ -513,90 +520,128 @@
       return true;
     }
 
-    // ---------- Mark mode (v1.8.56) ----------
-    // `db.profiles.mark` = { ids: { [account id]: time tagged }, by: 'auto' | 'hand', at, off }. The tag covers a whole
-    // read group: linking an account to Mark's group tags it too (markFollowLink), splitting one off untags it
-    // (markFollowSplit), so the tag always matches the group. `off` keeps the ids, so Mark mode can come back on.
-    markProfile() {
-      const p = this.db.profiles && this.db.profiles.mark;
+    // ---------- Player modes: Mark mode (v1.8.56), Tada mode (v1.8.78) ----------
+    // `db.profiles[name]` = { ids: { [account id]: time tagged }, by: 'auto' | 'hand', at, off } for each name in
+    // PROFILES ('mark', 'tada'). A tag covers a whole read group: linking an account to a tagged group tags it too
+    // (profileFollowLink), splitting one off untags it (profileFollowSplit), so the tag always matches the group. `off`
+    // keeps the ids, so the mode can come back on. One player carries one tag: tagging a group by hand takes it out of
+    // the other profiles (profileOf names the first of PROFILES whose tag is on, should two ever meet).
+    profileRec(name) {
+      const p = this.db.profiles && this.db.profiles[name];
       return p && p.ids && typeof p.ids === 'object' ? p : null;
     }
-    // 'mark' when id's read group carries the tag and Mark mode is on, else null.
+    // 'mark' / 'tada' when id's read group carries that tag and the mode is on, else null.
     profileOf(id) {
-      const p = this.markProfile();
-      if (!id || !p || p.off) return null;
-      return this.groupOf(id).some((k) => p.ids[k]) ? 'mark' : null;
+      if (!id) return null;
+      let g = null;
+      for (const name of PROFILES) {
+        const p = this.profileRec(name);
+        if (!p || p.off) continue;
+        if (!g) g = this.groupOf(id);
+        if (g.some((k) => p.ids[k])) return name;
+      }
+      return null;
     }
-    // The tagged read group as linkInfo (plus `off`, `by`), or null when nobody carries the tag.
-    markInfo() {
-      const p = this.markProfile();
+    // The tagged read group as linkInfo (plus `off`, `by`, `profile`), or null when nobody carries the tag.
+    profileInfo(name) {
+      const p = this.profileRec(name);
       if (!p) return null;
       const ids = Object.keys(p.ids).filter((k) => this.db.players[k] || (this.db.seen && this.db.seen[k]));
       if (!ids.length) return null;
-      return Object.assign(this.linkInfo(this.canon(ids[0])), { off: !!p.off, by: p.by || 'hand' });
+      return Object.assign(this.linkInfo(this.canon(ids[0])), { off: !!p.off, by: p.by || 'hand', profile: name });
     }
-    // By hand (the panel) or by the first-start pick: id's whole read group becomes Mark's. Refused for hero.
-    setMark(id, by) {
+    // By hand (the panel) or by the first-start pick: id's whole read group becomes `name`'s. Refused for hero.
+    setProfile(name, id, by) {
+      if (!PROFILES.includes(name)) return { ok: false, error: 'No such mode.' };
       const heroId = this.snap && this.snap.heroAuthId;
       if (!id || id === heroId) return { ok: false, error: id ? "That's you." : 'Pick a player.' };
       if (!this.db.players[id] && !(this.db.seen && this.db.seen[id])) return { ok: false, error: 'No reads for that player yet.' };
       const t = this.now();
       const ids = {};
-      for (const k of this.groupOf(id)) ids[k] = t;
+      const g = this.groupOf(id);
+      for (const k of g) ids[k] = t;
       const profiles = this.db.profiles || (this.db.profiles = {});
-      profiles.mark = { ids, by: by || 'hand', at: t };
-      const info = this.markInfo();
-      this.emit('markMode', info);
+      // The group leaves any other mode it was in (a player is one person).
+      for (const other of PROFILES) {
+        const q = other !== name && this.profileRec(other);
+        if (q && g.some((k) => q.ids[k])) { for (const k of g) delete q.ids[k]; q.at = t; this.emit(other + 'Mode', this.profileInfo(other)); }
+      }
+      profiles[name] = { ids, by: by || 'hand', at: t };
+      const info = this.profileInfo(name);
+      this.emit(name + 'Mode', info);
       this.emit('save', this.db);
       return { ok: true, info };
     }
-    // Mark mode off (the tag stays, so it can come back on) or on again.
-    setMarkOn(on) {
-      const p = this.markProfile();
+    // The mode off (the tag stays, so it can come back on) or on again.
+    setProfileOn(name, on) {
+      const p = this.profileRec(name);
       if (!p) return false;
       if (on) delete p.off; else p.off = true;
       p.at = this.now();
-      this.emit('markMode', this.markInfo());
+      this.emit(name + 'Mode', this.profileInfo(name));
       this.emit('save', this.db);
       return true;
     }
-    markFollowLink(id) {
-      const p = this.markProfile();
-      if (!p) return;
+    profileFollowLink(id) {
       const g = this.groupOf(id);
-      if (!g.some((k) => p.ids[k])) return;
-      const t = this.now();
-      for (const k of g) if (!p.ids[k]) p.ids[k] = t;
+      for (const name of PROFILES) {
+        const p = this.profileRec(name);
+        if (!p || !g.some((k) => p.ids[k])) continue;
+        const t = this.now();
+        for (const k of g) if (!p.ids[k]) p.ids[k] = t;
+      }
     }
-    // id has just left the group `rest`: it leaves Mark mode, and the rest keeps it.
-    markFollowSplit(id, rest) {
-      const p = this.markProfile();
-      if (!p || !(p.ids[id] || rest.some((k) => p.ids[k]))) return;
-      const t = this.now();
-      for (const k of rest) if (!p.ids[k]) p.ids[k] = t;
-      delete p.ids[id];
+    // id has just left the group `rest`: it leaves the mode, and the rest keeps it.
+    profileFollowSplit(id, rest) {
+      for (const name of PROFILES) {
+        const p = this.profileRec(name);
+        if (!p || !(p.ids[id] || rest.some((k) => p.ids[k]))) continue;
+        const t = this.now();
+        for (const k of rest) if (!p.ids[k]) p.ids[k] = t;
+        delete p.ids[id];
+      }
     }
-    // First start (no Mark tag decided yet): tag the read group holding one of Mark's names with the most hands, if it
-    // has MARK_SEED.minHands or more. -> the tagged group's info, or null. Runs at each new hand until it finds him.
-    seedMark(opts) {
-      if (this.db.profiles && this.db.profiles.mark) return null;
-      const S = Object.assign({}, MARK_SEED, opts || {});
-      const names = new Set(S.names.map(normName));
+    // First start (no tag decided yet for `name`): tag the read group holding one of the player's names (SEEDS[name]) with
+    // the most hands, if it has `minHands` or more and no other mode's tag. -> the tagged group's info, or null. Runs at each
+    // new hand until it finds them.
+    seedProfile(name, opts) {
+      if (this.db.profiles && this.db.profiles[name]) return null;
+      const S = Object.assign({}, SEEDS[name], opts || {});
+      const names = new Set((S.names || []).map(normName));
       const heroId = this.snap && this.snap.heroAuthId;
       const roots = new Set();
       for (const k of Object.keys(this.db.players)) {
         if (k !== heroId && this.namesOf(k).some((n) => names.has(normName(n)))) roots.add(this.canon(k));
       }
+      const others = PROFILES.filter((o) => o !== name);
+      const tagged = others.map((o) => this.profileRec(o)).filter(Boolean);
+      // How many of a seed list's names a group has used: a group goes to the player whose names it used most (Tada's
+      // accounts once sat as 'primechoo' for a hand).
+      const used = (g, list) => { const L = new Set((list || []).map(normName)); const u = new Set(); for (const k of g.ids) for (const n of this.namesOf(k)) if (L.has(normName(n))) u.add(normName(n)); return u.size; };
       let best = null;
       for (const root of roots) {
         const g = this.linkInfo(root);
         if (g.hands < S.minHands || (heroId && g.ids.includes(heroId))) continue;
+        if (tagged.some((q) => g.ids.some((k) => q.ids[k]))) continue;
+        const mine = used(g, S.names);
+        if (others.some((o) => used(g, SEEDS[o].names) > mine)) continue;
         if (!best || g.hands > best.hands) best = g;
       }
       if (!best) return null;
-      const r = this.setMark(best.id, 'auto');
+      const r = this.setProfile(name, best.id, 'auto');
       return r.ok ? r.info : null;
     }
+    // Mark mode's names, as before v1.8.78.
+    markProfile() { return this.profileRec('mark'); }
+    markInfo() { return this.profileInfo('mark'); }
+    setMark(id, by) { return this.setProfile('mark', id, by); }
+    setMarkOn(on) { return this.setProfileOn('mark', on); }
+    seedMark(opts) { return this.seedProfile('mark', opts); }
+    tadaProfile() { return this.profileRec('tada'); }
+    tadaInfo() { return this.profileInfo('tada'); }
+    setTada(id, by) { return this.setProfile('tada', id, by); }
+    setTadaOn(on) { return this.setProfileOn('tada', on); }
+    seedTada(opts) { return this.seedProfile('tada', opts); }
 
     // Read groups for the panel: one entry per player (linked ids together), with every name
     // used, hands, and when they were last dealt in.
@@ -674,6 +719,7 @@
         this.askWho(dealt, s.heroAuthId);
       }
       if (this.markSeed !== false) this.seedMark();
+      if (this.tadaSeed !== false) this.seedTada();
       // Counts shrink for every id of a player dealt in (linked ids together), once a hand.
       const decayed = new Set();
       for (const p of s.players) {
@@ -1170,6 +1216,7 @@
           pred: p.id === heroId ? undefined : predSummary(this.readTally(p.auth)),
           accounts: p.id !== heroId && this.groupOf(p.auth).length > 1 ? this.groupOf(p.auth).length : undefined,
           markMode: p.id !== heroId && this.profileOf(p.auth) === 'mark' ? true : undefined,
+          tadaMode: p.id !== heroId && this.profileOf(p.auth) === 'tada' ? true : undefined,
         })),
       };
       h.logEntry = entry;
@@ -2062,6 +2109,8 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
+        // Tada mode (v1.8.78), the same for Tada.
+        if (r.tadaMode) a.tadaMode = Object.assign({ on: true, parts: (r.tadaMode.parts || []).slice() }, r.tadaMode.used ? { used: Object.assign({}, r.tadaMode.used) } : {});
         // Hero's river value bet read without the made-hand floor (RIVER_VALUE), with hero's share against their range.
         if (r.riverValue) a.riverValue = { eq: r.riverValue.eq };
         if (r.riverLine) a.riverLine = { eq: r.riverLine.eq, u: r.riverLine.u, n: r.riverLine.n };
@@ -2448,7 +2497,7 @@
           committed: o.total, stack: snapOf(o.id) ? snapOf(o.id).stack : null,
           // Chips in on this street (blinds count), so the engine knows what each still owes.
           bet: o.stageBet, heroIP: actsBefore.has(o.id),
-          // Mark mode (v1.8.56): the player whose read group carries the Mark tag.
+          // Mark mode (v1.8.56), Tada mode (v1.8.78): 'mark' / 'tada' for the player whose read group carries that tag.
           profile: this.profileOf(o.auth) || undefined };
       });
 
@@ -2559,7 +2608,7 @@
     const idOf = (e, name, given) => given || known[name] || 'name:' + name;
     const make = (players, scored) => {
       const t = new PatioTracker({ players, same: copy(db.same), notSame: copy(db.notSame), seen: copy(db.seen) });
-      t.rawKeep = 0; t.linkReads = false; t.markSeed = false; t.rescoreLimit = 0;
+      t.rawKeep = 0; t.linkReads = false; t.markSeed = false; t.tadaSeed = false; t.rescoreLimit = 0;
       if (scored && o.setup) o.setup(t);
       // From zero: a flat predictor, so the lists that keep the read's chances (betRecent) get their entries.
       else if (!scored) { const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
@@ -2708,7 +2757,7 @@
     const t = new PatioTracker({ players: {}, same: copy(o.same), notSame: copy(o.notSame), linkLog: copy(o.linkLog) });
     t.rawKeep = 0;
     // The Mark tag stays with the panel's reads (Import keeps it); the replay doesn't pick one.
-    t.markSeed = false;
+    t.markSeed = false; t.tadaSeed = false;
     if (o.setup) o.setup(t);
     // Hands left out of the reads on the panel (db.leftOut, v1.8.47) stay out of a rebuild too.
     const out = leftOutTest(o.leftOut);
@@ -2759,6 +2808,8 @@
   PatioTracker.DECAY = DECAY;
   PatioTracker.WHO = WHO;
   PatioTracker.MARK_SEED = MARK_SEED;
+  PatioTracker.TADA_SEED = TADA_SEED;
+  PatioTracker.PROFILES = PROFILES;
   PatioTracker.MAX_HISTORY = MAX_HISTORY;
   PatioTracker.RAW_KEEP = RAW_KEEP;
   PatioTracker.accuracySummary = accuracySummary;

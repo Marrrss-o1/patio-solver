@@ -3931,6 +3931,122 @@ test('Mark mode: with every part off, the advice is identical with and without t
   assert.deepStrictEqual(t.hand.advice[0].reads.map((r) => r.profile), ['mark', undefined]);
 });
 
+// ---------------------------------------------------------------------------
+// Tada mode (v1.8.78): Mark mode's frame for Tada; no parts yet, so it changes no advice
+// ---------------------------------------------------------------------------
+test('Tada mode: the first-start pick tags the group with Tada\'s names; a group that used more of Mark\'s names stays Mark\'s', () => {
+  const t = new T({ players: {} });
+  const events = [];
+  t.on((type, p) => { if (type === 'tadaMode') events.push(p); });
+  for (let i = 0; i < 3; i++) feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  for (let i = 0; i < 4; i++) feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.strictEqual(t.tadaInfo(), null, 'under 100 hands: no pick at the new hands');
+  // One of Tada's accounts once sat as 'primechoo' (Mark's name): it has used more of Tada's names, so it stays Tada's.
+  t.db.seen = t.db.seen || {};
+  t.db.seen.T1 = Object.assign(t.db.seen.T1 || { met: {}, first: 1, last: 1 }, { names: { PrimeTada: 1, Tada: 2, primechoo: 3 } });
+  assert.ok(t.namesOf('T1').includes('primechoo'));
+  const mk = t.seedMark({ minHands: 2 });
+  assert.ok(mk && mk.ids.includes('M1') && !mk.ids.includes('T1'), 'Mark mode on Mark\'s group');
+  const info = t.seedTada({ minHands: 2 });
+  assert.ok(info && info.ids.includes('T1'), 'tagged');
+  assert.strictEqual(info.by, 'auto');
+  assert.strictEqual(info.profile, 'tada');
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  assert.strictEqual(t.profileOf('M1'), 'mark');
+  // Decided once, off and on as Mark mode.
+  assert.ok(t.setTadaOn(false));
+  assert.strictEqual(t.profileOf('T1'), null, 'off');
+  assert.strictEqual(t.profileOf('M1'), 'mark', 'Mark mode is its own switch');
+  assert.strictEqual(t.seedTada({ minHands: 1 }), null);
+  assert.ok(t.setTadaOn(true));
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  assert.ok(T.readsFile(t.db).reads.profiles.tada.ids.T1);
+  // The Mark pick never takes a group already tagged as Tada, and the reverse.
+  const t2 = new T({ players: {} });
+  for (let i = 0; i < 3; i++) feedAll(t2, asPlayer(sdHand, 'T1', 'Primechoo'));
+  assert.ok(t2.setTada('T1').ok);
+  assert.strictEqual(t2.seedMark({ minHands: 2 }), null);
+  assert.strictEqual(t2.profileOf('T1'), 'tada');
+});
+
+test('Tada mode: links and splits carry the tag; tagging a player by hand moves them out of Mark mode', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  feedAll(t, asPlayer(sdHand, 'T2', 'Tad'));
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.ok(t.setTada('T1').ok);
+  assert.ok(t.setMark('M1').ok);
+  assert.ok(t.link('T2', 'T1').ok);
+  assert.strictEqual(t.profileOf('T2'), 'tada');
+  assert.ok(t.unlink('T2'));
+  assert.strictEqual(t.profileOf('T2'), null);
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  // "This is Tada" on Mark's account: the group is Tada's now, and Mark mode has nobody.
+  assert.ok(t.setTada('M1').ok);
+  assert.strictEqual(t.profileOf('M1'), 'tada');
+  assert.strictEqual(t.profileOf('T1'), null, 'the tag moved');
+  assert.strictEqual(t.markInfo(), null);
+  assert.ok(/That's you/.test(t.setTada('H').error), "hero's own account");
+  assert.ok(!t.setProfile('nobody', 'T1').ok);
+});
+
+test('Tada mode: the solver input, the result and the hand log name Tada\'s profile; with no parts the advice is identical', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  t.setTada('T1');
+  let input = null;
+  t.on((type, p) => { if (type === 'turn' && p.isHero && !input) input = t.solverInput('typical').input; });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  assert.strictEqual(input.opponents[0].profile, 'tada');
+  const last = t.db.history[t.db.history.length - 1].players.find((x) => !x.hero);
+  assert.strictEqual(last.tadaMode, true);
+  assert.strictEqual(last.markMode, undefined);
+  t.setTadaOn(false);
+  input = null;
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  assert.strictEqual(input.opponents[0].profile, undefined);
+  // The engine: TADA_MODE has no parts, so the advice is the same with the tag on, off or ignored.
+  assert.deepStrictEqual(E.TADA_MODE.parts, {});
+  const spots = [
+    { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
+    { hero: ['Ah', 'Td'], board: ['Ks', 'Tc', '7d'], pot: 30, toCall: 10, actions: { pre: 'call', flop: 'bet' } },
+    { hero: ['Qh', 'Jh'], board: [], pot: 3, toCall: 1, actions: { pre: 'pending' } },
+  ];
+  for (const sp of spots) {
+    const base = (profile, extra) => E.analyzeSync(Object.assign({
+      hero: sp.hero.map(E.parseCard), board: sp.board.map(E.parseCard), pot: sp.pot, toCall: sp.toCall, stack: 300, bigBlind: 2, inPosition: true,
+      heroActions: { pre: 'raise', flop: sp.board.length ? 'bet' : undefined }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late',
+      opponents: [{ name: 'T', tally: {}, actions: sp.actions, sizes: {}, position: 'blinds', bet: 0, stack: 300, profile }],
+      iterations: 1500, riverIterations: 150, preflopIterations: 150, mix: false, seed: 3,
+    }, extra || {}));
+    const a = base(undefined), b = base('tada'), off = base('tada', { tadaMode: false });
+    assert.deepStrictEqual(b.ranked.map((x) => [x.kind, x.amount, x.ev]), a.ranked.map((x) => [x.kind, x.amount, x.ev]), `spot ${sp.board.length}`);
+    assert.ok(!('tadaMode' in a), 'no tag: no tadaMode key at all');
+    assert.deepStrictEqual(b.tadaMode, { parts: [] });
+    assert.strictEqual(b.markMode, null);
+    assert.strictEqual(b.opponents[0].profile, 'tada');
+    assert.ok(!('tadaMode' in off));
+    assert.strictEqual(off.opponents[0].profile, undefined);
+  }
+  // The hand log's advice records Tada mode, through both panels' slim.
+  const fs = require('fs'), vm = require('vm');
+  const r = E.analyzeSync({ hero: ['Ah', 'Kd'].map(E.parseCard), board: ['Kc', '8h', '3s'].map(E.parseCard), pot: 36, toCall: 0, stack: 300, bigBlind: 2,
+    opponents: [{ name: 'T', tally: {}, actions: { pre: 'call', flop: '' }, profile: 'tada' }, { name: 'J', tally: {}, actions: { pre: 'call', flop: '' } }], iterations: 1500, mix: false, seed: 4 });
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');
+  const i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  for (const sl of [(x) => x, extSlim, usSlim]) {
+    const t2 = new T({ players: {} });
+    t2.hand = { board: [], finished: false };
+    t2.noteAdvice('Check', 0, sl(r));
+    assert.deepStrictEqual(t2.hand.advice[0].tadaMode, { on: true, parts: [] });
+    assert.strictEqual(t2.hand.advice[0].markMode, undefined);
+    assert.deepStrictEqual(t2.hand.advice[0].reads.map((x) => x.profile), ['tada', undefined]);
+  }
+});
+
 test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet his read without the made-hand floor, never adding a bluff', () => {
   // The riverMadeCall test's spot: a player who check-called the flop and the turn and checks the river to hero.
   const spot = (hero, profile, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,

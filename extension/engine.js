@@ -1967,6 +1967,17 @@
     const k = cfg && cfg.k > 0 ? cfg.k : MARK_CHECKED.k;
     return { rate: (y + k * base) / (n + k), n, bets: y };
   }
+  // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, the opponent the tracker
+  // tags as Tada (input.opponents[i].profile 'tada': his read group carries the panel's Tada tag). Each part is its own
+  // switch in `parts`, built only from his own hands and on only once his logged hands and the simulator back it; with
+  // every part off (as now) Tada mode changes no advice. input.tadaMode: false ignores the tag; an object replaces parts'
+  // switches. The result's tadaMode (present only when the tag is on) says which parts shaped the advice (`used`).
+  const TADA_MODE = { parts: {} };
+  function tadaModeOf(input) {
+    if (input.tadaMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'tada')) return null;
+    const parts = Object.assign({}, TADA_MODE.parts, input.tadaMode && typeof input.tadaMode === 'object' ? input.tadaMode : {});
+    return { parts, on: Object.keys(parts).filter((k) => parts[k]) };
+  }
   function markModeOf(input) {
     if (input.markMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'mark')) return null;
     const parts = Object.assign({}, MARK_MODE.parts, input.markMode && typeof input.markMode === 'object' ? input.markMode : {});
@@ -7178,6 +7189,9 @@
     const MM = markModeOf(input);
     // Which Mark mode parts shaped this advice, and how (result.markMode.used).
     const markUse = {};
+    // Tada mode (TADA_MODE): null unless an opponent carries the Tada tag and input.tadaMode isn't false; tadaUse as markUse.
+    const TM = tadaModeOf(input);
+    const tadaUse = {};
     // Hero's river value bets without the made-hand floor (RIVER_VALUE): null unless input.riverValue turns it on.
     const RV = riverValueOf(input);
     let rvUse = null;
@@ -8851,6 +8865,8 @@
         sidePot: SPHU && nAble < input.opponents.length ? { allin: input.opponents.length - nAble, able: nAble } : null,
         mcRiverFloor: mcRiverMade,
         markMode: MM ? Object.assign({ parts: MM.on.slice() }, Object.keys(markUse).length ? { used: Object.assign({}, markUse) } : {}) : null,
+        // Tada mode only when the tag is on (absent otherwise, so results without it are byte for byte as before).
+        ...(TM ? { tadaMode: Object.assign({ parts: TM.on.slice() }, Object.keys(tadaUse).length ? { used: Object.assign({}, tadaUse) } : {}) } : {}),
         // RIVER_VALUE where it applied (absent otherwise, so results with it off are byte for byte as before).
         ...(rvUse ? { riverValue: rvUse } : {}),
         ...(rlnUse ? { riverLine: rlnUse } : {}),
@@ -8863,7 +8879,7 @@
         iterations: done,
         opponents: opps.map((o, i) => ({
           name: o.name, stats: o.stats, type: o.type, pending: o.pending, aggressor: o.aggressor,
-          profile: MM && input.opponents[i].profile === 'mark' ? 'mark' : undefined,
+          profile: MM && input.opponents[i].profile === 'mark' ? 'mark' : TM && input.opponents[i].profile === 'tada' ? 'tada' : undefined,
           grid: o.grid,
           summary: readSummary(o.stats),
           bluffChance: bluffChance(o),
@@ -9007,7 +9023,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
