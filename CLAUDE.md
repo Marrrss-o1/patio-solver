@@ -1546,7 +1546,9 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 - Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada. T1 and T2 on the flop are on
   since v1.8.80 for the account tagged Tada alone (Marwin, 15 Dec, for the rematch: "Yes just for tada", "Just turn it
   on"), the version tested below, which won on the Tada bot and failed the guard; every other player's advice is unchanged.
-  `input.tadaMode: { checkedTo: false, foldBefore: false }` is v1.8.79 (no part). Plan:
+  Since v1.8.81 each waits for 20 of his own answers and T2 reads its own list (below: the gate passed the guard).
+  `input.tadaMode: { checkedTo: false, foldBefore: false }` is v1.8.79 (no part), `{ checkedTo: { min: 0 }, foldBefore:
+  { streets: [3], min: 0, list: 'ans' } }` v1.8.80. Plan:
   analysis/2026-12-15-tada-plan.md (parts F1-F4 and T1-T5, the Tada bot, the card-pinned replay, the rule in 6.5).
   - The tag: `db.profiles.tada`, as Mark's (`profileOf` 'tada', links and splits carry it, Link reads "This is Tada",
     "Tada mode" badges, reads files and the site backup). First start (`seedTada`): the read group with the most hands,
@@ -1560,13 +1562,15 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     without a showdown and whether shown; `SHOW_WIN`, `showWinRate`: Tada showed 84 of 86; db.swTagged), `tally.open` and
     `tally.ans` (F3, every chance to open the betting after the flop, first to act or checked to, and every answer to a
     bet or raise, by where they stood on the street: not acted, checked, bet, called; each with the read's P(bet) / P(fold)
-    then; db.oaTagged), `tally.lineShows` (F3, shown
+    then; db.oaTagged), `tally.ansHero` (v1.8.81: the answers of `tally.ans` given to hero's bets heads-up, kept apart,
+    newest 240; db.ahTagged), `tally.lineShows` (F3, shown
     hands after the flop with their line and TILTS log-likelihoods), `tally.pf2` (F4, preflop at two-player tables;
     db.p2Tagged).
   - Parts, each its own switch (`input.tadaMode: { part: true }` or an object of its fields): T1 `checkedTo` (Mark part 2's
-    code, `TADA_CHECKED` {k 10, guard 0.5}: his bet rate after hero's check from his own tally.chkTo, one way, value only),
-    T2 `foldBefore` (`TADA_FOLD_BEFORE` {sd 0.5, streets [3, 4]}: hero first to act against him alone, his fold before
-    acting moved down by an offset from his own tally.ans cell 'u'), T4's read `huPre` (`TADA_HU_PRE`: his preflop raise
+    code, `TADA_CHECKED` {k 10, guard 0.5, min 20}: his bet rate after hero's check from his own tally.chkTo, one way, value
+    only, once he has 20 chances on the street), T2 `foldBefore` (`TADA_FOLD_BEFORE` {sd 0.5, streets [3, 4], min 20, list
+    'ansHero'}: hero first to act against him alone, his fold before acting moved down by an offset from his own
+    tally.ansHero cell 'u', once it holds 20 answers on those streets), T4's read `huPre` (`TADA_HU_PRE`: his preflop raise
     and fold at two-player tables from tally.pf2), T3 `lines` (`TADA_LINES`: his big third barrels at his own shown tilt,
     folds first).
   - Simulator: the Tada bot (test/sim/README.md "Tada bot, v19r-tada"; `run.js --tada ID` tags a profile's seats as
@@ -1579,14 +1583,25 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     run (his real tally before 14 Dec, his stacks) +7.3 ± 3.8, the card-pinned replay of his 40 changed picks on the Tada
     bot +146.3 ± 59.6bb (T1's 11 +91.5 ± 33.9; T2's 29 +32.1 ± 39.1). The guard failed: v19r with f5 seated and tagged,
     3-handed -4.7 ± 3.3 (2,000), 4-handed -4.3 ± 5.2 (1,216), 5-handed -4.8 ± 2.2 (960); pooled -4.7 ± 1.7 (-2.7 SE;
-    235 of 4,176 deals differ). So both stay off.
+    235 of 4,176 deals differ). So both stayed off in v1.8.79; Marwin turned them on for Tada alone in v1.8.80.
     - Where the guard's loss is: the parts' own spots -1.7 ± 1.7 bb/100, all on f5's young lists (6-19 answers after 300
       warm-up hands; the Tada bot's 40+), and the classic run's drift after them -2.9 ± 1.3. Against a player without the
       habit, a one-way part on a short list applies whenever its noise points the part's way. At the table Tada's lists
       were young too (T1's count at his 88 replayed uses: median 17, 58 under 20; T2's median 32); they only grow.
-    - Next: the same parts once his own list holds 20+ answers, judged on a guard whose tagged regular has a full list,
-      with its rule set before the runs.
+  - The 20-answer gate (v1.8.81, `min` 20 on both parts, T2 on `tally.ansHero`; sims/2026-12-15-tada-gate/ CHUNKS.md).
+    - T2's list could never fill: `tally.ans` keeps everyone's answers to everyone's bets, newest 240, so at a table of
+      three or more only 10-15 of a player's answers to hero heads-up stayed in it (5-handed 3-7), however long the reads
+      ran. `tally.ansHero` keeps those answers apart.
+    - Guard redone with warm-ups long enough for f5's lists to reach 20 (1,200 hands 3-handed, 2,400 at 4-5 handed), B the
+      gate vs A no part, live budget, the table's stacks; rule set before the runs (not below -1 SE with the parts acting
+      at 100+ decisions, an early look at half): 3-handed +1.8 ± 4.7 (1,800 deals), 4-handed -0.5 ± 4.2 (1,000), 5-handed
+      +1.5 ± 3.0 (800); pooled +1.0 ± 2.2 (+0.5 SE), the parts acting at 853 decisions, every one on a list of 20+. It
+      passed, so the gate is on.
+    - Tada's own lists were full already (last logged decision, 15 Dec 05:44 UTC: chances 23 / 35 / 34 by street, 64 flop
+      answers in T2's cell), so his advice is v1.8.80's; the gate keeps a young list (a new account of his, a mis-tag) from
+      acting. What the gate costs on the Tada bot while his lists are young was dropped from the test for that reason.
   - Files: /mnt/project-files/patio-solver/sims/2026-12-15-tada-t1t2/ (CHUNKS.md, pool.js, firstdiff.js, run-mini.sh),
+    sims/2026-12-15-tada-gate/ (CHUNKS.md, pool.js, run-gate.sh, look1.txt, final.txt),
     sims/2026-12-15-tada-var/ (the variants, seeded reads), scripts/2026-12-15-tadamode/ (captures, solves, bot fit),
     scripts/2026-12-15-tada-replay/ (README.md: R1-R4, the card-pinned replay).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";

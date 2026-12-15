@@ -1009,7 +1009,8 @@
     // River leads and stabs after only calling hero's turn bet (tally.acRiv, v1.8.74, AFTER_CALL_TREE): once.
     // Pots won without a showdown, shown or not (tally.showWin, v1.8.79, Tada mode F2), and chances to open the betting,
     // answers to bets and shown lines after the flop (tally.open, tally.ans, tally.lineShows, v1.8.79, F3): once.
-    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged || !t.db.swTagged || !t.db.oaTagged || !t.db.p2Tagged) {
+    // Heads-up answers to hero's bets kept apart (tally.ansHero, v1.8.81, T2's list) for reads tagged by v1.8.79-80: once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged || !t.db.swTagged || !t.db.oaTagged || !t.db.p2Tagged || !t.db.ahTagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;
         if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
@@ -1027,7 +1028,8 @@
         if (!t.db.tnTagged) { t.tagTnAns(hands); t.db.tnTagged = 1; }
         if (!t.db.acTagged) { t.tagAcRiv(hands); t.db.acTagged = 1; }
         if (!t.db.swTagged) { t.tagShowWin(hands); t.db.swTagged = 1; }
-        if (!t.db.oaTagged) { t.tagOpenAns(hands); t.tagLineShows(); t.db.oaTagged = 1; }
+        if (!t.db.oaTagged) { t.tagOpenAns(hands); t.tagLineShows(); t.db.oaTagged = 1; t.db.ahTagged = 1; }
+        if (!t.db.ahTagged) { t.tagOpenAns(hands, 'ansHero'); t.db.ahTagged = 1; }
         if (!t.db.p2Tagged) { t.tagPfRecent(hands, 'pf2'); t.db.p2Tagged = 1; }
         saveDb();
       });

@@ -4421,18 +4421,41 @@ test('open, ans and lineShows (Tada mode F3): every betting chance, answer and s
   for (const c of ['u', 'k', 'b', 'c']) for (const y of [0, 1, 2]) assert.ok(A.some((x) => x.c === c && x.y === y) || (c === 'b' && y === 2) || (c === 'c' && y === 2), 'ans ' + c + y);
   for (const x of O) assert.ok(x.p > 0 && x.p < 1 && [3, 4, 5].includes(x.n) && x.k >= 2 && x.t > 0, JSON.stringify(x));
   for (const x of A) assert.ok(x.p > 0 && x.p < 1 && x.f > 0 && x.b > 0 && x.k >= 2, JSON.stringify(x));
+  // ansHero (v1.8.81, T2's list) is ans's heads-up answers to hero, entry for entry (every list here is under its cap).
+  for (const q of rec) assert.deepStrictEqual(q.tally.ansHero, q.tally.ans.filter((x) => x.h === 1 && x.k === 2), q.name);
+  assert.ok(rec.reduce((a, q) => a + q.tally.ansHero.length, 0) > 20, 'heads-up answers to hero');
   // The heads-up slice after hero's check is chkTo, entry for entry.
   for (const q of rec) assert.deepStrictEqual(q.tally.open.filter((x) => x.k === 2 && x.h && x.s === 'k').map((x) => [x.n, x.y]), q.tally.chkTo.slice(-240).map((x) => [x.n, x.y]).slice(-q.tally.open.filter((x) => x.k === 2 && x.h && x.s === 'k').length), q.name);
   // Stored hands give the same entries but the read's probability, which is the current read's there.
   const t2 = new T(JSON.parse(JSON.stringify(live.db)));
   t2.predictor = E.makePredictor(() => 'typical', () => t2.poolTally());
-  for (const q of Object.values(t2.db.players)) { q.tally.open = []; q.tally.ans = []; }
+  for (const q of Object.values(t2.db.players)) { q.tally.open = []; q.tally.ans = []; q.tally.ansHero = []; }
   const nP = Object.values(want.open).reduce((a, c) => a + c, 0) + Object.values(want.ans).reduce((a, c) => a + c, 0);
   assert.strictEqual(t2.tagOpenAns(all), nP);
   const noP = (x) => Object.assign({}, x, { p: undefined, t: undefined });
-  for (const [id, q] of Object.entries(live.db.players)) for (const k of ['open', 'ans']) {
+  for (const [id, q] of Object.entries(live.db.players)) for (const k of ['open', 'ans', 'ansHero']) {
     assert.deepStrictEqual(t2.db.players[id].tally[k].map(noP), (q.tally[k] || []).map(noP), q.name + ' ' + k);
   }
+  // Reads tagged by v1.8.79-80 (open and ans filled, no ansHero): 'ansHero' fills that list alone, the same entries.
+  const tAh = new T(JSON.parse(JSON.stringify(live.db)));
+  tAh.predictor = E.makePredictor(() => 'typical', () => tAh.poolTally());
+  for (const q of Object.values(tAh.db.players)) q.tally.ansHero = [];
+  assert.strictEqual(tAh.tagOpenAns(all, 'ansHero'), rec.reduce((a, q) => a + q.tally.ansHero.length, 0));
+  for (const [id, q] of Object.entries(live.db.players)) {
+    assert.deepStrictEqual(tAh.db.players[id].tally.ansHero.map(noP), (q.tally.ansHero || []).map(noP), q.name + ' ansHero');
+    for (const k of ['open', 'ans']) assert.deepStrictEqual(tAh.db.players[id].tally[k], q.tally[k], q.name + ' ' + k + ' untouched');
+  }
+  // ans keeps the newest 240 of everyone's bets; ansHero keeps his answers to hero heads-up apart from them.
+  const cap = T.blankTally();
+  const rd0 = { fold: 0.4, call: 0.5, raise: 0.1 };
+  for (let i = 0; i < 300; i++) T.addAns(cap, rd0, 3, { k: i % 10 ? 3 : 2, heroBet: i % 10 === 0, prior: [] }, 0.5, 5, 'call', i + 1);
+  assert.strictEqual(cap.ans.length, 240);
+  assert.strictEqual(cap.ans.filter((x) => x.h === 1 && x.k === 2).length, 24);
+  assert.strictEqual(cap.ansHero.length, 30);
+  assert.deepStrictEqual(cap.ansHero.map((x) => x.t), Array.from({ length: 30 }, (_, j) => j * 10 + 1));
+  T.addAns(cap, rd0, 3, { k: 2, heroBet: true, prior: [] }, 0.5, 5, 'fold', 999, 'ansHero');
+  assert.strictEqual(cap.ans.length, 240);
+  assert.strictEqual(cap.ansHero.length, 31);
   assert.strictEqual(new T({ players: {} }).tagOpenAns(all), 0, 'no predictor, nothing');
   // Shown lines: one for every show after the flop, with the scorer's fit when it scored one.
   for (const q of rec) {
@@ -4449,7 +4472,7 @@ test('open, ans and lineShows (Tada mode F3): every betting chance, answer and s
   assert.strictEqual(t3.tagLineShows(), nS);
   assert.strictEqual(t3.tagLineShows(), 0, 'only once');
   // Out of decay, part of a blank tally, merged over linked ids in time order.
-  for (const k of ['open', 'ans', 'lineShows']) { assert.deepStrictEqual(T.blankTally()[k], []); assert.deepStrictEqual(T.upgradeTally({ bet: 1 })[k], []); }
+  for (const k of ['open', 'ans', 'ansHero', 'lineShows']) { assert.deepStrictEqual(T.blankTally()[k], []); assert.deepStrictEqual(T.upgradeTally({ bet: 1 })[k], []); }
   const tl = T.blankTally();
   const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { ans: [{ n: 3, y: 0, t: 1 }, { n: 4, y: 1, t: 5 }] }) }, b: { name: 'X2', tally: Object.assign({}, tl, { ans: [{ n: 5, y: 2, t: 3 }] }) } } };
   const t4 = new T(db);
@@ -4940,7 +4963,7 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['checkedTo'], used: { checkedTo: u } });
 });
 
-test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him since v1.8.80, from his own chances after hero\'s check', () => {
+test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him since v1.8.80, from his own chances after hero\'s check, once he has 20 (v1.8.81)', () => {
   const C2 = (s) => s.split(' ').map(E.parseCard);
   const L = (n, st, y) => Array.from({ length: n }, (_, i) => ({ n: st, y, t: i + 1 }));
   const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
@@ -4951,11 +4974,20 @@ test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him si
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const ON = { tadaMode: { checkedTo: true, foldBefore: false } };
   assert.strictEqual(E.TADA_MODE.parts.checkedTo, true);
-  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5 });
+  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5, min: 20 });
   // Off: his list changes nothing.
   const off = spot('Ks Kd', L(40, 4, 0), 'tada');
   assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [], 'tada')));
   assert.deepStrictEqual(off.tadaMode, { parts: [] });
+  // The gate (`min`, 20 since v1.8.81): under 20 of his chances on this street the part waits, main's advice bit for bit;
+  // chances on other streets don't count. { min: 0 } is v1.8.80's rule (no gate).
+  for (const list of [L(19, 4, 0), L(19, 4, 0).concat(L(30, 3, 0), L(30, 5, 0))]) {
+    const w = spot('Ks Kd', list, 'tada', ON);
+    assert.deepStrictEqual(evs(w), evs(off));
+    assert.ok(!w.tadaMode.used, JSON.stringify(w.tadaMode));
+  }
+  assert.strictEqual(spot('Ks Kd', L(20, 4, 0), 'tada', ON).tadaMode.used.checkedTo.n, 20);
+  assert.strictEqual(spot('Ks Kd', L(19, 4, 0), 'tada', { tadaMode: { checkedTo: { min: 0 }, foldBefore: false } }).tadaMode.used.checkedTo.n, 19);
   // On: the same advice as Mark mode's part 2 on the same spot and list, with Tada mode's own `used`.
   const on = spot('Ks Kd', L(40, 4, 0), 'tada', ON);
   const mk = spot('Ks Kd', L(40, 4, 0), 'mark', { markMode: { checkedTo: true, riverBets: false } });
@@ -4988,7 +5020,7 @@ test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, on for him si
   assert.deepStrictEqual(t.hand.advice[0].tadaMode, { on: true, parts: ['checkedTo'], used: { checkedTo: on.tadaMode.used.checkedTo } });
 });
 
-test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has acted, from his own answers, down only; on for the flop since v1.8.80', () => {
+test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has acted, from his own answers, down only; on for the flop since v1.8.80, once he has 20 answers (v1.8.81)', () => {
   const C2 = (s) => s.split(' ').map(E.parseCard);
   // His answers: cell 'u' (not acted), hero the bettor, heads-up, on street n, at the read's P(fold) p; y 0 fold / 1 call.
   const A = (cnt, n, y, extra) => Array.from({ length: cnt }, (_, i) => Object.assign({ n, f: 0.5, b: 6, k: 2, h: 1, c: 'u', p: 0.4, y, t: i + 1 }, extra));
@@ -5000,7 +5032,7 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
   const folds = (r) => r.scenarios.filter((x) => x.kind === 'bet').map((x) => x.foldPct);
   const ON = { tadaMode: { checkedTo: false, foldBefore: true } };
-  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4] });
+  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4], min: 20, list: 'ansHero' });
   // The offset: calls at a read of 0.4 pull it down, folds can't push it up, other cells and multiway answers don't count.
   const o1 = E.foldBeforeOdds(A(30, 3, 1), E.TADA_FOLD_BEFORE);
   assert.ok(o1.u < -0.5 && o1.n === 30 && o1.fold === 0 && Math.abs(o1.read - 0.4) < 1e-9, JSON.stringify(o1));
@@ -5023,6 +5055,24 @@ test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has ac
   assert.deepStrictEqual(dflt.tadaMode, { parts: ['checkedTo', 'foldBefore'], used: on.tadaMode.used });
   // Down only: a player who folds more than read keeps the read, bit for bit.
   assert.deepStrictEqual(evs(spot('Ks Qd', A(30, 3, 0), 'tada', ON)), evs(off));
+  // The gate (`min`, 20 since v1.8.81): under 20 answers on these streets the part waits, main's advice bit for bit;
+  // answers on a street the part leaves out don't open it (flop only, 19 flop and 30 turn answers). { min: 0 } is
+  // v1.8.80's rule (no gate).
+  const G = (o) => ({ tadaMode: { checkedTo: false, foldBefore: Object.assign({}, o) } });
+  const w19 = spot('Ks Qd', A(19, 3, 1), 'tada', ON);
+  assert.deepStrictEqual(evs(w19), evs(off));
+  assert.ok(!w19.tadaMode.used, JSON.stringify(w19.tadaMode));
+  assert.strictEqual(spot('Ks Qd', A(20, 3, 1), 'tada', ON).tadaMode.used.foldBefore.n, 20);
+  assert.strictEqual(spot('Ks Qd', A(19, 3, 1), 'tada', G({ min: 0 })).tadaMode.used.foldBefore.n, 19);
+  assert.ok(!spot('Ks Qd', A(19, 3, 1).concat(A(30, 4, 1)), 'tada', G({ streets: [3] })).tadaMode.used);
+  // `list` 'ansHero' (the default since v1.8.81) reads his answers from tally.ansHero; 'ans' (v1.8.80) from tally.ans. A
+  // tally without ansHero (an input from an older tracker) is read from tally.ans.
+  const sep = { tally: Object.assign({}, T2, { ans: [], ansHero: A(30, 3, 1) }) };
+  assert.ok(!spot('Ks Qd', [], 'tada', G({ list: 'ans' }), sep).tadaMode.used);
+  const viaHero = spot('Ks Qd', [], 'tada', ON, sep);
+  assert.deepStrictEqual(viaHero.tadaMode.used.foldBefore, on.tadaMode.used.foldBefore);
+  assert.deepStrictEqual(evs(viaHero), evs(on));
+  assert.deepStrictEqual(evs(spot('Ks Qd', [], 'tada', G({ list: 'ans' }), { tally: Object.assign({}, T2, { ans: A(30, 3, 1), ansHero: [] }) })), evs(on));
   // The turn too; not the river, not after he checked (hero in position), not for an untagged player or with Tada mode off.
   const turn = (extra, list) => spot('Ks Qd', list, 'tada', Object.assign({ board: C2('Kh 8d 3c 5s'), heroActions: { pre: 'raise', flop: 'bet' } }, extra), { actions: { pre: 'call', flop: 'call', turn: '' } });
   assert.ok(turn(ON, A(30, 4, 1)).tadaMode.used.foldBefore.n === 30);
