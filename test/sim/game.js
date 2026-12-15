@@ -403,10 +403,12 @@ function playHand(cfg) {
   ev('game:game_ended', {});
   const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [], acts: g.nAct };
   if (flopInfo) res.flop = Object.assign(flopInfo, { ca: corr.chance + corr.action, net: nets[hero] });
+  // Env SIM_CARDS=1: every seat's hole cards in the entry (`cards`), shown or not, for checking a bot's strength by line
+  // against a player's shown hands (no effect on play).
   if (log) {
     res.entry = {
       board: g.board.map(E.cardToString), bigBlind: bb, hero: g.hands[hero].map(E.cardToString), log,
-      players: g.hands.map((_, i) => ({ name: names[i], hero: i === hero, position: pos[i], folded: g.folded[i], stack: g.start[i], put: g.put[i], actions: g.seq[i], shown: shown[i] })),
+      players: g.hands.map((_, i) => ({ name: names[i], hero: i === hero, position: pos[i], folded: g.folded[i], stack: g.start[i], put: g.put[i], actions: g.seq[i], shown: shown[i], cards: process.env.SIM_CARDS ? g.hands[i].map(E.cardToString) : undefined })),
       net: Object.fromEntries(names.map((nm, i) => [nm, nets[i]])),
     };
   }

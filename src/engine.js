@@ -1978,6 +1978,18 @@
   //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
   const TADA_MODE = { parts: { checkedTo: false } };
   const TADA_CHECKED = { k: 10, guard: 0.5 };
+  // F2, how often a player shows a pot won without a showdown (tally.showWin, kept by the tracker for every player): where
+  // it is SHOW_WIN.rate or more over SHOW_WIN.min pots won after the flop, that player's shows after everyone folded are
+  // close to an unbiased sample of their lines (Tada showed 84 of 86 such pots), so the parts that learn from showdowns
+  // only may count them like showdowns (`on`). None does yet. If the player stops showing, the rate falls and it is off.
+  const SHOW_WIN = { min: 20, rate: 0.8, from: 3 };
+  function showWinRate(list, cfg) {
+    const c = Object.assign({}, SHOW_WIN, cfg);
+    let n = 0, y = 0;
+    for (const e of list || []) if (e && e.n >= c.from) { n++; if (e.y) y++; }
+    const rate = n ? y / n : null;
+    return { n, shown: y, rate, on: n >= c.min && rate >= c.rate };
+  }
   function tadaModeOf(input) {
     if (input.tadaMode === false || !Array.isArray(input.opponents) || !input.opponents.some((o) => o && o.profile === 'tada')) return null;
     const parts = Object.assign({}, TADA_MODE.parts, input.tadaMode && typeof input.tadaMode === 'object' ? input.tadaMode : {});
@@ -9031,7 +9043,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

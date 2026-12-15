@@ -1007,7 +1007,9 @@
     // blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored before: once.
     // First answers to hero's heads-up river bets (tally.rvAns, v1.8.69) and turn bets (tally.tnAns, v1.8.75): once.
     // River leads and stabs after only calling hero's turn bet (tally.acRiv, v1.8.74, AFTER_CALL_TREE): once.
-    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged) {
+    // Pots won without a showdown, shown or not (tally.showWin, v1.8.78, Tada mode F2), and chances to open the betting,
+    // answers to bets and shown lines after the flop (tally.open, tally.ans, tally.lineShows, v1.8.78, F3): once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged || !t.db.swTagged || !t.db.oaTagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;
         if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
@@ -1024,6 +1026,8 @@
         if (!t.db.raTagged) { t.tagRvAns(hands); t.db.raTagged = 1; }
         if (!t.db.tnTagged) { t.tagTnAns(hands); t.db.tnTagged = 1; }
         if (!t.db.acTagged) { t.tagAcRiv(hands); t.db.acTagged = 1; }
+        if (!t.db.swTagged) { t.tagShowWin(hands); t.db.swTagged = 1; }
+        if (!t.db.oaTagged) { t.tagOpenAns(hands); t.tagLineShows(); t.db.oaTagged = 1; }
         saveDb();
       });
     }
