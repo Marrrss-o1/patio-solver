@@ -753,6 +753,44 @@ bots, seed and block size), so a third arm can be added later without replaying 
   act heads-up 0.390 (Mark 0.459 ± 0.040, z -1.5). Rows it moves the wrong way: its river bets are small (under 45% of
   the pot) 0.27 of the time against his 0.17 (z 2.4; the first bot 0.25, z 1.8). The first Mark bot stays as it is:
   parts 1 and 2 were judged on it.
+* Tada bot, v19r-tada (15 Dec, Tada mode; `BOTPROFILES=test/sim/profiles-v19r-tada.json --players 2 --bots home:tada
+  --tada tada`): one bot fitted on Tada's 228 heads-up hands (14-15 Dec), v19r's regulars unchanged around it (f5 is his
+  seat at 3-5 handed tables, fitted on his multiway hands). His game is two games by who acts first: he bets first to act
+  0.73 / 0.81 / 0.69 (flop / turn / river) and after hero's check 0.35 / 0.06 / 0.55; he folds to hero's first bet before
+  he has acted 0.14 / 0.06 / 0.37 and after checking first 0.56 / - / 0.83. On the home bot (`openShift`, `cutShift` and
+  the rest fitted with fit-v14.js --mark on his hands, tag `tada`), with three knobs (bots.js, off by default and
+  bit-identical off):
+  1. `ckCut` [flop, turn, river] (and `riverAnsBB`): facing hero's first bet heads-up after the bot checked first, the
+     continue cut moves by this in place of cutShift.hero.hu, so the two seats' folds can differ as his do.
+  2. `clsOpen` { first | hero: [[strong, med, draw, air] by street] }: checked to heads-up, first to act or after hero's
+     check, the log-odds of betting move by the hand's class (beats 0.7+ of all hands on the board, 0.4-0.7, under 0.4
+     with a draw, the rest), after openShift. A level shift moves every hand alike, so the bot checked 17% of its strong
+     flops first to act and led 71% of its air, where he led 29 of 30 strong hands, 10 of 10 draws and 5 of 15 air
+     (shown cards); after hero's river check he bets strong hands and air and checks medium ones (7 / 1 / 7 of 15).
+     Fitted in three passes (scripts/2026-12-15-tadamode/bot/fitcls.js: his rate per class over the bot's, both on hands
+     whose cards end up known, shrunk to the bot's by 6), then the level kept on his rates.
+  3. `pfRank` {conn 0.2, low 0.15, from 0.25}: hands below the top quarter by pfPct are ranked again with a bonus for
+     ranks 1-2 apart and for both cards 8 or lower. His shown hands after the flop hold more low connectors than a 77%
+     range by equity (ranks 1-2 apart 0.34 against the bot's 0.26, both 8 or lower 0.26 against 0.17, a ten or higher
+     0.68 against 0.75, n 125), so the hands he folds are high-card offsuit junk, and his flop ranges hold more draws.
+  Table check (fold-cal.js heads-up, 1,200 deals with `SIM_CARDS=1`, which puts the bots' cards on its entries; seed
+  15109; scripts/2026-12-15-tadamode/tadacheck.js, bot/tadastr.js, bot/errrows.js, bot/eqrows.js):
+  - Actions, 23 rows: all within 2 SE but one that is not a miss (big-blind raises over hero's limp 0.049 against 0 of
+    20; 0 of 20 has a 37% chance at 0.049). Bets first to act 0.68 / 0.79 / 0.71, after hero's check 0.46 / 0.06 / 0.60;
+    folds before acting 0.14 / 0.10 / 0.37, after checking 0.62 / 0.21 / 0.78; button limp / raise / fold 0.67 / 0.11 /
+    0.22 (his 0.65 / 0.12 / 0.23).
+  - Strength by line (his shown cards against the bot's cards where it did not fold later, the same selection), 56 rows
+    with 8+ of his hands known: 3 outside 2 SE (11 before clsOpen and pfRank). The bot's flop calls before acting are too
+    strong and hold too few draws (strong 0.34 against his 0.17, draws 0.08 against 0.25, n 36 known), and so its turn
+    check-backs after hero's check are too strong (strong 0.39 against 0.14, n 29). A change whose value rests on how
+    strong his flop callers are is judged on this bot with that in mind: weak hero bets lose more here than against him.
+  - The solver's errors about it, as about him (plan section 3): it reads his fold before acting at 0.28 / 0.24 (flop /
+    turn) where the bot folds 0.14 / 0.10 (at the table 0.34 / 0.27 against 0.14 / 0.06), after checking 0.39 where it
+    folds 0.62 (0.45-0.49 against 0.56); hero's equity facing his flop bet read 0.473, real 0.425, and where hero calls
+    0.416 against 0.372 (TRUTHDUMP run, 400 deals; at the table 0.43 / 0.35 and 0.40 / 0.25); facing hero's checks in
+    position his checking range is weaker than read (hero's share +0.07 / +0.15 / +0.20 over the read by street). The
+    same direction everywhere, about half to two thirds of the table's size, with the read learned over a 300-hand
+    warm-up rather than his real one.
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that
