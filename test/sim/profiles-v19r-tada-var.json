@@ -9176,7 +9176,7 @@
   }
  },
  "tadaA2": {
-  "style": "Adjusted Tada for T2: his fold to hero's bet before he has acted moved halfway to the read (flop 0.24, turn 0.165); the rest tadaW. sims/2026-12-15-tada-var.",
+  "style": "Adjusted Tada for T2: his fold to hero's bet before he has acted moved halfway to the read (flop 0.24, turn 0.165); the rest tadaW. The turn cell took a second pass on its own table check (the first overshot to 0.26). sims/2026-12-15-tada-var.",
   "hands": 228,
   "target": {
    "vpip": 0.724,
@@ -9632,9 +9632,9 @@
    },
    "turnCut": {
     "hu": [
-     0.129,
-     0.111,
-     0.085
+     -0.082,
+     -0.1,
+     -0.126
     ],
     "mw": [
      0.141,

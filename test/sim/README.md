@@ -805,7 +805,10 @@ bots, seed and block size), so a third arm can be added later without replaying 
     softness, default 0.04; still 0.772 of hands played). His 75 known button hands (shown folds 62o, 26o, 63o, 83o, 39o;
     limps 23o, 72o, 43o) fit it +7.6 nats over the hard cut (scripts/2026-12-15-tada/bot/pffit.js). It does not move the
     flop strength rows: no top-77% range under any ranking or edge flops weaker than 0.31-0.34 strong on his boards
-    (pfflop.js), so those three rows stay (below).
+    (pfflop.js), so those three rows stay (below). Its first table check disagrees in part (400 deals, sims/2026-12-15-tada-var
+    e5): its calls of hero's flop bet before acting held strong 0.19 against tadaW's 0.32 (his 0.17; draws unchanged, 0.11
+    against his 0.25), while its bets after hero's flop check rose to 0.56 (tadaW 0.44, his 0.35) and its folds to hero's
+    raise after limping to 0.07 (his 0.02). Not yet confirmed on more deals.
   - `--seed-read FILE` (run.js): every block starts with a real read of the seat played by `--tada`'s profile (else the
     file's `profile`): `tally` goes in every hero's tracker as that seat's record, `rest` (the table's other counts) in a
     record no seat plays, so the pool prior reading him is the real one too. List times move so his newest entry is two
@@ -839,7 +842,8 @@ bots, seed and block size), so a third arm can be added later without replaying 
   - `tadaA1` / `tadaA2` (adjusted Tada for T1 / T2): `tadaW` with one habit moved halfway back to the read, the rest as
     fitted (`--only` / `--set`). A1: his bets after hero's check, flop 0.35 -> 0.454, turn 0.06 -> 0.32, river 0.55 ->
     0.62. A2: his fold to hero's bet before he has acted, flop cells +0.66 in log-odds (0.132 / 0.118 / 0.222 -> 0.228 /
-    0.205 / 0.356 by size), turn 0.06 -> 0.165. Over his 228 hands `tadaW` already sits on every cell (the same fit on its
+    0.205 / 0.356 by size), turn 0.06 -> 0.165 (the turn took a second pass on A2's own table check: the first came out
+    0.26). Over his 228 hands `tadaW` already sits on every cell (the same fit on its
     own dumps puts no cell more than 0.05 from its target, every one within 1 SE of his own share).
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
