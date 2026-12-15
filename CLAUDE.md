@@ -1543,13 +1543,17 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     - So the group's settings are already the right ones for him, and his edge is in the parts built on his own lists
       (1 to 3). The sweeps ran as scripted shards (the last one on 12 cloud workers, 48 shards; rows solved twice came
       out identical), so a later re-check on new hands is one script (p7/run-shards.sh, CHUNKS.md).
-- Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, every part off. Plan:
+- Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada. T1 and T2 on the flop are on
+  since v1.8.80 for the account tagged Tada alone (Marwin, 15 Dec, for the rematch: "Yes just for tada", "Just turn it
+  on"), the version tested below, which won on the Tada bot and failed the guard; every other player's advice is unchanged.
+  `input.tadaMode: { checkedTo: false, foldBefore: false }` is v1.8.79 (no part). Plan:
   analysis/2026-12-15-tada-plan.md (parts F1-F4 and T1-T5, the Tada bot, the card-pinned replay, the rule in 6.5).
   - The tag: `db.profiles.tada`, as Mark's (`profileOf` 'tada', links and splits carry it, Link reads "This is Tada",
     "Tada mode" badges, reads files and the site backup). First start (`seedTada`): the read group with the most hands,
     100+, that has used one of `TADA_SEED.names` (PrimeTada, Tada, Tader, PrimeKokomi, PrimePrime, 45suit; case ignored)
     more than Mark's names. A group is in one mode only; tagging it by hand moves it out of the other.
-  - Engine: `tadaModeOf(input)`, `TADA_MODE.parts` { checkedTo, foldBefore, huPre, lines } all false. With the tag on and
+  - Engine: `tadaModeOf(input)`, `TADA_MODE.parts` { checkedTo true, foldBefore { streets: [3] }, huPre false, lines false }
+    (all false in v1.8.79). With the tag on and
     every part off the advice is bit-identical (test "Tada mode: ... with no parts the advice is identical"; bench --ref
     main: all same). The result's `tadaMode` { parts, used } and the hand log's `advice.tadaMode` say what a part did.
   - Lists kept for every player (data only; stored hands fill them in once, both panels): `tally.showWin` (F2, pots won
