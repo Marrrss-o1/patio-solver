@@ -4009,7 +4009,7 @@ test('Tada mode: the solver input, the result and the hand log name Tada\'s prof
   feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
   assert.strictEqual(input.opponents[0].profile, undefined);
   // The engine: every TADA_MODE part is off by default, so the advice is the same with the tag on, off or ignored.
-  assert.deepStrictEqual(E.TADA_MODE.parts, { checkedTo: false, foldBefore: false, huPre: false });
+  assert.deepStrictEqual(E.TADA_MODE.parts, { checkedTo: false, foldBefore: false, huPre: false, lines: false });
   const spots = [
     { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
     { hero: ['Ah', 'Td'], board: ['Ks', 'Tc', '7d'], pot: 30, toCall: 10, actions: { pre: 'call', flop: 'bet' } },
@@ -5056,6 +5056,74 @@ test('Tada mode F4 (pf2, huPre): preflop at two-player tables kept apart, the sa
   assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), 'tada', Object.assign({ seats: ['A', 'B', 'Hero'] }, ON))), evs(facing([], 'tada', { seats: ['A', 'B', 'Hero'] })));
   assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), undefined, ON)), evs(facing([], undefined)));
   assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), 'tada', { tadaMode: false })), evs(facing([], undefined)));
+});
+
+test('Tada mode T3 cell 2 (lines): facing his big third barrel heads-up, his range at his own tilt for it; folds first', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  assert.deepStrictEqual(E.TADA_LINES, { cells: ['barrel'], size: 0.45, k: 15, min: 0, max: 0.75 });
+  assert.strictEqual(E.TADA_MODE.parts.lines, false);
+  // The cells: a river bet of 45%+ after betting or raising the flop and the turn; a raise after the flop only when asked.
+  const BAR = { pre: 'call', flop: 'bet', turn: 'bet', river: 'bet' };
+  assert.deepStrictEqual(E.tadaLineCells(BAR, { river: 0.75 }, E.TADA_LINES), ['barrel']);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { flop: 'betraise', turn: 'betcall' }), { river: 0.45 }, E.TADA_LINES), ['barrel']);
+  assert.deepStrictEqual(E.tadaLineCells(BAR, { river: 0.44 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { flop: 'check' }), { river: 1 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { river: 'betraise' }), { river: 1 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells({ pre: 'call', flop: 'call', turn: 'raise' }, {}, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells({ pre: 'call', flop: 'call', turn: 'raise' }, {}, Object.assign({}, E.TADA_LINES, { cells: ['barrel', 'raise'] })), ['raise']);
+  // His tilt from his line shows: shows that ask for a stronger range lift it (capped, shrunk by k), weaker ones can't
+  // push it under none; only shows in the cell, not folded, at a showdown unless every show counts.
+  const UP = [-2, -1.4, -0.9, -0.4, 0, 0.4, 0.8, 1.2, 1.5], DOWN = UP.slice().reverse();
+  const S = (n, tl, extra) => Array.from({ length: n }, (_, i) => Object.assign({ c: 'AhAd', b: 'Kh8d3c5s2d', a: BAR, z: { flop: 0.5, turn: 0.6, river: 0.8 }, put: 40, sd: 1, f: 0, tl: tl.slice(), t: i + 1 }, extra));
+  const st = { tiltAgg: 0, tiltPas: -0.15 }, chip = { slope: 0.14, from: 15 };
+  const up = E.tadaLineTilt(S(10, UP), 'barrel', st, chip, E.TADA_LINES, true);
+  assert.ok(up.tilt > 0.2 && up.tilt <= 0.75 && up.n === 10 && up.gain > 0, JSON.stringify(up));
+  assert.ok(E.tadaLineTilt(S(10, UP), 'barrel', st, chip, Object.assign({}, E.TADA_LINES, { k: 60 }), true).tilt < up.tilt);
+  assert.deepStrictEqual(E.tadaLineTilt(S(10, DOWN), 'barrel', st, chip, E.TADA_LINES, true), { tilt: 0, n: 10, gain: 0 });
+  assert.strictEqual(E.tadaLineTilt(S(10, UP, { sd: 0 }), 'barrel', st, chip, E.TADA_LINES, false).n, 0);
+  assert.strictEqual(E.tadaLineTilt(S(10, UP, { sd: 0 }), 'barrel', st, chip, E.TADA_LINES, true).n, 10);
+  assert.strictEqual(E.tadaLineTilt(S(5, UP, { f: 1 }).concat(S(5, UP, { z: { river: 0.3 } }), S(5, UP, { tl: null }), S(5, UP, { a: { pre: 'call', flop: 'check', turn: 'bet', river: 'bet' } })), 'barrel', st, chip, E.TADA_LINES, true).n, 0);
+  assert.deepStrictEqual(E.tadaLineTilt(undefined, 'barrel', st, chip, E.TADA_LINES, true), { tilt: 0, n: 0, gain: 0 });
+  // The engine: heads-up river, his 75% third barrel, hero with top pair.
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const SW = Array.from({ length: 25 }, (_, i) => ({ n: 3, y: 1, t: i + 1 }));
+  const spot = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s 2d'), pot: 105, toCall: 45, stack: 200, bigBlind: 2, inPosition: true,
+    heroActions: { pre: 'raise', flop: 'call', turn: 'call' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late', mix: false, seed: 7, iterations: 4000,
+    opponents: [Object.assign({ name: 'T', tally: Object.assign({}, T2, { lineShows: list, showWin: SW }), actions: BAR, sizes: { flop: 0.5, turn: 0.6, river: 0.75 }, position: 'blinds', committed: 75, bet: 45, stack: 200, profile: 'tada' }, opp)] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const ev = (r, k) => r.ranked.find((x) => x.kind === k).ev;
+  const ON = { tadaMode: { lines: true } };
+  const shows = S(10, UP);
+  // Off by default: his shows change nothing.
+  const off = spot('Kd 9h', shows);
+  assert.deepStrictEqual(evs(off), evs(spot('Kd 9h', [])));
+  assert.deepStrictEqual(off.tadaMode, { parts: [] });
+  // On: his range is stronger, so calling is worth less; the result says what was used.
+  const on = spot('Kd 9h', shows, ON);
+  assert.deepStrictEqual(on.tadaMode.parts, ['lines']);
+  const u = on.tadaMode.used.lines;
+  assert.ok(u.cell === 'barrel' && u.n === 10 && u.tilt > 0.2 && u.all === true, JSON.stringify(u));
+  assert.ok(ev(on, 'call') < ev(off, 'call') - 1, `call ${ev(off, 'call')} -> ${ev(on, 'call')}`);
+  assert.ok(on.equity.share < off.equity.share, `equity ${off.equity.share} -> ${on.equity.share}`);
+  // Showdowns only where he doesn't show his wins: these shows (showdowns) still count, and shows after a fold don't.
+  assert.strictEqual(spot('Kd 9h', S(10, UP, { sd: 0 }), ON, { tally: Object.assign({}, T2, { lineShows: S(10, UP, { sd: 0 }), showWin: [] }) }).tadaMode.used, undefined);
+  // One way: shows that ask for a weaker range keep the read's.
+  assert.deepStrictEqual(evs(spot('Kd 9h', S(10, DOWN), ON)), evs(off));
+  // Not for a smaller river bet, not for an untagged player, not with Tada mode off, not multiway.
+  const small = (extra) => spot('Kd 9h', shows, extra, { sizes: { flop: 0.5, turn: 0.6, river: 0.3 } });
+  assert.deepStrictEqual(evs(small(ON)), evs(small()));
+  assert.deepStrictEqual(evs(spot('Kd 9h', shows, ON, { profile: undefined })), evs(spot('Kd 9h', [], {}, { profile: undefined })));
+  assert.deepStrictEqual(evs(spot('Kd 9h', shows, { tadaMode: false })), evs(spot('Kd 9h', [], { tadaMode: false })));
+  const mw = (extra) => spot('Kd 9h', shows, Object.assign({ opponents: [
+    { name: 'T', tally: Object.assign({}, T2, { lineShows: shows, showWin: SW }), actions: BAR, sizes: { flop: 0.5, turn: 0.6, river: 0.75 }, position: 'blinds', committed: 75, bet: 45, stack: 200, profile: 'tada' },
+    { name: 'X', tally: T2, actions: { pre: 'call', flop: 'call', turn: 'call', river: '' }, sizes: {}, position: 'early', committed: 30, stack: 200 }] }, extra));
+  assert.ok(!(mw(ON).tadaMode.used && mw(ON).tadaMode.used.lines));
+  // Folds first: over hands from air to the nuts the part never raises where the read's solve doesn't.
+  const isUp = (b) => b.kind === 'raise' || (b.kind === 'allin' && b.amount > 45);
+  for (const h of ['Ah 9h', 'Kd 9h', 'Kd Qh', '8h 8s', '4c 4d', 'Kd 8c', '6h 7h', 'Qs Js']) {
+    const a = spot(h, shows), b = spot(h, shows, ON);
+    assert.ok(!(isUp(b.best) && !isUp(a.best)), `${h}: ${a.best.kind} -> ${b.best.kind}`);
+  }
 });
 
 test('Mark mode part 3 (riverBets): the tracker keeps each player\'s shown river first bets, the same from stored hands', () => {

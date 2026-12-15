@@ -1991,7 +1991,50 @@
   //   PF_RECENT's offsets move a read (pfRecentApply), on every street. His read is built mostly at 3-6 handed tables and
   //   his heads-up preflop differs (in time order on his 228 two-player hands +9.3 ± 3.5 nats over the read, each day up;
   //   PF_RECENT's session rule +5.2 ± 1.8, both together +9.0).
-  const TADA_MODE = { parts: { checkedTo: false, foldBefore: false, huPre: false } };
+  // T3, cell 2 (`lines`, off: input.tadaMode { lines: true } turns it on, an object replaces TADA_LINES' fields): facing his
+  //   river bet of TADA_LINES.size x the pot or more after he bet or raised the flop and the turn (a third barrel), heads-up,
+  //   his range gets a strength tilt fitted on his own shown third barrels (tally.lineShows, each show's TILTS
+  //   log-likelihoods at his learned tilt plus the chips-in tilt), shrunk to none by TADA_LINES.k, one way (stronger only):
+  //   in buildRange it is the larger of it and the narrow tilts (`over`), as RIVER_RAISE_TILT was. His shows after everyone
+  //   folded count where he shows nearly every pot he wins without a showdown (SHOW_WIN `on`, F2), else showdowns only.
+  //   Folds first: where the solve against the tilted range raises (10%+ of the time) and the solve against the read's
+  //   range doesn't, the advice is the read's solve (`used.lines.kept`), so the part turns calls and raises into folds and
+  //   raises into calls, and never adds a raise. Why (15 Dec, the Tada plan's T3 and the diagnosis's bounds): his third
+  //   barrels of 45%+ were strong 10 of 10 shown (11 made, 1 unknown: 0.91 with it counted as air), where Marwin's equity
+  //   read 0.23 against 0.00 real. The other cells were measured and not built: his raises after the flop sit at the
+  //   middle of the read's range by his shows (place 0.51-0.57, best tilt -0.15 to 0: the read already has them right),
+  //   his leads fit no tilt or noise (D1), his passive lines fit about the learned tilt.
+  const TADA_LINES = { cells: ['barrel'], size: 0.45, k: 15, min: 0, max: 0.75 };
+  // The cells of TADA_LINES his line is in (actions and sizes as the tracker passes them; a show's `a` / `z` too).
+  function tadaLineCells(actions, sizes, cfg) {
+    const A = (n) => STREET_ACTION_MAP[(actions || {})[n] || ''];
+    const agg = (n) => A(n) === 'bet' || A(n) === 'raise';
+    const cells = [];
+    if (agg('flop') && agg('turn') && A('river') === 'bet' && sizes && +sizes.river >= cfg.size) cells.push('barrel');
+    if (['flop', 'turn', 'river'].some((n) => A(n) === 'raise')) cells.push('raise');
+    return cells.filter((c) => (cfg.cells || []).includes(c));
+  }
+  // His tilt for one cell from his line shows: { tilt (>= min), n shows, gain (nats over no extra tilt) }. stats: his read
+  // now (learned tilts); chip: { slope, from } of the chips-in tilt or null; showAll: count shows after everyone folded.
+  function tadaLineTilt(lineShows, cell, stats, chip, cfg, showAll) {
+    const obs = [];
+    const one = Object.assign({}, cfg, { cells: [cell] });
+    for (const s of lineShows || []) {
+      if (!s || s.f || !Array.isArray(s.tl) || s.tl.length !== TILTS.length || !s.tl.every(Number.isFinite)) continue;
+      if (!s.sd && !showAll) continue;
+      if (!tadaLineCells(s.a, s.z, one).length) continue;
+      const aggLine = ['flop', 'turn', 'river'].some((n) => { const a = STREET_ACTION_MAP[(s.a || {})[n] || '']; return a === 'bet' || a === 'raise'; });
+      const learned = aggLine ? stats.tiltAgg : stats.tiltPas;
+      const base = learned != null ? learned : aggLine ? Math.min(0, stats.strengthBias || 0) : stats.strengthBias || 0;
+      const put = s.put != null && isFinite(+s.put) ? +s.put : 0;
+      obs.push({ tl: s.tl, b: base + (chip ? chip.slope * chipGain(put, chip) : 0) });
+    }
+    if (!obs.length) return { tilt: 0, n: 0, gain: 0 };
+    const f = (u) => obs.reduce((a, o) => a + tiltLL(o.tl, o.b + u), 0);
+    const u = tiltArgmax((u) => f(u) - cfg.k * u * u, cfg.min, cfg.max);
+    return { tilt: Math.round(u * 1000) / 1000, n: obs.length, gain: Math.round((f(u) - f(0)) * 1000) / 1000 };
+  }
+  const TADA_MODE = { parts: { checkedTo: false, foldBefore: false, huPre: false, lines: false } };
   const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
   const TADA_CHECKED = { k: 10, guard: 0.5 };
   const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4] };
@@ -2456,6 +2499,8 @@
     // the player's own tilt; a player whose shows ask for less than none reads weaker (that part adds to the rest).
     const cbTilt = stats.tiltCheckBet && STREET_ACTION_MAP[actions[STREET_KEYS[stats.tiltCheckBet.street]]] === 'bet' ? stats.tiltCheckBet.tilt : 0;
     if (cbTilt > 0) over = Math.max(over, cbTilt);
+    // Tada mode T3 (stats.tiltTada, set by createAnalysis for him alone where his line is in a cell): the larger applies.
+    if (stats.tiltTada > 0) over = Math.max(over, stats.tiltTada);
     // With the chips-in tilt (CHIP_TILT, v1.8.40) the hero-pot, overbet and river-raise tilts are not set on stats
     // (createAnalysis), so this is the learned tilt + the check-bet tilt + the chips-in tilt.
     const bias = (learned != null ? learned : aggLine ? Math.min(0, stats.strengthBias || 0) : stats.strengthBias || 0) + Math.max(stats.tiltHero || 0, over) + Math.min(0, cbTilt) + (stats.tiltChips || 0);
@@ -7392,6 +7437,21 @@
       // toward weak hands (top hands x0.55, worst x1.8): the Monte Carlo had duke (5 Nov) continue 24% against a 6bb open
       // where his read said 37%, and the preflop solver meets a weaker range.
       const untilted = street === 0 && pending && pendingTilt === false;
+      // Tada mode T3 (TADA_MODE.parts.lines): heads-up, his line in a cell (a third barrel) reads at his own tilt for it.
+      if (TM && TM.parts.lines && o.profile === 'tada' && street >= 3 && input.opponents.length === 1) {
+        const tc = Object.assign({}, TADA_LINES, typeof TM.parts.lines === 'object' ? TM.parts.lines : null);
+        const cells = tadaLineCells(actions, o.sizes, tc);
+        if (cells.length) {
+          const chip = CHT && stats.chipTilt ? { slope: stats.chipTilt.slope, from: CHT.from } : null;
+          const all = showWinRate(o.tally && o.tally.showWin).on;
+          let pick = null;
+          for (const c of cells) {
+            const f = tadaLineTilt(o.tally && o.tally.lineShows, c, stats, chip, tc, all);
+            if (f.n && f.tilt > 0 && (!pick || f.tilt > pick.tilt)) pick = Object.assign({ cell: c }, f, { all });
+          }
+          if (pick) { stats.tiltTada = pick.tilt; if (statsHU) statsHU.tiltTada = pick.tilt; tadaUse.lines = pick; }
+        }
+      }
       if (INIT) {
         const rl = initR.roles[o.name] || {};
         stats.initiative = INIT; stats.roles = rl;
@@ -8364,6 +8424,18 @@
         const eq = rangeShare(heroCombo, oppW, board, strengths[5].hs);
         if (eq >= RV.guard) { solved = riverSolve(Object.assign({}, rcfg, { madeCall: 0 })); if (solved) rvUse = { eq: Math.round(eq * 1000) / 1000 }; }
         if (!solved) solved = riverSolve(rcfg);
+      } else if (tadaUse.lines && o.stats.tiltTada > 0) {
+        // Tada mode T3, folds first: a solve against his tilted range that raises (10%+) where the read's solve doesn't
+        // gives way to the read's solve, so the part adds no raise.
+        const isUp = (a) => a.kind !== 'fold' && a.amount > toCall + 1e-9;
+        const up = (S) => !!(S && S.actions.some((a) => a.freq >= 0.1 && isUp(a)));
+        const own = riverSolve(rcfg);
+        solved = own;
+        if (up(own)) {
+          const W0 = buildRange(Object.assign({}, o.stats, { tiltTada: 0 }), o.actions, strengths, board, oi.sizes, oi.pfAggressor, oi.position);
+          const plain = riverSolve(Object.assign({}, rcfg, { oppW: W0 }));
+          if (plain && !up(plain)) { solved = plain; tadaUse.lines.kept = true; }
+        }
       } else if (markUse.riverBets) {
         // Mark mode's river bets (part 3), under the same no-bluff guard: when the solve against his reweighted range
         // raises (10%+ of the time) with hero's equity against it under the guard, the advice is the solve against the
@@ -9095,7 +9167,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
