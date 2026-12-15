@@ -43,10 +43,11 @@
   const MAX_OPEN = 240;
   const MAX_ANS = 240;
   const MAX_LINE_SHOWS = 240;
+  const MAX_PF2 = 240;
   // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
   const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
     pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
-    open: MAX_OPEN, ans: MAX_ANS, lineShows: MAX_LINE_SHOWS };
+    open: MAX_OPEN, ans: MAX_ANS, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
   const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
@@ -131,6 +132,9 @@
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
+      // Each hand's preflop at two-player tables (v1.8.78, Tada mode F4): as pfRecent, only hands dealt to two players.
+      // Newest MAX_PF2.
+      pf2: [],
       // Chances to bet after hero checked to them with only the two of them left, after the flop (v1.8.58, Mark mode's
       // part 2, MARK_MODE.parts.checkedTo): { n: street, y: 1 bet / 0 check, t: time }. Newest MAX_CHK_TO.
       chkTo: [],
@@ -268,7 +272,7 @@
     for (const t of list) for (const a of t.showWin || []) sw.push(a);
     sw.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.showWin = sw.slice(-MAX_SHOW_WIN);
-    for (const k of ['open', 'ans', 'lineShows']) {
+    for (const k of ['open', 'ans', 'lineShows', 'pf2']) {
       const l = [];
       for (const t of list) for (const a of t[k] || []) l.push(a);
       l.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
@@ -1214,6 +1218,7 @@
       if (h.started) {
         const heroId = this.heroId();
         const live = Object.values(h.players).filter((p) => !p.folded).length;
+        const two = Object.keys(h.players).length === 2;
         for (const p of Object.values(h.players)) {
           if (p.id === heroId) continue;
           const r = this.record(p.auth, p.name);
@@ -1222,7 +1227,10 @@
           const out = { pfFold: 'fold', pfCall: 'call', pfRaise: 'raise' }[p.pfCat || 'pfFold'];
           const rd = this.scorePrediction(r.tally, { kind: 'pf', out, pos: g }, this.readTally(p.auth));
           // The hand's preflop, with the read's P(fold) and P(raise) before it counts (PF_RECENT).
-          if (rd) PatioTracker.addPfRecent(r.tally, rd, out, this.now());
+          const at = this.now();
+          if (rd) PatioTracker.addPfRecent(r.tally, rd, out, at);
+          // The same at two-player tables, kept apart (tally.pf2, Tada mode F4).
+          if (rd && two) PatioTracker.addPfRecent(r.tally, rd, out, at, 'pf2');
           r.tally[p.pfCat || 'pfFold']++;
           if (g) {
             const pt = r.tally.pos[g];
@@ -2428,7 +2436,8 @@
     // with the current read's P(fold) and P(raise) for the position group the hand log kept (the read at the time isn't
     // stored; it moves little over the newest 60 hands). Needs the predictor. Meant to run once, before any hand of this
     // version. Returns how many were added.
-    tagPfRecent(entries) {
+    // list2 'pf2' (Tada mode F4, v1.8.78): the hands dealt to two players only, into tally.pf2, once.
+    tagPfRecent(entries, list2) {
       if (!this.predictor) return 0;
       const seen = this.db.seen || {};
       const idFor = (name, t, raw) => {
@@ -2443,6 +2452,7 @@
       const reads = {};
       let n = 0;
       for (const e of list) {
+        if (list2 === 'pf2' && e.players.length !== 2) continue;
         for (const p of e.players) {
           if (!p || p.hero) continue;
           const id = idFor(p.name, e.t || 0, e.raw);
@@ -2455,7 +2465,7 @@
           try {
             const key = (this.canon ? this.canon(id) : id) + '|' + d.pos;
             const rd = reads[key] || (reads[key] = this.predictor(this.readTally(id) || r.tally || blankTally(), d)[0]);
-            PatioTracker.addPfRecent(r.tally || (r.tally = blankTally()), rd, out, e.t || 0);
+            PatioTracker.addPfRecent(r.tally || (r.tally = blankTally()), rd, out, e.t || 0, list2 === 'pf2' ? 'pf2' : undefined);
             n++;
           } catch (err) { /* optional */ }
         }
@@ -2473,13 +2483,15 @@
     // ({ check, bet }), whether they bet, and when.
     // A hand's preflop (tally.pfRecent, PF_RECENT): the read's probabilities `rd` ({ fold, call, raise }), what they did
     // ('fold', 'call' or 'raise'), and when.
-    static addPfRecent(t, rd, out, time) {
+    // key 'pf2': the two-player tables' list (tally.pf2, Tada mode F4).
+    static addPfRecent(t, rd, out, time, key) {
       const f = Math.max(0, rd.fold || 0), c = Math.max(0, rd.call || 0), r = Math.max(0, rd.raise || 0), s = f + c + r;
       if (!(s > 0)) return;
-      if (!t.pfRecent) t.pfRecent = [];
+      const k = key || 'pfRecent';
+      if (!t[k]) t[k] = [];
       const R = (x) => Math.round((x / s) * 10000) / 10000;
-      t.pfRecent.push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
-      if (t.pfRecent.length > MAX_PF_RECENT) t.pfRecent.splice(0, t.pfRecent.length - MAX_PF_RECENT);
+      t[k].push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
+      if (t[k].length > LIST_MAX[k]) t[k].splice(0, t[k].length - LIST_MAX[k]);
     }
 
     // A street action that opened the betting ('bet', or 'betcall' when a raise was called after it).

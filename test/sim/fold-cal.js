@@ -18,6 +18,7 @@ const orig = A.solverAgent;
 let ENTRIES = [], BETS = [];
 const MADE = [];
 const STN = { 3: 'flop', 4: 'turn', 5: 'river' };
+const GAME = require(path.join(ROOT, 'test/sim/game.js'));
 A.solverAgent = (opts) => {
   const ag = orig(opts);
   MADE.push(ag);
@@ -28,6 +29,8 @@ A.solverAgent = (opts) => {
     const h = last();
     if (!h || seen.has(h)) return;
     seen.add(h);
+    // Env SIM_CARDS=1: every seat's hole cards (`simCards`, by name), from game.js, for strength checks by line.
+    if (process.env.SIM_CARDS && GAME.lastCards) h.simCards = GAME.lastCards;
     if (lastMeasured) ENTRIES.push(h);
     if (!pend.length) return;
     const log = (h.log || []).filter((e) => e.act);
@@ -81,7 +84,8 @@ A.solverAgent = (opts) => {
       const s0 = sc.length ? sc.reduce((m, o) => (Math.abs(o.amount - res.best.amount) < Math.abs(m.amount - res.best.amount) ? o : m), sc[0]) : null;
       pend.push({ st: STN[v.street], nOpp: v.nOpp, kind: res.best.kind, amount: res.best.amount, toCall: input.toCall, pot: input.pot,
         frac: (res.best.amount - (input.toCall || 0)) / Math.max(1, input.pot + (input.toCall || 0)), pred: s0 ? s0.foldPct : null,
-        eq: res.equity ? res.equity.share : null, solver: res.solver ? res.solver.kind || 'yes' : null });
+        eq: res.equity ? res.equity.share : null, solver: res.solver ? res.solver.kind || 'yes' : null,
+        ip: input.opponents.length === 1 ? !!input.opponents[0].heroIP : null });
     }
     if (userHook) userHook(v, input, res);
   };

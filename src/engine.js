@@ -1594,6 +1594,9 @@
       : clamp(oddsScale(p, Math.pow(bo.odds, clamp((f - bo.from) / (bo.to - bo.from), 0, 1))), 0.02, 0.98);
     // Part of their stack already in the pot (stats.commitOdds, set per decision in createAnalysis): they fold less.
     if (stats.commitOdds != null && stats.commitOdds !== 1) p = clamp(oddsScale(p, stats.commitOdds), 0.02, 0.98);
+    // Tada mode T2 (stats.ansOdds, set per decision in createAnalysis): his answer before acting, this street only.
+    const ao = stats.ansOdds;
+    if (ao && n === ao.street && ao.odds !== 1) p = clamp(oddsScale(p, ao.odds), 0.02, 0.98);
     // Hero's hand against the read (stats.eqFoldOdds, EQ_FOLD, set per decision in createAnalysis): they fold more the
     // better hero's hand is against their range.
     return stats.eqFoldOdds != null && stats.eqFoldOdds !== 1 ? clamp(oddsScale(p, stats.eqFoldOdds), 0.02, 0.98) : p;
@@ -1692,7 +1695,7 @@
   function mwBetOdds(stats, cfg, list) {
     const b0 = Math.log(cfg.fitOdds || cfg.odds);
     if (!(cfg.tau > 0) || !Array.isArray(list) || !list.length) return { odds: cfg.odds, n: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, ansOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
@@ -1748,7 +1751,7 @@
   // normal prior (Newton steps). Returns { mult: 1 + u, n, u }.
   function mwBetSlopeOwn(stats, cfg, list) {
     if (!(cfg.tau > 0) || !Array.isArray(list) || !list.length) return { mult: 1, n: 0, u: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, ansOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(cfg.max || 40))) {
       if (!a || !(a.f > cfg.from) || !(a.n >= 3 && a.n <= 5)) continue;
@@ -1809,7 +1812,7 @@
   function vsRaiseReads(stats, cold, rrc, list) {
     const out = { odds: cold ? cold.odds : 1, nCold: 0, mult: rrc ? rrc.mult : null, nBet: 0 };
     if (!Array.isArray(list) || !list.length) return out;
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0, coldOdds: null });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, ansOdds: null, foldShift: 0, coldOdds: null });
     const oc = [], ob = [];
     for (const a of list.slice(-Math.max(cold ? cold.max || 40 : 0, rrc ? rrc.max || 40 : 0))) {
       if (!a || !(a.n >= 3 && a.n <= 5) || !(a.f > 0)) continue;
@@ -1976,8 +1979,34 @@
   //   on, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
   //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
   //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
-  const TADA_MODE = { parts: { checkedTo: false } };
+  // T2, cell 1 (`foldBefore`, off: input.tadaMode { foldBefore: true } turns it on, an object replaces
+  //   TADA_FOLD_BEFORE's fields): hero first to act against him alone on the flop or turn with nothing to call, so hero's
+  //   bet meets him before he has acted on the street. His fold there is the read's, moved in log-odds by an offset u from
+  //   his own such answers (tally.ans: cell 'u', hero the bettor, heads-up, these streets), each against the read's P(fold)
+  //   when he gave it, normal prior sd TADA_FOLD_BEFORE.sd, and only down (u <= 0): it removes bets that work by folds
+  //   and prices value bets on the calls he gives; it never adds a bet that needs a fold. The river is recorded, not used.
+  // T4's read (`huPre`, F4, off: input.tadaMode { huPre: true } turns it on, an object replaces TADA_HU_PRE's fields): at a
+  //   two-player table (input.seats) his preflop raise and fold rates move by log-odds offsets fitted on his own hands at
+  //   two-player tables (tally.pf2: the read's P(fold), P(raise) then and what he did), normal priors sd / sdFold, as
+  //   PF_RECENT's offsets move a read (pfRecentApply), on every street. His read is built mostly at 3-6 handed tables and
+  //   his heads-up preflop differs (in time order on his 228 two-player hands +9.3 ± 3.5 nats over the read, each day up;
+  //   PF_RECENT's session rule +5.2 ± 1.8, both together +9.0).
+  const TADA_MODE = { parts: { checkedTo: false, foldBefore: false, huPre: false } };
+  const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
   const TADA_CHECKED = { k: 10, guard: 0.5 };
+  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4] };
+  // T2's offset: { u (<= 0), odds exp(u), n answers, fold their fold share, read the read's mean P(fold) }.
+  function foldBeforeOdds(list, cfg) {
+    const L = [];
+    let f = 0, r = 0;
+    if (Array.isArray(list)) for (const a of list) {
+      if (!a || a.c !== 'u' || a.h !== 1 || a.k !== 2 || !cfg.streets.includes(a.n) || !(a.p > 0 && a.p < 1)) continue;
+      L.push({ p: a.p, y: a.y === 0 ? 1 : 0 }); f += a.y === 0 ? 1 : 0; r += a.p;
+    }
+    if (!L.length) return { u: 0, odds: 1, n: 0 };
+    const u = Math.min(0, recentOffset(L, cfg.sd, 1));
+    return { u, odds: Math.exp(u), n: L.length, fold: f / L.length, read: r / L.length };
+  }
   // F2, how often a player shows a pot won without a showdown (tally.showWin, kept by the tracker for every player): where
   // it is SHOW_WIN.rate or more over SHOW_WIN.min pots won after the flop, that player's shows after everyone folded are
   // close to an unbiased sample of their lines (Tada showed 84 of 86 such pots), so the parts that learn from showdowns
@@ -4593,7 +4622,7 @@
   function turnRaiseOwn(stats, TRS, list) {
     const own = TRS.own;
     if (!own || !(own.tau > 0) || !Array.isArray(list) || !list.length) return { mul: TRS.mul, u: 0, n: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, ansOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(own.max || 120))) {
       if (!a || !(a.f > 0) || (TRS.guard > 0 && !(a.eq != null && a.eq >= TRS.guard))) continue;
@@ -7043,7 +7072,7 @@
   function eqFoldOwn(stats, EQF, list) {
     const own = EQF.own;
     if (!own || !(own.tau > 0) || !Array.isArray(list) || !list.length) return { b: EQF.b, u: 0, n: 0 };
-    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, foldShift: 0 });
+    const base = Object.assign({}, stats, { betOdds: null, commitOdds: null, eqFoldOdds: null, ansOdds: null, foldShift: 0 });
     const obs = [];
     for (const a of list.slice(-(own.max || 120))) {
       if (!a || a.eq == null || !(a.f > 0) || !isFinite(+a.eq)) continue;
@@ -7269,6 +7298,16 @@
           if (PRon && (pr.raise !== 1 || pr.fold !== 1)) for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
         }
       }
+      // Tada mode's two-player preflop read (TADA_MODE.parts.huPre, F4): at a two-player table his own hands there move
+      // his preflop raise and fold rates, on every street.
+      if (TM && TM.parts.huPre && o.profile === 'tada' && Array.isArray(input.seats) && input.seats.length === 2) {
+        const hp = Object.assign({}, TADA_HU_PRE, typeof TM.parts.huPre === 'object' ? TM.parts.huPre : null);
+        const pr = pfRecentOdds(o.tally && o.tally.pf2, hp, input.handT);
+        if (pr.n && (pr.raise !== 1 || pr.fold !== 1)) {
+          for (const S of statsHU ? [stats, statsHU] : [stats]) pfRecentApply(S, pr);
+          tadaUse.huPre = { raise: Math.round(pr.raise * 1000) / 1000, fold: Math.round(pr.fold * 1000) / 1000, n: pr.n };
+        }
+      }
       // Preflop raises as a mix (RAISE_MIX): the player's own shares from their shown raises, reported for the hand log
       // (stats.raiseMixOwn, `on` whether the read used them). input.raiseMix false skips it.
       if (input.raiseMix !== false) {
@@ -7424,6 +7463,19 @@
           }
           ckM.use.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
           if (cc.guard > 0) ckM.use.checkedTo.ahead = Math.round(ahead * 1000) / 1000;
+        }
+      }
+      // Tada mode T2, cell 1 (TADA_MODE.parts.foldBefore): hero first to act against him alone on the flop or turn,
+      // nothing to call; his fold to hero's bet on this street moves by his own offset, down only.
+      if (TM && TM.parts.foldBefore && o.profile === 'tada' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
+        const fb = Object.assign({}, TADA_FOLD_BEFORE, typeof TM.parts.foldBefore === 'object' ? TM.parts.foldBefore : null);
+        if (fb.streets.includes(street)) {
+          const own = foldBeforeOdds(o.tally && o.tally.ans, fb);
+          if (own.n > 0 && own.odds < 1) {
+            stats.ansOdds = { street, odds: own.odds };
+            if (statsHU) statsHU.ansOdds = stats.ansOdds;
+            tadaUse.foldBefore = { u: Math.round(own.u * 1000) / 1000, n: own.n, fold: Math.round(own.fold * 1000) / 1000, read: Math.round(own.read * 1000) / 1000 };
+          }
         }
       }
       const qCont = rangeQuantiles(W, respNow);
@@ -9043,7 +9095,7 @@
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
