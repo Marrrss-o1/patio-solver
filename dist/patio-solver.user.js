@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.77
+// @version      1.8.78
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -9084,6 +9084,8 @@ ENGINE();
   function seatKey(pos) {
     return Object.prototype.hasOwnProperty.call(SEAT_KEY, pos) ? SEAT_KEY[pos] : seatNum(pos);
   }
+  // The table's settings event (admin:game:new_hand_started) counts for the next hand only if it came this recently.
+  const SETTINGS_MS = 10 * 60 * 1000;
   const MAX_SHOWS = 80;
   const MAX_JAM_SHOWS = 20;
   const MAX_MW_FOLDS = 40;
@@ -9796,10 +9798,15 @@ ENGINE();
           agg: [], sizes: {}, shown: [], start: +p.stack || 0, ms: [],
         };
       }
+      // The table's settings event comes just before set_blinds (median 7 ms, 99% within 1.5 s in the logs) and is for
+      // that hand only. One from before an earlier hand or over 10 minutes old is stale: 15 Dec #0 read last night's
+      // $1.50/$3 settings (an announced hand nobody played, 13 hours before) over the 1/2 posted that morning.
+      const settingsBB = this.settingsFresh && this.settingsAt != null && this.now() - this.settingsAt <= SETTINGS_MS ? this.settingsBB : null;
+      this.settingsFresh = false;
       this.hand = {
         players, street: 0, started: false, board: [], heroUids: [], heroCards: {}, uidPos: {},
-        pfRaiser: null, flopBet: false,
-        currentBet: 0, preRaises: 0, dealerPos: null, bigBlind: this.settingsBB || s.bigBlind || null,
+        pfRaiser: null, flopBet: false, settingsBB,
+        currentBet: 0, preRaises: 0, dealerPos: null, bigBlind: settingsBB || s.bigBlind || null,
         finished: false, log: [], raw: this.pendingRaw || [], turnAt: {}, t0: this.rawStart || this.now(),
       };
       this.pendingRaw = null;
@@ -9856,14 +9863,20 @@ ENGINE();
           if (ev === 'game:big_blind_paid') {
             // A big blind posted short (the player is all-in for less) doesn't change the blinds.
             const short = ps && ps.stack - data.amount <= 0;
-            h.bigBlind = Math.max(data.amount, this.settingsBB || 0, short ? (this.snap && this.snap.bigBlind) || 0 : 0);
+            // A full post is the big blind (every non-short post in the logs, 4,156 hands, matched the table's).
+            h.bigBlind = short ? Math.max(data.amount, h.settingsBB || 0, (this.snap && this.snap.bigBlind) || 0) : data.amount;
+            h.bbPaid = true;
           }
           break;
         }
         case 'admin:game:new_hand_started': {
           // The table's settings for the next hand (it comes just before set_blinds).
           const gs = data && data.gameSettings;
-          if (gs && gs.big_blind > 0) this.settingsBB = +gs.big_blind;
+          if (gs && gs.big_blind > 0) {
+            this.settingsBB = +gs.big_blind; this.settingsFresh = true; this.settingsAt = this.now();
+            // Should it come after set_blinds, it still counts for that hand until its big blind is posted.
+            if (this.hand && !this.hand.finished && !this.hand.bbPaid) { this.hand.settingsBB = this.settingsBB; this.settingsFresh = false; }
+          }
           break;
         }
         case 'game:cards_dealt_to_player':
@@ -12293,7 +12306,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.77";
+var PATIO_VERSION = "1.8.78";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
