@@ -829,6 +829,18 @@ bots, seed and block size), so a third arm can be added later without replaying 
   - Big third barrels: the bot's are strong 0.59, medium 0.28, weak 0.13 (n 46; barrel3.js), his 8 of 8 strong, the read
     0.24 weak; its river size tell is the group's (`sizeTell` -0.6: bigger bets weaker). So for T3 the bot already sits
     about halfway between him and the read: it is the adjusted Tada for that cell, and a T3 run on it prices half the habit.
+  - `tada14` / `tada15` (one-day fits): `tadaW` refitted with fit-v14.js --mark (k 10, min 8, `--by-check --turn-cell`,
+    as the full fit) on his hands of one Bangkok day (14 Dec 106 hands, 15 Dec 114), each cell shrunk toward the full fit,
+    from 4,000 heads-up hands of `tadaW` at his stacks with the seeded read. The button's play / raise shares are that
+    day's shrunk by 10 hands (0.730 / 0.144 and 0.817 / 0.108). The per-class shape of his bets when checked to stays the
+    full fit's (by day each class holds 1-17 hands). The biggest moves: his bet after Marwin's turn check 0.127 (2 of 12)
+    on 14 Dec and 0.027 (0 of 20) on 15 Dec; his first-to-act bets on the turn and river 0.85 / 0.78 on 14 Dec, 0.77 /
+    0.63 on 15 Dec.
+  - `tadaA1` / `tadaA2` (adjusted Tada for T1 / T2): `tadaW` with one habit moved halfway back to the read, the rest as
+    fitted (`--only` / `--set`). A1: his bets after hero's check, flop 0.35 -> 0.454, turn 0.06 -> 0.32, river 0.55 ->
+    0.62. A2: his fold to hero's bet before he has acted, flop cells +0.66 in log-odds (0.132 / 0.118 / 0.222 -> 0.228 /
+    0.205 / 0.356 by size), turn 0.06 -> 0.165. Over his 228 hands `tadaW` already sits on every cell (the same fit on its
+    own dumps puts no cell more than 0.05 from its target, every one within 1 SE of his own share).
 * `solver` (or `solver@REF` for src/ of a git ref): the solver itself in a bot seat, with its own tracker that
   watches the table from that seat (its own hole cards, reads on everyone including hero), like a friend running
   the same overlay. Mix with friends as a comma list, e.g. `--bots solver,home:f4,home:f2`. Use it to check that
