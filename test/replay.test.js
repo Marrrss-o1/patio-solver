@@ -3960,7 +3960,7 @@ test('Mark mode: with every part off, the advice is identical with and without t
 });
 
 // ---------------------------------------------------------------------------
-// Tada mode (v1.8.78): Mark mode's frame for Tada; no parts yet, so it changes no advice
+// Tada mode (v1.8.79): Mark mode's frame for Tada; no parts yet, so it changes no advice
 // ---------------------------------------------------------------------------
 test('Tada mode: the first-start pick tags the group with Tada\'s names; a group that used more of Mark\'s names stays Mark\'s', () => {
   const t = new T({ players: {} });

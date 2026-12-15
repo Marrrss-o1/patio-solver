@@ -19,7 +19,7 @@
 //   --bot-params JSON  overrides for every friend profile's bot parameters (friends, home:<id>), e.g.
 //                      '{"sizeTell":-0.6}' (bigger bets with weaker hands, as in the logs; see bots.js)
 //   --bb CHIPS         big blind in chips (default 2, like the real lobby; small blind is half)
-//   --tada ID          Tada mode (v1.8.78): as --mark, with the Tada tag (db.profiles.tada); both can be given
+//   --tada ID          Tada mode (v1.8.79): as --mark, with the Tada tag (db.profiles.tada); both can be given
 //   --mark ID          Mark mode (v1.8.56): every seat played by profile ID (home:ID, or an exploiter on @home:ID) is
 //                      tagged as Mark in hero's reads, as the panel tags his accounts, so the solver gets his profile
 // What is measured
@@ -259,7 +259,7 @@ function makeHero(variant, cfg, more) {
 // equity, and, only where a Mark mode part shaped the advice, what it did (result.markMode.used); in side pots and where
 // the Monte Carlo river's made-hand floor applied, a flags object at index 11 (index 10 null when Mark mode didn't).
 function diagRow(cfg, vw, input, res) {
-  // Tada mode's parts (v1.8.78) ride at index 10 too, under `tada`.
+  // Tada mode's parts (v1.8.79) ride at index 10 too, under `tada`.
   const mu = res.markMode && res.markMode.used, tu = res.tadaMode && res.tadaMode.used;
   const used = mu || tu ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
@@ -309,7 +309,7 @@ function blockSetup(cfg, block, heroOpts, tick) {
   const heroes = cfg.variants.map((v) => makeHero(v, cfg, heroOpts));
   // --mark: the seats Mark's profile plays (seat j + 1 is account 'P' + (j + 1) in game.js) carry the Mark tag in each
   // hero's reads from the start of the block, as on the panel. Trackers without Mark mode ignore it.
-  // --tada (v1.8.78): the same for Tada's profile, with the Tada tag.
+  // --tada (v1.8.79): the same for Tada's profile, with the Tada tag.
   for (const [name, who] of [['mark', cfg.mark], ['tada', cfg.tada]]) {
     if (!who) continue;
     const ids = {};

@@ -340,7 +340,7 @@
       linkNote = `${name} reads as a new player. Link reads can still join them to an older read.`;
       render();
     } else if (what === 'tadaSet' || what === 'tadaOff' || what === 'tadaOn') {
-      // Tada mode (v1.8.78): as Mark mode, for Tada.
+      // Tada mode (v1.8.79): as Mark mode, for Tada.
       if (!tracker) return;
       if (what === 'tadaSet') {
         const r = tracker.setTada(a.getAttribute('data-id'), 'hand');
@@ -706,7 +706,7 @@
     const mk = tracker.markInfo();
     html += '<div class="lk">' + (mk ? `<span>Mark mode ${mk.off ? 'off' : 'on'}: ${esc(readLabel(mk))}</span><button class="btn" data-a="${mk.off ? 'markOn' : 'markOff'}">${mk.off ? 'Turn on' : 'Turn off'}</button>`
       : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
-    // Tada mode (v1.8.78), the same for Tada.
+    // Tada mode (v1.8.79), the same for Tada.
     const td = tracker.tadaInfo();
     html += '<div class="lk">' + (td ? `<span>Tada mode ${td.off ? 'off' : 'on'}: ${esc(readLabel(td))}</span><button class="btn" data-a="${td.off ? 'tadaOn' : 'tadaOff'}">${td.off ? 'Turn on' : 'Turn off'}</button>`
       : '<span class="muted">Tada mode: nobody is tagged as Tada yet. Tap “This is Tada” next to him.</span>') + '</div>';
@@ -1007,8 +1007,8 @@
     // blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored before: once.
     // First answers to hero's heads-up river bets (tally.rvAns, v1.8.69) and turn bets (tally.tnAns, v1.8.75): once.
     // River leads and stabs after only calling hero's turn bet (tally.acRiv, v1.8.74, AFTER_CALL_TREE): once.
-    // Pots won without a showdown, shown or not (tally.showWin, v1.8.78, Tada mode F2), and chances to open the betting,
-    // answers to bets and shown lines after the flop (tally.open, tally.ans, tally.lineShows, v1.8.78, F3): once.
+    // Pots won without a showdown, shown or not (tally.showWin, v1.8.79, Tada mode F2), and chances to open the betting,
+    // answers to bets and shown lines after the flop (tally.open, tally.ans, tally.lineShows, v1.8.79, F3): once.
     if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged || !t.db.swTagged || !t.db.oaTagged || !t.db.p2Tagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;

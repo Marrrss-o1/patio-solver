@@ -134,7 +134,7 @@
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
-      // Each hand's preflop at two-player tables (v1.8.78, Tada mode F4): as pfRecent, only hands dealt to two players.
+      // Each hand's preflop at two-player tables (v1.8.79, Tada mode F4): as pfRecent, only hands dealt to two players.
       // Newest MAX_PF2.
       pf2: [],
       // Chances to bet after hero checked to them with only the two of them left, after the flop (v1.8.58, Mark mode's
@@ -156,21 +156,21 @@
       // theirs on the flop or turn; v1.8.74, AFTER_CALL_TREE's per-player offset): { s: 'l' they act first (a lead) / 'k'
       // after hero's river check, p: the read's P(bet) then, y: 1 bet, t: time }. Newest MAX_AC_RIV.
       acRiv: [],
-      // Pots they won without a showdown (v1.8.78, Tada mode F2: a player who shows nearly every such pot makes a show
+      // Pots they won without a showdown (v1.8.79, Tada mode F2: a player who shows nearly every such pot makes a show
       // after a fold an almost unbiased sample of the line, SHOW_WIN in engine.js): { y: 1 shown / 0 not, n: the board's
       // cards at the end (0 preflop, 3-5), t: time }. Newest MAX_SHOW_WIN.
       showWin: [],
-      // Every chance to open the betting after the flop (v1.8.78, Tada mode F3): { n: street, s: 'f' first to act on the
+      // Every chance to open the betting after the flop (v1.8.79, Tada mode F3): { n: street, s: 'f' first to act on the
       // street / 'k' checked to, pv: who made the last bet or raise of the street before ('s' they, 'h' hero, 'o' someone
       // else, '-' nobody), k: players still in, h: 1 hero still in, p: the read's P(bet) then, y: 1 bet, t: time }.
       // chkTo is its heads-up slice after hero's check. Newest MAX_OPEN.
       open: [],
-      // Every answer to a bet or raise after the flop (v1.8.78, Tada mode F3): { n: street, f: the price over the pot
+      // Every answer to a bet or raise after the flop (v1.8.79, Tada mode F3): { n: street, f: the price over the pot
       // before it, b: the price in big blinds, k: players still in, h: 1 hero made the bet or raise, c: where they stood on
       // the street ('u' not acted yet, 'k' checked first, 'b' bet or raised and got raised, 'c' called before), p: the
       // read's P(fold) then, y: 0 fold / 1 call / 2 raise, t: time }. Newest MAX_ANS.
       ans: [],
-      // Every shown hand after the flop with its line (v1.8.78, Tada mode F3), so a line cell's fit is a sum: { c: the two
+      // Every shown hand after the flop with its line (v1.8.79, Tada mode F3), so a line cell's fit is a sum: { c: the two
       // cards, b: the board, a: actions by street, z: sizes, put: big blinds put in, sd: 1 at a showdown, hin: 1 hero still
       // in, pos, pfa: 1 preflop raiser, f: 1 shown after folding, tl / nl / top: scoreShow's tilt and noise
       // log-likelihoods and place in the read then (when scored), t: time }. Newest MAX_LINE_SHOWS.
@@ -295,7 +295,7 @@
   // the read group that holds one of Mark's names from the logs and has the most hands (at least MARK_SEED.minHands);
   // the panel says so and can move it or turn it off.
   const MARK_SEED = { names: ['primechoo', 'markmaodjaoj', 'markmaxmoney', 'permpetch', 'permpocket', 'permpot', 'mapokerrk', 'mark'], minHands: 100 };
-  // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
+  // Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
   // names (21 Nov - 15 Dec). A group already tagged as someone else (Mark's has used 'primechoo', and one of Tada's
   // accounts carried it for a hand on 5 Dec) is never seeded. 'Tad' is left out: his accounts used it, and so did
   // Jelonte's on 31 Oct.
@@ -565,7 +565,7 @@
       return true;
     }
 
-    // ---------- Player modes: Mark mode (v1.8.56), Tada mode (v1.8.78) ----------
+    // ---------- Player modes: Mark mode (v1.8.56), Tada mode (v1.8.79) ----------
     // `db.profiles[name]` = { ids: { [account id]: time tagged }, by: 'auto' | 'hand', at, off } for each name in
     // PROFILES ('mark', 'tada'). A tag covers a whole read group: linking an account to a tagged group tags it too
     // (profileFollowLink), splitting one off untags it (profileFollowSplit), so the tag always matches the group. `off`
@@ -676,7 +676,7 @@
       const r = this.setProfile(name, best.id, 'auto');
       return r.ok ? r.info : null;
     }
-    // Mark mode's names, as before v1.8.78.
+    // Mark mode's names, as before v1.8.79.
     markProfile() { return this.profileRec('mark'); }
     markInfo() { return this.profileInfo('mark'); }
     setMark(id, by) { return this.setProfile('mark', id, by); }
@@ -2031,7 +2031,7 @@
       return n;
     }
 
-    // Chances to open the betting and answers to bets after the flop from hands stored before v1.8.78 (tally.open,
+    // Chances to open the betting and answers to bets after the flop from hands stored before v1.8.79 (tally.open,
     // tally.ans, Tada mode F3), oldest first, each with the current read's P(bet) / P(fold) (as tagBetRecent). Needs the
     // predictor. Meant to run once, before any hand of this version. Returns how many were added.
     tagOpenAns(entries) {
@@ -2104,7 +2104,7 @@
       return n;
     }
 
-    // Shown hands with their lines (tally.lineShows, Tada mode F3) for reads saved before v1.8.78: each account's kept
+    // Shown hands with their lines (tally.lineShows, Tada mode F3) for reads saved before v1.8.79: each account's kept
     // shows (tally.shows, the newest 80) start the list. Meant to run once. Returns how many were added.
     tagLineShows() {
       let n = 0;
@@ -2116,7 +2116,7 @@
       return n;
     }
 
-    // Pots won without a showdown, from hands stored before v1.8.78 (tally.showWin, Tada mode F2), oldest first: the one
+    // Pots won without a showdown, from hands stored before v1.8.79 (tally.showWin, Tada mode F2), oldest first: the one
     // player left with a result above 0, and whether their cards were shown. Meant to run once, before any hand of this
     // version. Returns how many were added.
     tagShowWin(entries) {
@@ -2297,7 +2297,7 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
-        // Tada mode (v1.8.78), the same for Tada.
+        // Tada mode (v1.8.79), the same for Tada.
         if (r.tadaMode) a.tadaMode = Object.assign({ on: true, parts: (r.tadaMode.parts || []).slice() }, r.tadaMode.used ? { used: Object.assign({}, r.tadaMode.used) } : {});
         // Hero's river value bet read without the made-hand floor (RIVER_VALUE), with hero's share against their range.
         if (r.riverValue) a.riverValue = { eq: r.riverValue.eq };
@@ -2449,7 +2449,7 @@
     // with the current read's P(fold) and P(raise) for the position group the hand log kept (the read at the time isn't
     // stored; it moves little over the newest 60 hands). Needs the predictor. Meant to run once, before any hand of this
     // version. Returns how many were added.
-    // list2 'pf2' (Tada mode F4, v1.8.78): the hands dealt to two players only, into tally.pf2, once.
+    // list2 'pf2' (Tada mode F4, v1.8.79): the hands dealt to two players only, into tally.pf2, once.
     tagPfRecent(entries, list2) {
       if (!this.predictor) return 0;
       const seen = this.db.seen || {};
@@ -2754,7 +2754,7 @@
           committed: o.total, stack: snapOf(o.id) ? snapOf(o.id).stack : null,
           // Chips in on this street (blinds count), so the engine knows what each still owes.
           bet: o.stageBet, heroIP: actsBefore.has(o.id),
-          // Mark mode (v1.8.56), Tada mode (v1.8.78): 'mark' / 'tada' for the player whose read group carries that tag.
+          // Mark mode (v1.8.56), Tada mode (v1.8.79): 'mark' / 'tada' for the player whose read group carries that tag.
           profile: this.profileOf(o.auth) || undefined };
       });
 

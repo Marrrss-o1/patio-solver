@@ -1970,7 +1970,7 @@
     const k = cfg && cfg.k > 0 ? cfg.k : MARK_CHECKED.k;
     return { rate: (y + k * base) / (n + k), n, bets: y };
   }
-  // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, the opponent the tracker
+  // Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, the opponent the tracker
   // tags as Tada (input.opponents[i].profile 'tada': his read group carries the panel's Tada tag). Each part is its own
   // switch in `parts`, built only from his own hands and on only once his logged hands and the simulator back it; with
   // every part off (as now) Tada mode changes no advice. input.tadaMode: false ignores the tag; an object replaces parts'

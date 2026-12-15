@@ -523,7 +523,7 @@ function slim(r) {
     }
     else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; markNote = ''; saveUi(); render(); }
     else if (what === 'tadaSet' || what === 'tadaOff' || what === 'tadaOn') {
-      // Tada mode (v1.8.78): as Mark mode, for Tada.
+      // Tada mode (v1.8.79): as Mark mode, for Tada.
       if (what === 'tadaSet') {
         var tres = tracker.setTada(a.getAttribute('data-id'), 'hand');
         linkNote = tres.ok ? 'Tada mode is on for ' + tres.info.names.slice(0, 3).join(' / ') + ' (' + handsTxt(tres.info.hands) + ').' : tres.error;
@@ -687,7 +687,7 @@ function slim(r) {
     var mk = tracker.markInfo();
     html += '<div class="lk">' + (mk ? '<span>Mark mode ' + (mk.off ? 'off' : 'on') + ': ' + esc(readLabel(mk)) + '</span><button class="btn" data-a="' + (mk.off ? 'markOn' : 'markOff') + '">' + (mk.off ? 'Turn on' : 'Turn off') + '</button>'
       : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
-    // Tada mode (v1.8.78), the same for Tada.
+    // Tada mode (v1.8.79), the same for Tada.
     var td = tracker.tadaInfo();
     html += '<div class="lk">' + (td ? '<span>Tada mode ' + (td.off ? 'off' : 'on') + ': ' + esc(readLabel(td)) + '</span><button class="btn" data-a="' + (td.off ? 'tadaOn' : 'tadaOff') + '">' + (td.off ? 'Turn on' : 'Turn off') + '</button>'
       : '<span class="muted">Tada mode: nobody is tagged as Tada yet. Tap “This is Tada” next to him.</span>') + '</div>';

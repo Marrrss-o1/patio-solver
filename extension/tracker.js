@@ -41,6 +41,16 @@
   const MAX_RV_ANS = 60;
   const MAX_TN_ANS = 120;
   const MAX_AC_RIV = 60;
+  const MAX_SHOW_WIN = 240;
+  const MAX_OPEN = 240;
+  const MAX_ANS = 240;
+  const MAX_LINE_SHOWS = 240;
+  const MAX_PF2 = 240;
+  // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
+  const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
+    pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
+    open: MAX_OPEN, ans: MAX_ANS, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
+  const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
   const RAW_KEEP = 100, RAW_MAX_EVENTS = 400, RAW_MAX_EVENT = 4000;
@@ -50,7 +60,7 @@
   function decayTally(t, f) {
     const d = f != null ? f : DECAY;
     for (const k of Object.keys(t)) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
+      if (isList(k)) continue;
       if (typeof t[k] === 'number') t[k] *= d;
       else if (t[k] && typeof t[k] === 'object') decayTally(t[k], d);
     }
@@ -124,6 +134,9 @@
       // Each hand's preflop (v1.8.48, PF_RECENT's per-player read): { f, r: the read's P(fold) and P(raise) then, y: 0
       // fold, 1 call, 2 raise, t: time }. Newest MAX_PF_RECENT.
       pfRecent: [],
+      // Each hand's preflop at two-player tables (v1.8.79, Tada mode F4): as pfRecent, only hands dealt to two players.
+      // Newest MAX_PF2.
+      pf2: [],
       // Chances to bet after hero checked to them with only the two of them left, after the flop (v1.8.58, Mark mode's
       // part 2, MARK_MODE.parts.checkedTo): { n: street, y: 1 bet / 0 check, t: time }. Newest MAX_CHK_TO.
       chkTo: [],
@@ -143,6 +156,25 @@
       // theirs on the flop or turn; v1.8.74, AFTER_CALL_TREE's per-player offset): { s: 'l' they act first (a lead) / 'k'
       // after hero's river check, p: the read's P(bet) then, y: 1 bet, t: time }. Newest MAX_AC_RIV.
       acRiv: [],
+      // Pots they won without a showdown (v1.8.79, Tada mode F2: a player who shows nearly every such pot makes a show
+      // after a fold an almost unbiased sample of the line, SHOW_WIN in engine.js): { y: 1 shown / 0 not, n: the board's
+      // cards at the end (0 preflop, 3-5), t: time }. Newest MAX_SHOW_WIN.
+      showWin: [],
+      // Every chance to open the betting after the flop (v1.8.79, Tada mode F3): { n: street, s: 'f' first to act on the
+      // street / 'k' checked to, pv: who made the last bet or raise of the street before ('s' they, 'h' hero, 'o' someone
+      // else, '-' nobody), k: players still in, h: 1 hero still in, p: the read's P(bet) then, y: 1 bet, t: time }.
+      // chkTo is its heads-up slice after hero's check. Newest MAX_OPEN.
+      open: [],
+      // Every answer to a bet or raise after the flop (v1.8.79, Tada mode F3): { n: street, f: the price over the pot
+      // before it, b: the price in big blinds, k: players still in, h: 1 hero made the bet or raise, c: where they stood on
+      // the street ('u' not acted yet, 'k' checked first, 'b' bet or raised and got raised, 'c' called before), p: the
+      // read's P(fold) then, y: 0 fold / 1 call / 2 raise, t: time }. Newest MAX_ANS.
+      ans: [],
+      // Every shown hand after the flop with its line (v1.8.79, Tada mode F3), so a line cell's fit is a sum: { c: the two
+      // cards, b: the board, a: actions by street, z: sizes, put: big blinds put in, sd: 1 at a showdown, hin: 1 hero still
+      // in, pos, pfa: 1 preflop raiser, f: 1 shown after folding, tl / nl / top: scoreShow's tilt and noise
+      // log-likelihoods and place in the read then (when scored), t: time }. Newest MAX_LINE_SHOWS.
+      lineShows: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -172,7 +204,7 @@
   // Linked reads: one friend's counts kept under more than one account id, added up.
   function addCounts(out, t) {
     for (const k of Object.keys(t || {})) {
-      if (k === 'shows' || k === 'jamShows' || k === 'mwFolds' || k === 'vsRaise' || k === 'betRecent' || k === 'pfRecent' || k === 'chkTo' || k === 'rvBets' || k === 'rvAns' || k === 'tnAns' || k === 'acRiv') continue;
+      if (isList(k)) continue;
       const v = t[k];
       if (typeof v === 'number') out[k] = (out[k] || 0) + v;
       else if (v && typeof v === 'object' && !Array.isArray(v)) addCounts(out[k] || (out[k] = {}), v);
@@ -238,6 +270,16 @@
     for (const t of list) for (const a of t.acRiv || []) ar.push(a);
     ar.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.acRiv = ar.slice(-MAX_AC_RIV);
+    const sw = [];
+    for (const t of list) for (const a of t.showWin || []) sw.push(a);
+    sw.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+    out.showWin = sw.slice(-MAX_SHOW_WIN);
+    for (const k of ['open', 'ans', 'lineShows', 'pf2']) {
+      const l = [];
+      for (const t of list) for (const a of t[k] || []) l.push(a);
+      l.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
+      out[k] = l.slice(-LIST_MAX[k]);
+    }
     return out;
   }
   const normName = (s) => String(s == null ? '' : s).trim().toLowerCase();
@@ -253,10 +295,11 @@
   // the read group that holds one of Mark's names from the logs and has the most hands (at least MARK_SEED.minHands);
   // the panel says so and can move it or turn it off.
   const MARK_SEED = { names: ['primechoo', 'markmaodjaoj', 'markmaxmoney', 'permpetch', 'permpocket', 'permpot', 'mapokerrk', 'mark'], minHands: 100 };
-  // Tada mode (v1.8.78; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
+  // Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): the same for Tada, whose accounts have used these
   // names (21 Nov - 15 Dec). A group already tagged as someone else (Mark's has used 'primechoo', and one of Tada's
-  // accounts carried it for a hand on 5 Dec) is never seeded.
-  const TADA_SEED = { names: ['primetada', 'tada', 'tad', 'tader', 'primekokomi', 'primeprime', '45suit'], minHands: 100 };
+  // accounts carried it for a hand on 5 Dec) is never seeded. 'Tad' is left out: his accounts used it, and so did
+  // Jelonte's on 31 Oct.
+  const TADA_SEED = { names: ['primetada', 'tada', 'tader', 'primekokomi', 'primeprime', '45suit'], minHands: 100 };
   // Player modes in the order profileOf reads them, with their first-start names.
   const PROFILES = ['mark', 'tada'];
   const SEEDS = { mark: MARK_SEED, tada: TADA_SEED };
@@ -522,7 +565,7 @@
       return true;
     }
 
-    // ---------- Player modes: Mark mode (v1.8.56), Tada mode (v1.8.78) ----------
+    // ---------- Player modes: Mark mode (v1.8.56), Tada mode (v1.8.79) ----------
     // `db.profiles[name]` = { ids: { [account id]: time tagged }, by: 'auto' | 'hand', at, off } for each name in
     // PROFILES ('mark', 'tada'). A tag covers a whole read group: linking an account to a tagged group tags it too
     // (profileFollowLink), splitting one off untags it (profileFollowSplit), so the tag always matches the group. `off`
@@ -633,7 +676,7 @@
       const r = this.setProfile(name, best.id, 'auto');
       return r.ok ? r.info : null;
     }
-    // Mark mode's names, as before v1.8.78.
+    // Mark mode's names, as before v1.8.79.
     markProfile() { return this.profileRec('mark'); }
     markInfo() { return this.profileInfo('mark'); }
     setMark(id, by) { return this.setProfile('mark', id, by); }
@@ -1014,6 +1057,13 @@
           const rd = this.scorePrediction(r.tally, Object.assign(d, { pos: this.posGroup(p.id) }), this.readTally(p.auth));
           // A chance to open the betting, with the read's P(bet) before it counts (BET_RECENT).
           if (d.kind === 'open' && rd) PatioTracker.addBetRecent(r.tally, rd, kind === 'bet', this.now());
+          // Every chance to open the betting (tally.open) and every answer to a bet or raise (tally.ans), with where they
+          // sat on the street (Tada mode F3).
+          if (rd) {
+            const lc = this.lineCtx(p, street, key);
+            if (d.kind === 'open') PatioTracker.addOpen(r.tally, rd, street, lc, kind === 'bet', this.now());
+            else PatioTracker.addAns(r.tally, rd, street, lc, d.frac, facing / (h.bigBlind || 1), kind, this.now());
+          }
           // Their first river action heads-up after only calling hero's turn bet (tally.acRiv, AFTER_CALL_TREE's per-player
           // offset): a lead, or a bet or check after hero's river check.
           if (d.kind === 'open' && rd && street === 5 && !multiway) {
@@ -1181,6 +1231,7 @@
       if (h.started) {
         const heroId = this.heroId();
         const live = Object.values(h.players).filter((p) => !p.folded).length;
+        const two = Object.keys(h.players).length === 2;
         for (const p of Object.values(h.players)) {
           if (p.id === heroId) continue;
           const r = this.record(p.auth, p.name);
@@ -1189,7 +1240,10 @@
           const out = { pfFold: 'fold', pfCall: 'call', pfRaise: 'raise' }[p.pfCat || 'pfFold'];
           const rd = this.scorePrediction(r.tally, { kind: 'pf', out, pos: g }, this.readTally(p.auth));
           // The hand's preflop, with the read's P(fold) and P(raise) before it counts (PF_RECENT).
-          if (rd) PatioTracker.addPfRecent(r.tally, rd, out, this.now());
+          const at = this.now();
+          if (rd) PatioTracker.addPfRecent(r.tally, rd, out, at);
+          // The same at two-player tables, kept apart (tally.pf2, Tada mode F4).
+          if (rd && two) PatioTracker.addPfRecent(r.tally, rd, out, at, 'pf2');
           r.tally[p.pfCat || 'pfFold']++;
           if (g) {
             const pt = r.tally.pos[g];
@@ -1977,6 +2031,118 @@
       return n;
     }
 
+    // Chances to open the betting and answers to bets after the flop from hands stored before v1.8.79 (tally.open,
+    // tally.ans, Tada mode F3), oldest first, each with the current read's P(bet) / P(fold) (as tagBetRecent). Needs the
+    // predictor. Meant to run once, before any hand of this version. Returns how many were added.
+    tagOpenAns(entries) {
+      if (!this.predictor) return 0;
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const ST = { flop: 3, turn: 4, river: 5 }, PREV = { flop: 'pre', turn: 'flop', river: 'turn' };
+      const aggr = (a) => a === 'bet' || a === 'raise' || /^\dbet$/.test(a);
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players)).sort((a, b) => (a.t || 0) - (b.t || 0));
+      const reads = {};
+      let n = 0;
+      for (const e of list) {
+        const log = e.log.filter((x) => x && x.act);
+        const folded = new Set(), ids = {}, seq = {}, last = {}, actedOn = {};
+        const heroName = (e.players.find((q) => q && q.hero) || {}).name;
+        const posOf = {};
+        for (const q of e.players) if (q) posOf[q.name] = q.position;
+        const S = (who, st) => { const o = seq[who] || (seq[who] = {}); return o[st] || (o[st] = []); };
+        let pfRaiser = null, flopBet = false;
+        log.forEach((x, i) => {
+          if (x.st === 'pre' && (x.act === 'raise' || /^\dbet$/.test(x.act))) pfRaiser = x.who;
+          const n0 = ST[x.st];
+          if (n0 && !x.hero && x.act !== 'sb' && x.act !== 'bb') {
+            const open = !(x.facing > 0) && (x.act === 'check' || x.act === 'bet');
+            const face = x.facing > 0 && (x.act === 'fold' || x.act === 'call' || x.act === 'raise');
+            if (open || face) {
+              const id = ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw));
+              const r = id && this.db.players[id];
+              if (r) {
+                const k = e.players.filter((q) => q && !folded.has(q.name)).length;
+                const pv = last[PREV[x.st]] ? (last[PREV[x.st]].who === x.who ? 's' : last[PREV[x.st]].hero ? 'h' : 'o') : '-';
+                const prior = S(x.who, x.st).slice();
+                const lc = { s: (actedOn[x.st] || []).some((w) => w !== x.who) ? 'k' : 'f', pv, k, heroIn: heroName != null && !folded.has(heroName),
+                  heroBet: !!(last[x.st] && last[x.st].hero), prior };
+                try {
+                  const T0 = this.readTally(id) || r.tally || blankTally();
+                  if (open) {
+                    const d = { kind: 'open', n: n0, out: x.act, cbet: n0 === 3 && x.who === pfRaiser && !prior.length && !flopBet, mw: k >= 3, pos: posOf[x.who] };
+                    const key = (this.canon ? this.canon(id) : id) + '|' + n0 + '|' + (d.cbet ? 1 : 0) + '|' + (d.mw ? 1 : 0) + '|' + d.pos;
+                    const rd = reads[key] || (reads[key] = this.predictor(T0, d)[0]);
+                    PatioTracker.addOpen(r.tally || (r.tally = blankTally()), rd, n0, lc, x.act === 'bet', (e.t || 0) + i);
+                  } else {
+                    const pre = (seq[x.who] && seq[x.who].pre) || [];
+                    const d = { kind: 'face', n: n0, out: x.act, frac: x.facing / Math.max(1, (x.pot || 0) - x.facing), mw: k >= 3, pos: posOf[x.who],
+                      aggLine: ['flop', 'turn', 'river'].some((st) => S(x.who, st).some((a) => a === 'bet' || a === 'raise')), reraised: pre.some((a) => /^\dbet$/.test(a)),
+                      checked: prior.length ? (prior[0] === 'check' ? true : null) : false };
+                    const rd = this.predictor(T0, d)[0];
+                    PatioTracker.addAns(r.tally || (r.tally = blankTally()), rd, n0, lc, d.frac, x.facing / (e.bigBlind || 1), x.act, (e.t || 0) + i);
+                  }
+                  n++;
+                } catch (err) { /* optional */ }
+              }
+            }
+          }
+          if (x.st) {
+            S(x.who, x.st).push(x.act);
+            if (x.act !== 'sb' && x.act !== 'bb') (actedOn[x.st] || (actedOn[x.st] = [])).push(x.who);
+            if (aggr(x.act)) last[x.st] = x;
+          }
+          if (x.st === 'flop' && x.act === 'bet') flopBet = true;
+          if (x.act === 'fold') folded.add(x.who);
+        });
+      }
+      return n;
+    }
+
+    // Shown hands with their lines (tally.lineShows, Tada mode F3) for reads saved before v1.8.79: each account's kept
+    // shows (tally.shows, the newest 80) start the list. Meant to run once. Returns how many were added.
+    tagLineShows() {
+      let n = 0;
+      for (const r of Object.values(this.db.players)) {
+        const t = r && r.tally;
+        if (!t || (t.lineShows && t.lineShows.length) || !(t.shows || []).length) continue;
+        for (const sh of t.shows) { const before = (t.lineShows || []).length; PatioTracker.addLineShow(t, sh, sh.at || 0); if ((t.lineShows || []).length > before) n++; }
+      }
+      return n;
+    }
+
+    // Pots won without a showdown, from hands stored before v1.8.79 (tally.showWin, Tada mode F2), oldest first: the one
+    // player left with a result above 0, and whether their cards were shown. Meant to run once, before any hand of this
+    // version. Returns how many were added.
+    tagShowWin(entries) {
+      const seen = this.db.seen || {};
+      const idFor = (name, t, raw) => {
+        for (const r of raw || []) for (const x of (r && r.s) || []) if (x && x[1] === name && x[5] && this.db.players[x[5]]) return x[5];
+        const ids = Object.keys(this.db.players).filter((id) => (seen[id] && seen[id].names && seen[id].names[name] != null) || this.db.players[id].name === name);
+        if (ids.length === 1) return ids[0];
+        const at = ids.filter((id) => seen[id] && seen[id].first <= t + 6e5 && seen[id].last >= t - 6e5);
+        return at.length === 1 ? at[0] : null;
+      };
+      const list = (entries || []).filter((e) => e && Array.isArray(e.log) && Array.isArray(e.players) && e.net).sort((a, b) => (a.t || 0) - (b.t || 0));
+      let n = 0;
+      for (const e of list) {
+        const folded = new Set(e.log.filter((x) => x && x.act === 'fold').map((x) => x.who));
+        const live = e.players.filter((q) => q && !folded.has(q.name));
+        if (live.length !== 1 || live[0].hero || !(e.net[live[0].name] > 0)) continue;
+        const id = idFor(live[0].name, e.t || 0, e.raw);
+        const r = id && this.db.players[id];
+        if (!r) continue;
+        PatioTracker.addShowWin(r.tally || (r.tally = blankTally()), Array.isArray(live[0].shown) && live[0].shown.length === 2, (e.board || []).length, e.t || 0);
+        n++;
+      }
+      return n;
+    }
+
     // More tendencies, counted before this action updates the hand state:
     // limps, fold to 3-bet, donk bets, check-raises, and how long they take for each kind of action.
     extraStats(p, t, kind, facing, key) {
@@ -2084,10 +2250,19 @@
     applyNet(prev, net) {
       prev.logEntry.net = net;
       const live = Object.values(prev.players).filter((p) => !p.folded).length;
+      const heroAuth = this.snap && this.snap.heroAuthId;
       for (const p of Object.values(prev.players)) {
-        if (p.id === this.heroId() || !(net[p.name] > 0)) continue;
+        // Hero by account when known: a result settled from the next hand's stacks would read heroId() from that hand.
+        if ((heroAuth ? p.auth === heroAuth : p.id === this.heroId()) || !(net[p.name] > 0)) continue;
         const r = this.record(p.auth, p.name);
-        if (r) { if (live >= 2) r.tally.wonSD++; else r.tally.wonNoSD++; }
+        if (r) {
+          if (live >= 2) r.tally.wonSD++;
+          else {
+            r.tally.wonNoSD++;
+            // A pot won without a showdown (tally.showWin), shown or not; a show that comes later marks it (onReveal).
+            if (!p.folded) p.swEntry = PatioTracker.addShowWin(r.tally, p.shown && p.shown.length === 2, prev.board ? prev.board.length : 0, this.now());
+          }
+        }
       }
       const hero = Object.values(prev.players).find((p) => p.id === this.heroId());
       if (hero && net[hero.name] != null) {
@@ -2122,7 +2297,7 @@
         // Mark mode (v1.8.56): on for this decision (Mark was in the hand and the engine took his profile), with the
         // parts that shaped it.
         if (r.markMode) a.markMode = Object.assign({ on: true, parts: (r.markMode.parts || []).slice() }, r.markMode.used ? { used: Object.assign({}, r.markMode.used) } : {});
-        // Tada mode (v1.8.78), the same for Tada.
+        // Tada mode (v1.8.79), the same for Tada.
         if (r.tadaMode) a.tadaMode = Object.assign({ on: true, parts: (r.tadaMode.parts || []).slice() }, r.tadaMode.used ? { used: Object.assign({}, r.tadaMode.used) } : {});
         // Hero's river value bet read without the made-hand floor (RIVER_VALUE), with hero's share against their range.
         if (r.riverValue) a.riverValue = { eq: r.riverValue.eq };
@@ -2215,6 +2390,7 @@
       const p = Object.values(h.players).find((x) => x.pos === pos);
       if (!p || p.id === this.heroId()) return;
       if (!p.shown.includes(card)) p.shown.push(card);
+      if (p.shown.length === 2 && p.swEntry) p.swEntry.y = 1;
       if (p.shown.length !== 2 || p.logged) return;
       p.logged = true;
       // A preflop all-in re-raise, shown at showdown or after everyone folded (DEEP_SHOVE's per-player read).
@@ -2251,6 +2427,7 @@
       if (p.folded) show.folded = true;
       else if (this.scorer) { try { show.fit = this.scorer(show, this.readTally(p.auth)); } catch (e) { /* scoring is optional */ } }
       r.tally.shows.push(show);
+      PatioTracker.addLineShow(r.tally, show, this.now());
       // A shown river first bet (the player opened the river betting and didn't fold): tally.rvBets, Mark mode's part 3.
       if (!p.folded && show.board.length >= 5 && PatioTracker.firstBet(actions.river)) PatioTracker.addRvBet(r.tally, show.cards, show.board, show.hp.put, show.sd, this.now());
       // Hand log: how well this read fit, and the player's running accuracy.
@@ -2272,7 +2449,8 @@
     // with the current read's P(fold) and P(raise) for the position group the hand log kept (the read at the time isn't
     // stored; it moves little over the newest 60 hands). Needs the predictor. Meant to run once, before any hand of this
     // version. Returns how many were added.
-    tagPfRecent(entries) {
+    // list2 'pf2' (Tada mode F4, v1.8.79): the hands dealt to two players only, into tally.pf2, once.
+    tagPfRecent(entries, list2) {
       if (!this.predictor) return 0;
       const seen = this.db.seen || {};
       const idFor = (name, t, raw) => {
@@ -2287,6 +2465,7 @@
       const reads = {};
       let n = 0;
       for (const e of list) {
+        if (list2 === 'pf2' && e.players.length !== 2) continue;
         for (const p of e.players) {
           if (!p || p.hero) continue;
           const id = idFor(p.name, e.t || 0, e.raw);
@@ -2299,7 +2478,7 @@
           try {
             const key = (this.canon ? this.canon(id) : id) + '|' + d.pos;
             const rd = reads[key] || (reads[key] = this.predictor(this.readTally(id) || r.tally || blankTally(), d)[0]);
-            PatioTracker.addPfRecent(r.tally || (r.tally = blankTally()), rd, out, e.t || 0);
+            PatioTracker.addPfRecent(r.tally || (r.tally = blankTally()), rd, out, e.t || 0, list2 === 'pf2' ? 'pf2' : undefined);
             n++;
           } catch (err) { /* optional */ }
         }
@@ -2317,13 +2496,15 @@
     // ({ check, bet }), whether they bet, and when.
     // A hand's preflop (tally.pfRecent, PF_RECENT): the read's probabilities `rd` ({ fold, call, raise }), what they did
     // ('fold', 'call' or 'raise'), and when.
-    static addPfRecent(t, rd, out, time) {
+    // key 'pf2': the two-player tables' list (tally.pf2, Tada mode F4).
+    static addPfRecent(t, rd, out, time, key) {
       const f = Math.max(0, rd.fold || 0), c = Math.max(0, rd.call || 0), r = Math.max(0, rd.raise || 0), s = f + c + r;
       if (!(s > 0)) return;
-      if (!t.pfRecent) t.pfRecent = [];
+      const k = key || 'pfRecent';
+      if (!t[k]) t[k] = [];
       const R = (x) => Math.round((x / s) * 10000) / 10000;
-      t.pfRecent.push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
-      if (t.pfRecent.length > MAX_PF_RECENT) t.pfRecent.splice(0, t.pfRecent.length - MAX_PF_RECENT);
+      t[k].push({ f: R(f), r: R(r), y: out === 'raise' ? 2 : out === 'call' ? 1 : 0, t: time || 0 });
+      if (t[k].length > LIST_MAX[k]) t[k].splice(0, t[k].length - LIST_MAX[k]);
     }
 
     // A street action that opened the betting ('bet', or 'betcall' when a raise was called after it).
@@ -2351,6 +2532,69 @@
       const r3 = (x) => Math.round(x * 1000) / 1000;
       t.tnAns.push({ y: y | 0, f: r3(+f || 0), b: Math.round((+bb || 0) * 10) / 10, ck: ck ? 1 : 0, eq: eq != null && isFinite(+eq) ? r3(+eq) : null, t: time || 0 });
       if (t.tnAns.length > MAX_TN_ANS) t.tnAns.splice(0, t.tnAns.length - MAX_TN_ANS);
+    }
+
+    // Where player p sits on this street when they act (their action is the hand log's newest entry): seat (s 'f' first to
+    // act / 'k' someone acted before), the last bet or raise of the street before (pv), the bettor they face (hero or
+    // not), players still in (k, p counted), hero still in, and their own actions on the street before this one.
+    lineCtx(p, street, key) {
+      const h = this.hand, log = h.log;
+      const prevKey = STREET_KEY[street === 3 ? 0 : street - 1];
+      const aggr = (a) => a === 'bet' || a === 'raise' || /^\dbet$/.test(a);
+      let before = 0, pv = '-', bettor = null;
+      for (let i = log.length - 2; i >= 0; i--) {
+        const x = log[i];
+        if (!x || !x.act) continue;
+        if (x.st === key) { if (x.who !== p.name) before++; if (!bettor && aggr(x.act)) bettor = x; }
+        else if (x.st === prevKey) { if (aggr(x.act)) { pv = x.who === p.name ? 's' : x.hero ? 'h' : 'o'; break; } }
+        else if (x.st !== key) break;
+      }
+      const me = h.players[this.heroId()];
+      return {
+        s: before > 0 ? 'k' : 'f', pv, heroBet: !!(bettor && bettor.hero), heroIn: !!(me && !me.folded && me.id !== p.id),
+        k: Object.values(h.players).filter((x) => !x.folded || x === p).length, prior: (p.seq[key] || []).slice(0, -1),
+      };
+    }
+
+    // A chance to open the betting after the flop (tally.open).
+    static addOpen(t, rd, street, lc, bet, time) {
+      const s0 = Math.max(0, rd.check || 0) + Math.max(0, rd.bet || 0);
+      if (!(s0 > 0)) return;
+      if (!t.open) t.open = [];
+      t.open.push({ n: street, s: lc.s, pv: lc.pv, k: lc.k, h: lc.heroIn ? 1 : 0, p: Math.round((Math.max(0, rd.bet || 0) / s0) * 10000) / 10000, y: bet ? 1 : 0, t: time || 0 });
+      if (t.open.length > MAX_OPEN) t.open.splice(0, t.open.length - MAX_OPEN);
+    }
+
+    // An answer to a bet or raise after the flop (tally.ans).
+    static addAns(t, rd, street, lc, frac, bb, kind, time) {
+      const s0 = Math.max(0, rd.fold || 0) + Math.max(0, rd.call || 0) + Math.max(0, rd.raise || 0);
+      if (!(s0 > 0)) return;
+      const pr = lc.prior || [];
+      const c = !pr.length ? 'u' : pr.some((a) => a === 'bet' || a === 'raise') ? 'b' : pr.includes('call') ? 'c' : 'k';
+      if (!t.ans) t.ans = [];
+      t.ans.push({ n: street, f: Math.round((+frac || 0) * 1000) / 1000, b: Math.round((+bb || 0) * 10) / 10, k: lc.k, h: lc.heroBet ? 1 : 0, c,
+        p: Math.round((Math.max(0, rd.fold || 0) / s0) * 10000) / 10000, y: kind === 'fold' ? 0 : kind === 'call' ? 1 : 2, t: time || 0 });
+      if (t.ans.length > MAX_ANS) t.ans.splice(0, t.ans.length - MAX_ANS);
+    }
+
+    // A shown hand after the flop with its line (tally.lineShows), from the show the tracker keeps.
+    static addLineShow(t, show, time) {
+      if (!show || !Array.isArray(show.cards) || show.cards.length !== 2 || !Array.isArray(show.board) || show.board.length < 3) return;
+      if (!t.lineShows) t.lineShows = [];
+      const f = show.fit;
+      t.lineShows.push(Object.assign({ c: show.cards.join(''), b: show.board.join(''), a: Object.assign({}, show.actions), z: Object.assign({}, show.sizes),
+        put: show.hp ? show.hp.put : null, sd: show.sd ? 1 : 0, hin: show.hp && show.hp.in ? 1 : 0, pos: show.position || null, pfa: show.pfAggressor ? 1 : 0,
+        f: show.folded ? 1 : 0 }, f ? { tl: f.tl, nl: f.nl, top: f.top } : {}, { t: time || show.at || 0 }));
+      if (t.lineShows.length > MAX_LINE_SHOWS) t.lineShows.splice(0, t.lineShows.length - MAX_LINE_SHOWS);
+    }
+
+    // A pot won without a showdown (tally.showWin): whether they showed, the board's cards then, and when. Returns the entry.
+    static addShowWin(t, shown, n, time) {
+      if (!t.showWin) t.showWin = [];
+      const e = { y: shown ? 1 : 0, n: n | 0, t: time || 0 };
+      t.showWin.push(e);
+      if (t.showWin.length > MAX_SHOW_WIN) t.showWin.splice(0, t.showWin.length - MAX_SHOW_WIN);
+      return e;
     }
 
     // A chance to bet after hero's check, heads-up (tally.chkTo): the street, whether they bet, and when.
@@ -2510,7 +2754,7 @@
           committed: o.total, stack: snapOf(o.id) ? snapOf(o.id).stack : null,
           // Chips in on this street (blinds count), so the engine knows what each still owes.
           bet: o.stageBet, heroIP: actsBefore.has(o.id),
-          // Mark mode (v1.8.56), Tada mode (v1.8.78): 'mark' / 'tada' for the player whose read group carries that tag.
+          // Mark mode (v1.8.56), Tada mode (v1.8.79): 'mark' / 'tada' for the player whose read group carries that tag.
           profile: this.profileOf(o.auth) || undefined };
       });
 
@@ -2611,7 +2855,7 @@
     const o = opts || {};
     const was = o.was || (() => false);
     const copy = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-    const LISTS = ['shows', 'jamShows', 'mwFolds', 'vsRaise', 'betRecent', 'pfRecent', 'chkTo', 'rvBets', 'rvAns', 'tnAns', 'acRiv'];
+    const LISTS = Object.keys(LIST_MAX);
     const list = (entries || []).filter((e) => e && Array.isArray(e.raw) && e.raw.length).sort((a, b) => (a.t || 0) - (b.t || 0));
     const i0 = list.findIndex((e) => !was(e) !== !isOut(e));
     if (i0 < 0) return null;
@@ -2670,7 +2914,7 @@
     // Entries those hands pushed out of a full list are found again in the hands before (up to 400 of them), replayed
     // with the reads then: a regained entry's read-dependent part (a show's fit, a betting chance's P(bet)) is as the
     // reads then see it, not as it was when first kept.
-    const MAXL = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT, pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV };
+    const MAXL = LIST_MAX;
     const short = [];
     for (const id of ids) for (const k of LISTS) if (((tz.db.players[id].tally[k] || []).length) && (now[id][k] || []).length >= MAXL[k]) short.push([id, k]);
     let regained = 0;
