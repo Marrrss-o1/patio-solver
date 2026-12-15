@@ -2842,6 +2842,34 @@ test('blinds: a big blind posted short (all-in for less) does not change the big
   assert.strictEqual(t2.hand.bigBlind, 10);
 });
 
+test('blinds: a settings event from before an earlier hand does not set the big blind', () => {
+  // 15 Dec #0: the panel stayed open overnight; its last settings event said 3 (last night's $1.50/$3), the event before
+  // the morning's first hand was missed, and 1/2 was posted. The hand read big blind 3.
+  const s0 = Object.assign(snap3(1000, 1000, 1000), { bigBlind: 2 });
+  const msgs = [];
+  const add = (ev, data, snap) => msgs.push({ ev, data, snap });
+  add('admin:game:new_hand_started', { gameSettings: { big_blind: 3, small_blind: 2 } }, s0);
+  add('game:stage_began', { stageType: 'set_blinds' }, s0);
+  add('game:dealer_updated', { dealerSeatPos: 's7', smallBlindSeatPos: 's1', bigBlindSeatPos: 's3', underTheGunSeatPos: 's7' }, s0);
+  add('game:small_blind_paid', { amount: 2, playerId: 1 }, s0);
+  add('game:big_blind_paid', { amount: 3, playerId: 3 }, s0);
+  add('game:game_ended', {}, s0);
+  // The next hand at 1/2, its settings event missed.
+  add('game:stage_began', { stageType: 'set_blinds' }, s0);
+  add('game:dealer_updated', { dealerSeatPos: 's1', smallBlindSeatPos: 's3', bigBlindSeatPos: 's7', underTheGunSeatPos: 's1' }, s0);
+  add('game:small_blind_paid', { amount: 1, playerId: 3 }, s0);
+  add('game:big_blind_paid', { amount: 2, playerId: 7 }, s0);
+  const { t } = replay(msgs);
+  assert.strictEqual(t.hand.bigBlind, 2);
+  // A short post the first hand after a stale event: the snapshot's big blind, not the stale one.
+  const short = msgs.slice(0, 9).concat([{ ev: 'game:big_blind_paid', data: { amount: 1, playerId: 7 }, snap: Object.assign(snap3(1000, 1000, 1), { bigBlind: 2 }) }]);
+  assert.strictEqual(replay(short).t.hand.bigBlind, 2);
+  // An event that came after set_blinds still counts for that hand's short post.
+  const late = msgs.slice(1, 4).concat([{ ev: 'admin:game:new_hand_started', data: { gameSettings: { big_blind: 3 } }, snap: s0 },
+    { ev: 'game:big_blind_paid', data: { amount: 1, playerId: 3 }, snap: Object.assign(snap3(1000, 1, 1000), { bigBlind: 2 }) }]);
+  assert.strictEqual(replay(late).t.hand.bigBlind, 3);
+});
+
 // ---------------------------------------------------------------------------
 // Reading the table at the edges: all-ins, players who leave, missed events
 // ---------------------------------------------------------------------------
