@@ -1997,7 +1997,7 @@ function ENGINE() {
   // they are for the account tagged Tada alone: nobody else's advice changes. { checkedTo: false, foldBefore: false } is
   // v1.8.79's (no part).
   //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, on; input.tadaMode: { checkedTo: false } turns it
-  //   off, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
+  //   off, an object sets `k`, `guard` and `min`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
   //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
   //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
   // T2, cell 1 (`foldBefore`, on for the flop: { streets: [3] }; input.tadaMode { foldBefore: false } turns it off,
@@ -2058,8 +2058,16 @@ function ENGINE() {
   }
   const TADA_MODE = { parts: { checkedTo: true, foldBefore: { streets: [3] }, huPre: false, lines: false } };
   const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
-  const TADA_CHECKED = { k: 10, guard: 0.5 };
-  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4] };
+  // `min` (both parts, 0: off): the part acts only once his own list holds that many answers (T1: chances on this street;
+  // T2: answers on TADA_FOLD_BEFORE.streets). A candidate, not yet tested: against a regular without the habit (v19r's f5
+  // tagged as Tada) every decision the parts moved came from a list of 6-19 answers, where a one-way part applies whenever
+  // the list's noise points its way (guard -4.7 ± 1.7 bb/100); on the Tada bot, whose lists held 40+, they won (+16.4 ± 3.0
+  // same reads).
+  const TADA_CHECKED = { k: 10, guard: 0.5, min: 0 };
+  // `list` (T2): 'ans' reads his answers from tally.ans, which keeps everyone's bets (at a table of three or more only 10-15
+  // of his answers to hero heads-up stay in it, 5-handed 3-7); 'ansHero' from tally.ansHero (v1.8.81), the same answers
+  // kept apart, newest 240 (a candidate with `min`, not yet tested).
+  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 0, list: 'ans' };
   // T2's offset: { u (<= 0), odds exp(u), n answers, fold their fold share, read the read's mean P(fold) }.
   function foldBeforeOdds(list, cfg) {
     const L = [];
@@ -7539,7 +7547,7 @@ function ENGINE() {
         // Only with a made hand ahead of his range (v1.8.59, MARK_CHECKED.guard): behind it the advice is main's, so the
         // part can't add a bet with a weak hand.
         const ahead = cc.guard > 0 ? rangeShare(COMBO_INDEX[hero[0] * 52 + hero[1]], W, board, current.hs) : 1;
-        if (own.n > 0 && own.rate < base && ahead >= (cc.guard > 0 ? cc.guard : 0)) {
+        if (own.n > 0 && own.n >= (cc.min > 0 ? cc.min : 0) && own.rate < base && ahead >= (cc.guard > 0 ? cc.guard : 0)) {
           for (const S of statsHU ? [stats, statsHU] : [stats]) {
             S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
           }
@@ -7552,8 +7560,8 @@ function ENGINE() {
       if (TM && TM.parts.foldBefore && o.profile === 'tada' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
         const fb = Object.assign({}, TADA_FOLD_BEFORE, typeof TM.parts.foldBefore === 'object' ? TM.parts.foldBefore : null);
         if (fb.streets.includes(street)) {
-          const own = foldBeforeOdds(o.tally && o.tally.ans, fb);
-          if (own.n > 0 && own.odds < 1) {
+          const own = foldBeforeOdds(o.tally && (fb.list === 'ansHero' && Array.isArray(o.tally.ansHero) ? o.tally.ansHero : o.tally.ans), fb);
+          if (own.n > 0 && own.n >= (fb.min > 0 ? fb.min : 0) && own.odds < 1) {
             stats.ansOdds = { street, odds: own.odds };
             if (statsHU) statsHU.ansOdds = stats.ansOdds;
             tadaUse.foldBefore = { u: Math.round(own.u * 1000) / 1000, n: own.n, fold: Math.round(own.fold * 1000) / 1000, read: Math.round(own.read * 1000) / 1000 };
@@ -9250,12 +9258,13 @@ ENGINE();
   const MAX_SHOW_WIN = 240;
   const MAX_OPEN = 240;
   const MAX_ANS = 240;
+  const MAX_ANS_HERO = 240;
   const MAX_LINE_SHOWS = 240;
   const MAX_PF2 = 240;
   // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
   const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
     pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
-    open: MAX_OPEN, ans: MAX_ANS, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
+    open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
   const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
@@ -9376,6 +9385,10 @@ ENGINE();
       // the street ('u' not acted yet, 'k' checked first, 'b' bet or raised and got raised, 'c' called before), p: the
       // read's P(fold) then, y: 0 fold / 1 call / 2 raise, t: time }. Newest MAX_ANS.
       ans: [],
+      // ans's heads-up answers to hero's bets and raises alone (v1.8.81, Tada mode T2's list), the same entries. ans keeps
+      // the newest 240 of everyone's bets, so at a table of three or more those were 10-15 of a player's (5-handed 3-7)
+      // however long the reads ran. Newest MAX_ANS_HERO.
+      ansHero: [],
       // Every shown hand after the flop with its line (v1.8.79, Tada mode F3), so a line cell's fit is a sum: { c: the two
       // cards, b: the board, a: actions by street, z: sizes, put: big blinds put in, sd: 1 at a showdown, hin: 1 hero still
       // in, pos, pfa: 1 preflop raiser, f: 1 shown after folding, tl / nl / top: scoreShow's tilt and noise
@@ -9480,7 +9493,7 @@ ENGINE();
     for (const t of list) for (const a of t.showWin || []) sw.push(a);
     sw.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.showWin = sw.slice(-MAX_SHOW_WIN);
-    for (const k of ['open', 'ans', 'lineShows', 'pf2']) {
+    for (const k of ['open', 'ans', 'ansHero', 'lineShows', 'pf2']) {
       const l = [];
       for (const t of list) for (const a of t[k] || []) l.push(a);
       l.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
@@ -11238,9 +11251,10 @@ ENGINE();
     }
 
     // Chances to open the betting and answers to bets after the flop from hands stored before v1.8.79 (tally.open,
-    // tally.ans, Tada mode F3), oldest first, each with the current read's P(bet) / P(fold) (as tagBetRecent). Needs the
-    // predictor. Meant to run once, before any hand of this version. Returns how many were added.
-    tagOpenAns(entries) {
+    // tally.ans and tally.ansHero, Tada mode F3), oldest first, each with the current read's P(bet) / P(fold) (as
+    // tagBetRecent). Needs the predictor. Meant to run once, before any hand of this version. Returns how many were added.
+    // only 'ansHero' fills tally.ansHero alone (reads tagged by v1.8.79-80, which had no such list).
+    tagOpenAns(entries, only) {
       if (!this.predictor) return 0;
       const seen = this.db.seen || {};
       const idFor = (name, t, raw) => {
@@ -11269,7 +11283,8 @@ ENGINE();
           if (n0 && !x.hero && x.act !== 'sb' && x.act !== 'bb') {
             const open = !(x.facing > 0) && (x.act === 'check' || x.act === 'bet');
             const face = x.facing > 0 && (x.act === 'fold' || x.act === 'call' || x.act === 'raise');
-            if (open || face) {
+            const k0 = e.players.filter((q) => q && !folded.has(q.name)).length;
+            if ((open || face) && !(only === 'ansHero' && (open || k0 !== 2 || !(last[x.st] && last[x.st].hero)))) {
               const id = ids[x.who] !== undefined ? ids[x.who] : (ids[x.who] = idFor(x.who, e.t || 0, e.raw));
               const r = id && this.db.players[id];
               if (r) {
@@ -11291,7 +11306,7 @@ ENGINE();
                       aggLine: ['flop', 'turn', 'river'].some((st) => S(x.who, st).some((a) => a === 'bet' || a === 'raise')), reraised: pre.some((a) => /^\dbet$/.test(a)),
                       checked: prior.length ? (prior[0] === 'check' ? true : null) : false };
                     const rd = this.predictor(T0, d)[0];
-                    PatioTracker.addAns(r.tally || (r.tally = blankTally()), rd, n0, lc, d.frac, x.facing / (e.bigBlind || 1), x.act, (e.t || 0) + i);
+                    PatioTracker.addAns(r.tally || (r.tally = blankTally()), rd, n0, lc, d.frac, x.facing / (e.bigBlind || 1), x.act, (e.t || 0) + i, only);
                   }
                   n++;
                 } catch (err) { /* optional */ }
@@ -11771,16 +11786,25 @@ ENGINE();
       if (t.open.length > MAX_OPEN) t.open.splice(0, t.open.length - MAX_OPEN);
     }
 
-    // An answer to a bet or raise after the flop (tally.ans).
-    static addAns(t, rd, street, lc, frac, bb, kind, time) {
+    // An answer to a bet or raise after the flop (tally.ans, and tally.ansHero when it answers hero heads-up). only:
+    // 'ansHero' fills that list alone (stored hands, tagOpenAns).
+    static addAns(t, rd, street, lc, frac, bb, kind, time, only) {
       const s0 = Math.max(0, rd.fold || 0) + Math.max(0, rd.call || 0) + Math.max(0, rd.raise || 0);
       if (!(s0 > 0)) return;
       const pr = lc.prior || [];
       const c = !pr.length ? 'u' : pr.some((a) => a === 'bet' || a === 'raise') ? 'b' : pr.includes('call') ? 'c' : 'k';
-      if (!t.ans) t.ans = [];
-      t.ans.push({ n: street, f: Math.round((+frac || 0) * 1000) / 1000, b: Math.round((+bb || 0) * 10) / 10, k: lc.k, h: lc.heroBet ? 1 : 0, c,
-        p: Math.round((Math.max(0, rd.fold || 0) / s0) * 10000) / 10000, y: kind === 'fold' ? 0 : kind === 'call' ? 1 : 2, t: time || 0 });
-      if (t.ans.length > MAX_ANS) t.ans.splice(0, t.ans.length - MAX_ANS);
+      const e = { n: street, f: Math.round((+frac || 0) * 1000) / 1000, b: Math.round((+bb || 0) * 10) / 10, k: lc.k, h: lc.heroBet ? 1 : 0, c,
+        p: Math.round((Math.max(0, rd.fold || 0) / s0) * 10000) / 10000, y: kind === 'fold' ? 0 : kind === 'call' ? 1 : 2, t: time || 0 };
+      if (only !== 'ansHero') {
+        if (!t.ans) t.ans = [];
+        t.ans.push(e);
+        if (t.ans.length > MAX_ANS) t.ans.splice(0, t.ans.length - MAX_ANS);
+      }
+      if (e.h === 1 && e.k === 2) {
+        if (!t.ansHero) t.ansHero = [];
+        t.ansHero.push(Object.assign({}, e));
+        if (t.ansHero.length > MAX_ANS_HERO) t.ansHero.splice(0, t.ansHero.length - MAX_ANS_HERO);
+      }
     }
 
     // A shown hand after the flop with its line (tally.lineShows), from the show the tracker keeps.
@@ -13951,7 +13975,7 @@ function slim(r) {
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged && d.swTagged && d.oaTagged && d.p2Tagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged && d.swTagged && d.oaTagged && d.p2Tagged && d.ahTagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -13971,7 +13995,8 @@ function slim(r) {
       if (!d.tnTagged) { tracker.tagTnAns(hands); d.tnTagged = 1; }
       if (!d.acTagged) { tracker.tagAcRiv(hands); d.acTagged = 1; }
       if (!d.swTagged) { tracker.tagShowWin(hands); d.swTagged = 1; }
-      if (!d.oaTagged) { tracker.tagOpenAns(hands); tracker.tagLineShows(); d.oaTagged = 1; }
+      if (!d.oaTagged) { tracker.tagOpenAns(hands); tracker.tagLineShows(); d.oaTagged = 1; d.ahTagged = 1; }
+      if (!d.ahTagged) { tracker.tagOpenAns(hands, 'ansHero'); d.ahTagged = 1; }
       if (!d.p2Tagged) { tracker.tagPfRecent(hands, 'pf2'); d.p2Tagged = 1; }
       saveDb(true);
     });

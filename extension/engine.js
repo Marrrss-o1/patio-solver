@@ -1981,7 +1981,7 @@
   // they are for the account tagged Tada alone: nobody else's advice changes. { checkedTo: false, foldBefore: false } is
   // v1.8.79's (no part).
   //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, on; input.tadaMode: { checkedTo: false } turns it
-  //   off, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
+  //   off, an object sets `k`, `guard` and `min`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
   //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
   //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
   // T2, cell 1 (`foldBefore`, on for the flop: { streets: [3] }; input.tadaMode { foldBefore: false } turns it off,
@@ -2042,8 +2042,16 @@
   }
   const TADA_MODE = { parts: { checkedTo: true, foldBefore: { streets: [3] }, huPre: false, lines: false } };
   const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
-  const TADA_CHECKED = { k: 10, guard: 0.5 };
-  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4] };
+  // `min` (both parts, 0: off): the part acts only once his own list holds that many answers (T1: chances on this street;
+  // T2: answers on TADA_FOLD_BEFORE.streets). A candidate, not yet tested: against a regular without the habit (v19r's f5
+  // tagged as Tada) every decision the parts moved came from a list of 6-19 answers, where a one-way part applies whenever
+  // the list's noise points its way (guard -4.7 ± 1.7 bb/100); on the Tada bot, whose lists held 40+, they won (+16.4 ± 3.0
+  // same reads).
+  const TADA_CHECKED = { k: 10, guard: 0.5, min: 0 };
+  // `list` (T2): 'ans' reads his answers from tally.ans, which keeps everyone's bets (at a table of three or more only 10-15
+  // of his answers to hero heads-up stay in it, 5-handed 3-7); 'ansHero' from tally.ansHero (v1.8.81), the same answers
+  // kept apart, newest 240 (a candidate with `min`, not yet tested).
+  const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4], min: 0, list: 'ans' };
   // T2's offset: { u (<= 0), odds exp(u), n answers, fold their fold share, read the read's mean P(fold) }.
   function foldBeforeOdds(list, cfg) {
     const L = [];
@@ -7523,7 +7531,7 @@
         // Only with a made hand ahead of his range (v1.8.59, MARK_CHECKED.guard): behind it the advice is main's, so the
         // part can't add a bet with a weak hand.
         const ahead = cc.guard > 0 ? rangeShare(COMBO_INDEX[hero[0] * 52 + hero[1]], W, board, current.hs) : 1;
-        if (own.n > 0 && own.rate < base && ahead >= (cc.guard > 0 ? cc.guard : 0)) {
+        if (own.n > 0 && own.n >= (cc.min > 0 ? cc.min : 0) && own.rate < base && ahead >= (cc.guard > 0 ? cc.guard : 0)) {
           for (const S of statsHU ? [stats, statsHU] : [stats]) {
             S.byStreet = Object.assign({}, S.byStreet, { [street]: Object.assign({}, S.byStreet && S.byStreet[street], { betFreq: own.rate }) });
           }
@@ -7536,8 +7544,8 @@
       if (TM && TM.parts.foldBefore && o.profile === 'tada' && pending && street >= 3 && !(toCall > 0) && input.opponents.length === 1) {
         const fb = Object.assign({}, TADA_FOLD_BEFORE, typeof TM.parts.foldBefore === 'object' ? TM.parts.foldBefore : null);
         if (fb.streets.includes(street)) {
-          const own = foldBeforeOdds(o.tally && o.tally.ans, fb);
-          if (own.n > 0 && own.odds < 1) {
+          const own = foldBeforeOdds(o.tally && (fb.list === 'ansHero' && Array.isArray(o.tally.ansHero) ? o.tally.ansHero : o.tally.ans), fb);
+          if (own.n > 0 && own.n >= (fb.min > 0 ? fb.min : 0) && own.odds < 1) {
             stats.ansOdds = { street, odds: own.odds };
             if (statsHU) statsHU.ansOdds = stats.ansOdds;
             tadaUse.foldBefore = { u: Math.round(own.u * 1000) / 1000, n: own.n, fold: Math.round(own.fold * 1000) / 1000, read: Math.round(own.read * 1000) / 1000 };
