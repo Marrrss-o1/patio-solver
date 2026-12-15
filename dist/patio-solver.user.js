@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.79
+// @version      1.8.80
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1988,16 +1988,22 @@ function ENGINE() {
   }
   // Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, the opponent the tracker
   // tags as Tada (input.opponents[i].profile 'tada': his read group carries the panel's Tada tag). Each part is its own
-  // switch in `parts`, built only from his own hands and on only once his logged hands and the simulator back it; with
-  // every part off (as now) Tada mode changes no advice. input.tadaMode: false ignores the tag; an object replaces parts'
-  // switches. The result's tadaMode (present only when the tag is on) says which parts shaped the advice (`used`).
-  //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, off; input.tadaMode: { checkedTo: true } turns it
-  //   on, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
+  // switch in `parts`, built only from his own hands; with every part off Tada mode changes no advice. input.tadaMode:
+  // false ignores the tag; an object replaces parts' switches. The result's tadaMode (present only when the tag is on)
+  // says which parts shaped the advice (`used`).
+  // On since v1.8.80 (Marwin, 15 Dec, for the rematch: "Yes just for tada"): T1 and T2 on the flop, the version the
+  // simulator tested (no own-list gate). They won on the Tada bot (same reads +16.4 ± 3.0 bb/100, classic +23.6 ± 7.3, his
+  // 40 changed picks replayed +146bb) and lost on the guard (a regular without the habit tagged as Tada, -4.7 ± 1.7), so
+  // they are for the account tagged Tada alone: nobody else's advice changes. { checkedTo: false, foldBefore: false } is
+  // v1.8.79's (no part).
+  //   T1, his bets when hero checks to him (TADA_MODE.parts.checkedTo, on; input.tadaMode: { checkedTo: false } turns it
+  //   off, an object sets `k` and `guard`): Mark mode part 2's code for Tada, on flop, turn and river, from his own
   //   tally.chkTo with TADA_CHECKED.k chances at the read's rate behind it, only when lower than the read's and only with
   //   hero's made hand beating TADA_CHECKED.guard of his range (value only; behind it main's advice bit for bit).
-  // T2, cell 1 (`foldBefore`, off: input.tadaMode { foldBefore: true } turns it on, an object replaces
-  //   TADA_FOLD_BEFORE's fields): hero first to act against him alone on the flop or turn with nothing to call, so hero's
-  //   bet meets him before he has acted on the street. His fold there is the read's, moved in log-odds by an offset u from
+  // T2, cell 1 (`foldBefore`, on for the flop: { streets: [3] }; input.tadaMode { foldBefore: false } turns it off,
+  //   true is the flop and the turn, an object replaces TADA_FOLD_BEFORE's fields): hero first to act against him alone on
+  //   the flop or turn with nothing to call, so hero's bet meets him before he has acted on the street. His fold there is
+  //   the read's, moved in log-odds by an offset u from
   //   his own such answers (tally.ans: cell 'u', hero the bettor, heads-up, these streets), each against the read's P(fold)
   //   when he gave it, normal prior sd TADA_FOLD_BEFORE.sd, and only down (u <= 0): it removes bets that work by folds
   //   and prices value bets on the calls he gives; it never adds a bet that needs a fold. The river is recorded, not used.
@@ -2050,7 +2056,7 @@ function ENGINE() {
     const u = tiltArgmax((u) => f(u) - cfg.k * u * u, cfg.min, cfg.max);
     return { tilt: Math.round(u * 1000) / 1000, n: obs.length, gain: Math.round((f(u) - f(0)) * 1000) / 1000 };
   }
-  const TADA_MODE = { parts: { checkedTo: false, foldBefore: false, huPre: false, lines: false } };
+  const TADA_MODE = { parts: { checkedTo: true, foldBefore: { streets: [3] }, huPre: false, lines: false } };
   const TADA_HU_PRE = { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 };
   const TADA_CHECKED = { k: 10, guard: 0.5 };
   const TADA_FOLD_BEFORE = { sd: 0.5, streets: [3, 4] };
@@ -12694,7 +12700,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.79";
+var PATIO_VERSION = "1.8.80";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
