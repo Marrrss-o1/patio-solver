@@ -1578,7 +1578,13 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   -31.5 ± 13.1 over 3,000 deals). See blueprint/README.md.
 - Safety and legality (audit round 2): the private-table gate fails closed (a missing `tableType` counts as not
   private); the tracker takes the big blind from `admin:game:new_hand_started` (settingsBB), so a short-posted big
-  blind doesn't shrink it; solver bets are at least the big blind. `test/fuzz.js` property tests: random spots give
+  blind doesn't shrink it; solver bets are at least the big blind. Since v1.8.78 a settings event counts only for the
+  next hand and only within 10 minutes (`SETTINGS_MS`; it comes a median 7 ms before `set_blinds`, 99% within 1.5 s),
+  and a full big-blind post is the big blind: 15 Dec #0 read the night before's $1.50/$3 (an announced hand nobody
+  played, 13 hours earlier) over the 1/2 posted, the only such hand of 4,156 in the logs (its log said 3 where 2 was
+  posted). Import's rebuild (`rebuildReads`) replays every stored hand in one tracker, so before this it gave 9 more
+  hands, each the first of a session, the previous session's big blind (10 Dec 20:50: 6 for 2); now it matches the
+  logs on every hand. `test/fuzz.js` property tests: random spots give
   legal advice with EVs inside what can be won or lost and a solver's check EV >= 0; random socket hands through the
   tracker report the table's pot, price, stacks and seats.
 - Solver EVs: when the root EVs are read, hero plays its best action at every decision below the root (average
