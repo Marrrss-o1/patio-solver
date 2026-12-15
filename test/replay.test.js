@@ -3959,6 +3959,124 @@ test('Mark mode: with every part off, the advice is identical with and without t
   assert.deepStrictEqual(t.hand.advice[0].reads.map((r) => r.profile), ['mark', undefined]);
 });
 
+// ---------------------------------------------------------------------------
+// Tada mode (v1.8.79): Mark mode's frame for Tada; no parts yet, so it changes no advice
+// ---------------------------------------------------------------------------
+test('Tada mode: the first-start pick tags the group with Tada\'s names; a group that used more of Mark\'s names stays Mark\'s', () => {
+  const t = new T({ players: {} });
+  const events = [];
+  t.on((type, p) => { if (type === 'tadaMode') events.push(p); });
+  for (let i = 0; i < 3; i++) feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  for (let i = 0; i < 4; i++) feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  // 'Tad' is not a seed name (Jelonte's account sat as 'Tad' on 31 Oct): a bigger group that used only it is not picked.
+  for (let i = 0; i < 5; i++) feedAll(t, asPlayer(sdHand, 'J1', 'Tad'));
+  assert.strictEqual(t.tadaInfo(), null, 'under 100 hands: no pick at the new hands');
+  // One of Tada's accounts once sat as 'primechoo' (Mark's name): it has used more of Tada's names, so it stays Tada's.
+  t.db.seen = t.db.seen || {};
+  t.db.seen.T1 = Object.assign(t.db.seen.T1 || { met: {}, first: 1, last: 1 }, { names: { PrimeTada: 1, Tada: 2, primechoo: 3 } });
+  assert.ok(t.namesOf('T1').includes('primechoo'));
+  const mk = t.seedMark({ minHands: 2 });
+  assert.ok(mk && mk.ids.includes('M1') && !mk.ids.includes('T1'), 'Mark mode on Mark\'s group');
+  const info = t.seedTada({ minHands: 2 });
+  assert.ok(info && info.ids.includes('T1'), 'tagged');
+  assert.strictEqual(info.by, 'auto');
+  assert.strictEqual(info.profile, 'tada');
+  assert.strictEqual(events.length, 1);
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  assert.strictEqual(t.profileOf('M1'), 'mark');
+  // Decided once, off and on as Mark mode.
+  assert.ok(t.setTadaOn(false));
+  assert.strictEqual(t.profileOf('T1'), null, 'off');
+  assert.strictEqual(t.profileOf('M1'), 'mark', 'Mark mode is its own switch');
+  assert.strictEqual(t.seedTada({ minHands: 1 }), null);
+  assert.ok(t.setTadaOn(true));
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  assert.ok(T.readsFile(t.db).reads.profiles.tada.ids.T1);
+  // The Mark pick never takes a group already tagged as Tada, and the reverse.
+  const t2 = new T({ players: {} });
+  for (let i = 0; i < 3; i++) feedAll(t2, asPlayer(sdHand, 'T1', 'Primechoo'));
+  assert.ok(t2.setTada('T1').ok);
+  assert.strictEqual(t2.seedMark({ minHands: 2 }), null);
+  assert.strictEqual(t2.profileOf('T1'), 'tada');
+});
+
+test('Tada mode: links and splits carry the tag; tagging a player by hand moves them out of Mark mode', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  feedAll(t, asPlayer(sdHand, 'T2', 'Tad'));
+  feedAll(t, asPlayer(sdHand, 'M1', 'Primechoo'));
+  assert.ok(t.setTada('T1').ok);
+  assert.ok(t.setMark('M1').ok);
+  assert.ok(t.link('T2', 'T1').ok);
+  assert.strictEqual(t.profileOf('T2'), 'tada');
+  assert.ok(t.unlink('T2'));
+  assert.strictEqual(t.profileOf('T2'), null);
+  assert.strictEqual(t.profileOf('T1'), 'tada');
+  // "This is Tada" on Mark's account: the group is Tada's now, and Mark mode has nobody.
+  assert.ok(t.setTada('M1').ok);
+  assert.strictEqual(t.profileOf('M1'), 'tada');
+  assert.strictEqual(t.profileOf('T1'), null, 'the tag moved');
+  assert.strictEqual(t.markInfo(), null);
+  assert.ok(/That's you/.test(t.setTada('H').error), "hero's own account");
+  assert.ok(!t.setProfile('nobody', 'T1').ok);
+});
+
+test('Tada mode: the solver input, the result and the hand log name Tada\'s profile; with no parts the advice is identical', () => {
+  const t = new T({ players: {} });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  t.setTada('T1');
+  let input = null;
+  t.on((type, p) => { if (type === 'turn' && p.isHero && !input) input = t.solverInput('typical').input; });
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  assert.strictEqual(input.opponents[0].profile, 'tada');
+  const last = t.db.history[t.db.history.length - 1].players.find((x) => !x.hero);
+  assert.strictEqual(last.tadaMode, true);
+  assert.strictEqual(last.markMode, undefined);
+  t.setTadaOn(false);
+  input = null;
+  feedAll(t, asPlayer(sdHand, 'T1', 'PrimeTada'));
+  assert.strictEqual(input.opponents[0].profile, undefined);
+  // The engine: every TADA_MODE part is off by default, so the advice is the same with the tag on, off or ignored.
+  assert.deepStrictEqual(E.TADA_MODE.parts, { checkedTo: false, foldBefore: false, huPre: false, lines: false });
+  const spots = [
+    { hero: ['Kh', 'Jd'], board: ['4c', 'As', 'Ah', '6c', 'Ad'], pot: 98, toCall: 0, actions: { pre: 'call', flop: 'check', turn: 'call', river: 'check' } },
+    { hero: ['Ah', 'Td'], board: ['Ks', 'Tc', '7d'], pot: 30, toCall: 10, actions: { pre: 'call', flop: 'bet' } },
+    { hero: ['Qh', 'Jh'], board: [], pot: 3, toCall: 1, actions: { pre: 'pending' } },
+  ];
+  for (const sp of spots) {
+    const base = (profile, extra) => E.analyzeSync(Object.assign({
+      hero: sp.hero.map(E.parseCard), board: sp.board.map(E.parseCard), pot: sp.pot, toCall: sp.toCall, stack: 300, bigBlind: 2, inPosition: true,
+      heroActions: { pre: 'raise', flop: sp.board.length ? 'bet' : undefined }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late',
+      opponents: [{ name: 'T', tally: {}, actions: sp.actions, sizes: {}, position: 'blinds', bet: 0, stack: 300, profile }],
+      iterations: 1500, riverIterations: 150, preflopIterations: 150, mix: false, seed: 3,
+    }, extra || {}));
+    const a = base(undefined), b = base('tada'), off = base('tada', { tadaMode: false });
+    assert.deepStrictEqual(b.ranked.map((x) => [x.kind, x.amount, x.ev]), a.ranked.map((x) => [x.kind, x.amount, x.ev]), `spot ${sp.board.length}`);
+    assert.ok(!('tadaMode' in a), 'no tag: no tadaMode key at all');
+    assert.deepStrictEqual(b.tadaMode, { parts: [] });
+    assert.strictEqual(b.markMode, null);
+    assert.strictEqual(b.opponents[0].profile, 'tada');
+    assert.ok(!('tadaMode' in off));
+    assert.strictEqual(off.opponents[0].profile, undefined);
+  }
+  // The hand log's advice records Tada mode, through both panels' slim.
+  const fs = require('fs'), vm = require('vm');
+  const r = E.analyzeSync({ hero: ['Ah', 'Kd'].map(E.parseCard), board: ['Kc', '8h', '3s'].map(E.parseCard), pot: 36, toCall: 0, stack: 300, bigBlind: 2,
+    opponents: [{ name: 'T', tally: {}, actions: { pre: 'call', flop: '' }, profile: 'tada' }, { name: 'J', tally: {}, actions: { pre: 'call', flop: '' } }], iterations: 1500, mix: false, seed: 4 });
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8');
+  const i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  for (const sl of [(x) => x, extSlim, usSlim]) {
+    const t2 = new T({ players: {} });
+    t2.hand = { board: [], finished: false };
+    t2.noteAdvice('Check', 0, sl(r));
+    assert.deepStrictEqual(t2.hand.advice[0].tadaMode, { on: true, parts: [] });
+    assert.strictEqual(t2.hand.advice[0].markMode, undefined);
+    assert.deepStrictEqual(t2.hand.advice[0].reads.map((x) => x.profile), ['tada', undefined]);
+  }
+});
+
 test('Mark mode part 1 (riverAnswer): hero\'s heads-up river bets into Mark meet his read without the made-hand floor, never adding a bluff', () => {
   // The riverMadeCall test's spot: a player who check-called the flop and the turn and checks the river to hero.
   const spot = (hero, profile, extra) => riverSpot(hero, Object.assign({ toCall: 0, pot: 200, seed: 5, heroPotTilt: false, inPosition: true,
@@ -4206,6 +4324,132 @@ test('tnAns: the tracker keeps each player\'s first answers to hero\'s heads-up 
   const t3 = new T(db);
   t3.link('a', 'b');
   assert.deepStrictEqual(t3.readTally('a').tnAns.map((x) => x.t), [1, 3, 5]);
+});
+
+test('showWin (Tada mode F2): the tracker keeps each player\'s pots won without a showdown and whether they showed, the same from stored hands', () => {
+  // Random two- and three-handed hands; a lone winner shows half the time, every other hand after the payout (a late show).
+  const r = F.rng32(20261215);
+  const live = new T({ players: {} });
+  const folder = { fold: 0.3, call: 0.8, check: 0.5 };
+  const all = [], kept = new Set();
+  for (let h = 0; h < 1200; h++) {
+    const hand = F.randomHand(r, { players: h % 3 ? 2 : 3, reveal: true, styles: { A1: folder, A2: folder, H: folder } });
+    let msgs = hand.msgs;
+    if (h % 2) {
+      const end = msgs.findIndex((m) => m.ev === 'game:game_ended');
+      const shows = msgs.filter((m, i) => i < end && m.ev === 'game:update_card_data' && m.data && m.data.flipCard);
+      msgs = msgs.filter((m) => !shows.includes(m)).concat(shows);
+    }
+    for (const m of msgs) live.handle(m.ev, m.data, m.snap);
+    for (const e of live.db.history || []) if (!kept.has(e)) { kept.add(e); all.push(e); }
+  }
+  const want = {};
+  for (const e of all) {
+    if (!e.net) continue;
+    const out = new Set(e.log.filter((x) => x.act === 'fold').map((x) => x.who));
+    const left = e.players.filter((q) => !out.has(q.name));
+    if (left.length === 1 && !left[0].hero && e.net[left[0].name] > 0) (want[left[0].name] || (want[left[0].name] = [])).push([left[0].shown.length === 2 ? 1 : 0, e.board.length]);
+  }
+  const row = (a) => [a.y, a.n];
+  const got = {};
+  for (const rec of Object.values(live.db.players)) if ((rec.tally.showWin || []).length) got[rec.name] = rec.tally.showWin.map(row);
+  const total = Object.values(want).reduce((a, l) => a + l.length, 0);
+  assert.ok(total >= 100, 'enough pots: ' + total);
+  for (const y of [0, 1]) for (const n of [0, 3, 4, 5]) assert.ok(Object.values(want).some((l) => l.some((a) => a[0] === y && a[1] === n)), 'pots ' + y + ' ' + n);
+  assert.deepStrictEqual(got, want);
+  // Stored hands give the same lists (tagShowWin), for reads saved before this version; the panels run it once (db.swTagged).
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rec of Object.values(t2.db.players)) rec.tally.showWin = [];
+  assert.strictEqual(t2.tagShowWin(all), total);
+  for (const [id, rec] of Object.entries(live.db.players)) assert.deepStrictEqual(t2.db.players[id].tally.showWin.map(row), (rec.tally.showWin || []).map(row), rec.name);
+  // Out of decay, part of a blank tally, capped, and merged over linked ids in time order.
+  assert.deepStrictEqual(T.blankTally().showWin, []);
+  assert.deepStrictEqual(T.upgradeTally({ bet: 1 }).showWin, []);
+  const cap = {};
+  for (let i = 0; i < 250; i++) T.addShowWin(cap, i % 3 === 0, 3 + (i % 3), i + 1);
+  assert.strictEqual(cap.showWin.length, 240);
+  assert.deepStrictEqual(cap.showWin[0], { y: 0, n: 4, t: 11 });
+  const tl = T.blankTally();
+  const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { showWin: [{ y: 1, n: 3, t: 1 }, { y: 0, n: 5, t: 5 }] }) },
+    b: { name: 'X2', tally: Object.assign({}, tl, { showWin: [{ y: 1, n: 4, t: 3 }] }) } } };
+  const t3 = new T(db);
+  t3.link('a', 'b');
+  assert.deepStrictEqual(t3.readTally('a').showWin.map((x) => x.t), [1, 3, 5]);
+  // (Out of decay: the live lists above match the hand log's whole numbers after 1,200 hands of decay.)
+  // The engine's rate (SHOW_WIN): pots won after the flop only, on at 0.8+ over 20+.
+  assert.deepStrictEqual(E.SHOW_WIN, { min: 20, rate: 0.8, from: 3 });
+  const sw = (k, y, extra) => Array.from({ length: k }, (_, i) => ({ y: i < y ? 1 : 0, n: 3 + (i % 3), t: i })).concat(extra || []);
+  assert.deepStrictEqual(E.showWinRate(undefined), { n: 0, shown: 0, rate: null, on: false });
+  assert.deepStrictEqual(E.showWinRate(sw(20, 16, [{ y: 0, n: 0, t: 99 }])), { n: 20, shown: 16, rate: 0.8, on: true });
+  assert.strictEqual(E.showWinRate(sw(19, 19)).on, false);
+  assert.strictEqual(E.showWinRate(sw(40, 31)).on, false);
+  assert.strictEqual(E.showWinRate(sw(40, 31), { rate: 0.75 }).on, true);
+});
+
+test('open, ans and lineShows (Tada mode F3): every betting chance, answer and shown line after the flop, the same from stored hands', () => {
+  const r = F.rng32(20261216);
+  const live = new T({ players: {} });
+  live.predictor = E.makePredictor(() => 'typical', () => live.poolTally());
+  live.scorer = (show, tally) => E.scoreShow(show, tally, 'typical', live.poolTally());
+  const all = [], kept = new Set();
+  for (let h = 0; h < 500; h++) {
+    const hand = F.randomHand(r, { players: 2 + (h % 3), reveal: true });
+    for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap);
+    for (const e of live.db.history || []) if (!kept.has(e)) { kept.add(e); all.push(e); }
+  }
+  // Every non-hero action after the flop is one chance or one answer; counted from the hand log on its own.
+  const want = { open: {}, ans: {} };
+  for (const e of all) for (const x of e.log) {
+    if (x.hero || !['flop', 'turn', 'river'].includes(x.st)) continue;
+    if (!(x.facing > 0) && (x.act === 'check' || x.act === 'bet')) want.open[x.who] = (want.open[x.who] || 0) + 1;
+    if (x.facing > 0 && ['fold', 'call', 'raise'].includes(x.act)) want.ans[x.who] = (want.ans[x.who] || 0) + 1;
+  }
+  const rec = Object.values(live.db.players).filter((q) => q.name !== 'Hero');
+  for (const k of ['open', 'ans']) {
+    const got = {};
+    for (const q of rec) if ((q.tally[k] || []).length) got[q.name] = q.tally[k].length;
+    // (Every list here is under its cap: 240.)
+    assert.deepStrictEqual(got, Object.fromEntries(Object.entries(want[k]).map(([n, c]) => [n, Math.min(240, c)])), k);
+  }
+  const O = rec.flatMap((q) => q.tally.open), A = rec.flatMap((q) => q.tally.ans);
+  for (const s0 of ['f', 'k']) for (const pv of ['s', 'h', 'o', '-']) assert.ok(O.some((x) => x.s === s0 && x.pv === pv), 'open ' + s0 + pv);
+  for (const c of ['u', 'k', 'b', 'c']) for (const y of [0, 1, 2]) assert.ok(A.some((x) => x.c === c && x.y === y) || (c === 'b' && y === 2) || (c === 'c' && y === 2), 'ans ' + c + y);
+  for (const x of O) assert.ok(x.p > 0 && x.p < 1 && [3, 4, 5].includes(x.n) && x.k >= 2 && x.t > 0, JSON.stringify(x));
+  for (const x of A) assert.ok(x.p > 0 && x.p < 1 && x.f > 0 && x.b > 0 && x.k >= 2, JSON.stringify(x));
+  // The heads-up slice after hero's check is chkTo, entry for entry.
+  for (const q of rec) assert.deepStrictEqual(q.tally.open.filter((x) => x.k === 2 && x.h && x.s === 'k').map((x) => [x.n, x.y]), q.tally.chkTo.slice(-240).map((x) => [x.n, x.y]).slice(-q.tally.open.filter((x) => x.k === 2 && x.h && x.s === 'k').length), q.name);
+  // Stored hands give the same entries but the read's probability, which is the current read's there.
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  t2.predictor = E.makePredictor(() => 'typical', () => t2.poolTally());
+  for (const q of Object.values(t2.db.players)) { q.tally.open = []; q.tally.ans = []; }
+  const nP = Object.values(want.open).reduce((a, c) => a + c, 0) + Object.values(want.ans).reduce((a, c) => a + c, 0);
+  assert.strictEqual(t2.tagOpenAns(all), nP);
+  const noP = (x) => Object.assign({}, x, { p: undefined, t: undefined });
+  for (const [id, q] of Object.entries(live.db.players)) for (const k of ['open', 'ans']) {
+    assert.deepStrictEqual(t2.db.players[id].tally[k].map(noP), (q.tally[k] || []).map(noP), q.name + ' ' + k);
+  }
+  assert.strictEqual(new T({ players: {} }).tagOpenAns(all), 0, 'no predictor, nothing');
+  // Shown lines: one for every show after the flop, with the scorer's fit when it scored one.
+  for (const q of rec) {
+    const sh = q.tally.shows.filter((x) => x.board.length >= 3);
+    const ls = q.tally.lineShows.slice(-sh.length);
+    assert.deepStrictEqual(ls.map((x) => [x.c, x.b, x.f]), sh.map((x) => [x.cards.join(''), x.board.join(''), x.folded ? 1 : 0]), q.name);
+    for (let i = 0; i < sh.length; i++) if (sh[i].fit) assert.deepStrictEqual([ls[i].tl, ls[i].nl, ls[i].top], [sh[i].fit.tl, sh[i].fit.nl, sh[i].fit.top]);
+  }
+  assert.ok(rec.some((q) => q.tally.lineShows.some((x) => x.tl && x.sd === 1)), 'scored showdowns');
+  // Reads saved before: the kept shows start the list.
+  const t3 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const q of Object.values(t3.db.players)) q.tally.lineShows = [];
+  const nS = Object.values(live.db.players).reduce((a, q) => a + q.tally.shows.filter((x) => x.board.length >= 3).length, 0);
+  assert.strictEqual(t3.tagLineShows(), nS);
+  assert.strictEqual(t3.tagLineShows(), 0, 'only once');
+  // Out of decay, part of a blank tally, merged over linked ids in time order.
+  for (const k of ['open', 'ans', 'lineShows']) { assert.deepStrictEqual(T.blankTally()[k], []); assert.deepStrictEqual(T.upgradeTally({ bet: 1 })[k], []); }
+  const tl = T.blankTally();
+  const db = { players: { a: { name: 'X', tally: Object.assign({}, tl, { ans: [{ n: 3, y: 0, t: 1 }, { n: 4, y: 1, t: 5 }] }) }, b: { name: 'X2', tally: Object.assign({}, tl, { ans: [{ n: 5, y: 2, t: 3 }] }) } } };
+  const t4 = new T(db);
+  t4.link('a', 'b');
+  assert.deepStrictEqual(t4.readTally('a').ans.map((x) => x.t), [1, 3, 5]);
 });
 
 test('acRiv: the tracker keeps each player\'s river leads and stabs after only calling hero\'s turn bet, the same from stored hands', () => {
@@ -4689,6 +4933,225 @@ test('Mark mode part 2 (checkedTo): hero first to act against Mark alone meets h
   t.hand = { board: [], finished: false };
   t.noteAdvice('Bet', 60, never);
   assert.deepStrictEqual(t.hand.advice[0].markMode, { on: true, parts: ['checkedTo'], used: { checkedTo: u } });
+});
+
+test('Tada mode T1 (checkedTo): Mark mode part 2\'s rule for Tada, off by default, from his own chances after hero\'s check', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  const L = (n, st, y) => Array.from({ length: n }, (_, i) => ({ n: st, y, t: i + 1 }));
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const spot = (hero, list, profile, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s'), pot: 40, toCall: 0, stack: 280, bigBlind: 2, inPosition: false,
+    heroActions: { pre: 'raise', flop: 'bet' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'blinds', mix: false, seed: 7, iterations: 4000,
+    markMode: { checkedTo: false, riverBets: false },
+    opponents: [Object.assign({ name: 'T', tally: Object.assign({}, T2, { chkTo: list }), actions: { pre: 'call', flop: 'call', turn: '' }, sizes: {}, position: 'late', committed: 20, stack: 280, profile }, opp)] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const ON = { tadaMode: { checkedTo: true } };
+  assert.strictEqual(E.TADA_MODE.parts.checkedTo, false);
+  assert.deepStrictEqual(E.TADA_CHECKED, { k: 10, guard: 0.5 });
+  // Off by default: his list changes nothing.
+  const off = spot('Ks Kd', L(40, 4, 0), 'tada');
+  assert.deepStrictEqual(evs(off), evs(spot('Ks Kd', [], 'tada')));
+  assert.deepStrictEqual(off.tadaMode, { parts: [] });
+  // On: the same advice as Mark mode's part 2 on the same spot and list, with Tada mode's own `used`.
+  const on = spot('Ks Kd', L(40, 4, 0), 'tada', ON);
+  const mk = spot('Ks Kd', L(40, 4, 0), 'mark', { markMode: { checkedTo: true, riverBets: false } });
+  assert.deepStrictEqual(evs(on), evs(mk));
+  assert.strictEqual(on.best.kind, 'bet');
+  assert.strictEqual(off.best.kind, 'check');
+  assert.deepStrictEqual(on.tadaMode, { parts: ['checkedTo'], used: { checkedTo: mk.markMode.used.checkedTo } });
+  assert.strictEqual(on.markMode, null);
+  // k and guard from the input: k 3 moves the rate further from the read.
+  const k3 = spot('Ks Kd', L(40, 4, 0), 'tada', { tadaMode: { checkedTo: { k: 3 } } });
+  assert.ok(k3.tadaMode.used.checkedTo.rate < on.tadaMode.used.checkedTo.rate, JSON.stringify([k3.tadaMode.used, on.tadaMode.used]));
+  // Value only: behind his range the advice is main's bit for bit, and one way only (a player who bets more keeps the read).
+  for (const hand of ['7s 6s', 'Qd Jc']) assert.deepStrictEqual(evs(spot(hand, L(40, 4, 0), 'tada', ON)), evs(spot(hand, L(40, 4, 0), 'tada')), hand);
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 1), 'tada', ON)), evs(off));
+  // Flop and river too; not for an untagged player, with Tada mode ignored, or in position.
+  const flop = (extra) => spot('Ks Kd', L(40, 3, 0), 'tada', Object.assign({ board: C2('Kh 8d 3c'), heroActions: { pre: 'raise' } }, extra), { actions: { pre: 'call', flop: '' } });
+  assert.ok(flop(ON).tadaMode.used && flop(ON).tadaMode.used.checkedTo.n === 40);
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), undefined, ON)), evs(spot('Ks Kd', [], undefined)));
+  assert.deepStrictEqual(evs(spot('Ks Kd', L(40, 4, 0), 'tada', Object.assign({ tadaMode: false }, {}))), evs(spot('Ks Kd', [], undefined)));
+  const ip = (extra) => spot('Ks Kd', L(40, 4, 0), 'tada', Object.assign({ inPosition: true }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check' } });
+  assert.deepStrictEqual(evs(ip(ON)), evs(ip()));
+  // The hand log keeps it.
+  const t = new T({ players: {} });
+  t.hand = { board: [], finished: false };
+  t.noteAdvice('Bet', 60, on);
+  assert.deepStrictEqual(t.hand.advice[0].tadaMode, { on: true, parts: ['checkedTo'], used: { checkedTo: on.tadaMode.used.checkedTo } });
+});
+
+test('Tada mode T2 cell 1 (foldBefore): his fold to hero\'s bet before he has acted, flop and turn, from his own answers, down only', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  // His answers: cell 'u' (not acted), hero the bettor, heads-up, on street n, at the read's P(fold) p; y 0 fold / 1 call.
+  const A = (cnt, n, y, extra) => Array.from({ length: cnt }, (_, i) => Object.assign({ n, f: 0.5, b: 6, k: 2, h: 1, c: 'u', p: 0.4, y, t: i + 1 }, extra));
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const spot = (hero, list, profile, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c'), pot: 20, toCall: 0, stack: 290, bigBlind: 2, inPosition: false,
+    heroActions: { pre: 'raise' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'blinds', mix: false, seed: 7, iterations: 4000,
+    markMode: { checkedTo: false, riverBets: false },
+    opponents: [Object.assign({ name: 'T', tally: Object.assign({}, T2, { ans: list }), actions: { pre: 'call', flop: '' }, sizes: {}, position: 'late', committed: 10, stack: 290, profile }, opp)] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const folds = (r) => r.scenarios.filter((x) => x.kind === 'bet').map((x) => x.foldPct);
+  const ON = { tadaMode: { foldBefore: true } };
+  assert.deepStrictEqual(E.TADA_FOLD_BEFORE, { sd: 0.5, streets: [3, 4] });
+  // The offset: calls at a read of 0.4 pull it down, folds can't push it up, other cells and multiway answers don't count.
+  const o1 = E.foldBeforeOdds(A(30, 3, 1), E.TADA_FOLD_BEFORE);
+  assert.ok(o1.u < -0.5 && o1.n === 30 && o1.fold === 0 && Math.abs(o1.read - 0.4) < 1e-9, JSON.stringify(o1));
+  const o0 = E.foldBeforeOdds(A(30, 3, 0), E.TADA_FOLD_BEFORE);
+  assert.ok(o0.u === 0 && o0.odds === 1 && o0.n === 30 && o0.fold === 1 && Math.abs(o0.read - 0.4) < 1e-9, JSON.stringify(o0));
+  assert.strictEqual(E.foldBeforeOdds(A(10, 3, 1, { c: 'k' }).concat(A(10, 3, 1, { k: 3 }), A(10, 3, 1, { h: 0 }), A(10, 5, 1)), E.TADA_FOLD_BEFORE).n, 0);
+  assert.ok(E.foldBeforeOdds(A(30, 3, 1), { sd: 0.2, streets: [3, 4] }).u > o1.u);
+  // Off by default: his list changes nothing.
+  const off = spot('Ks Qd', A(30, 3, 1), 'tada');
+  assert.deepStrictEqual(evs(off), evs(spot('Ks Qd', [], 'tada')));
+  // On: he folds less to every bet size this street, and the result says by how much and from what.
+  const on = spot('Ks Qd', A(30, 3, 1), 'tada', ON);
+  const fOn = folds(on), fOff = folds(off);
+  assert.ok(fOn.length > 0 && fOn.every((x, i) => x < fOff[i] - 1e-9), JSON.stringify([fOn, fOff]));
+  assert.deepStrictEqual(on.tadaMode.parts, ['foldBefore']);
+  assert.deepStrictEqual(on.tadaMode.used.foldBefore, { u: Math.round(o1.u * 1000) / 1000, n: 30, fold: 0, read: 0.4 });
+  // Down only: a player who folds more than read keeps the read, bit for bit.
+  assert.deepStrictEqual(evs(spot('Ks Qd', A(30, 3, 0), 'tada', ON)), evs(off));
+  // The turn too; not the river, not after he checked (hero in position), not for an untagged player or with Tada mode off.
+  const turn = (extra, list) => spot('Ks Qd', list, 'tada', Object.assign({ board: C2('Kh 8d 3c 5s'), heroActions: { pre: 'raise', flop: 'bet' } }, extra), { actions: { pre: 'call', flop: 'call', turn: '' } });
+  assert.ok(turn(ON, A(30, 4, 1)).tadaMode.used.foldBefore.n === 30);
+  assert.ok(folds(turn(ON, A(30, 4, 1))).every((x, i) => x < folds(turn({}, A(30, 4, 1)))[i]));
+  const river = (extra) => spot('Ks Qd', A(30, 5, 1).concat(A(30, 3, 1)), 'tada', Object.assign({ board: C2('Kh 8d 3c 5s 2h'), heroActions: { pre: 'raise', flop: 'bet', turn: 'check' } }, extra), { actions: { pre: 'call', flop: 'call', turn: 'check', river: '' } });
+  assert.deepStrictEqual(evs(river(ON)), evs(river()));
+  assert.ok(!river(ON).tadaMode.used);
+  const ip = (extra) => spot('Ks Qd', A(30, 3, 1), 'tada', Object.assign({ inPosition: true }, extra), { actions: { pre: 'call', flop: 'check' } });
+  assert.deepStrictEqual(evs(ip(ON)), evs(ip()));
+  assert.deepStrictEqual(evs(spot('Ks Qd', A(30, 3, 1), undefined, ON)), evs(spot('Ks Qd', [], undefined)));
+  assert.deepStrictEqual(evs(spot('Ks Qd', A(30, 3, 1), 'tada', { tadaMode: false })), evs(spot('Ks Qd', [], undefined)));
+  // With T1 on as well both apply (his check-to rate on this street is T1's, his answer to the bet T2's).
+  const both = spot('Ks Qd', A(30, 3, 1), 'tada', { tadaMode: { foldBefore: true, checkedTo: true } });
+  assert.deepStrictEqual(both.tadaMode.parts, ['checkedTo', 'foldBefore']);
+  assert.ok(both.tadaMode.used.foldBefore);
+});
+
+test('Tada mode F4 (pf2, huPre): preflop at two-player tables kept apart, the same from stored hands; his read moved there', () => {
+  // Random two- to four-handed hands: pf2 holds the two-player hands' entries of pfRecent, in order; stored hands agree.
+  const r = F.rng32(20261215);
+  const live = new T({ players: {} });
+  live.predictor = E.makePredictor(() => 'typical', () => live.poolTally());
+  const seats = [];
+  for (let h = 0; h < 140; h++) { const n = 2 + (h % 3); seats.push(n); const hand = F.randomHand(r, { players: n }); for (const m of hand.msgs) live.handle(m.ev, m.data, m.snap); }
+  const ids = Object.keys(live.db.players).filter((id) => (live.db.players[id].tally.pfRecent || []).length);
+  assert.ok(ids.length >= 2);
+  let n2 = 0;
+  for (const id of ids) {
+    const t = live.db.players[id].tally;
+    const two = live.db.history.filter((e) => e.players.length === 2 && e.players.some((p) => !p.hero && p.name === live.db.players[id].name));
+    assert.strictEqual(t.pf2.length, two.length, id);
+    n2 += t.pf2.length;
+    // Each pf2 entry is the pfRecent entry of the same hand (same read and action).
+    const key = (a) => [a.f, a.r, a.y, a.t].join('|');
+    const pr = new Set(t.pfRecent.map(key));
+    for (const a of t.pf2) assert.ok(pr.has(key(a)), JSON.stringify(a));
+  }
+  assert.ok(n2 > 20, 'two-player hands: ' + n2);
+  const t2 = new T(JSON.parse(JSON.stringify(live.db)));
+  for (const rr of Object.values(t2.db.players)) rr.tally.pf2 = [];
+  t2.predictor = E.makePredictor(() => 'typical', () => t2.poolTally());
+  assert.strictEqual(t2.tagPfRecent(live.db.history, 'pf2'), n2);
+  // By name (the fuzz reuses names over accounts, so stored hands map a name to one of them): the same hands, in order.
+  const byName = (db) => { const o = {}; for (const rr of Object.values(db.players)) for (const a of rr.tally.pf2 || []) (o[rr.name] || (o[rr.name] = [])).push(a); for (const k of Object.keys(o)) o[k] = o[k].sort((x, y) => x.t - y.t).map((a) => a.y); return o; };
+  assert.deepStrictEqual(byName(t2.db), byName(live.db));
+  for (const id of ids) assert.deepStrictEqual(t2.db.players[id].tally.pfRecent, live.db.players[id].tally.pfRecent, 'pfRecent untouched');
+  assert.deepStrictEqual(T.blankTally().pf2, []);
+  const tl = T.blankTally();
+  const t3 = new T({ players: { a: { name: 'X', tally: Object.assign({}, tl, { pf2: [{ f: 0.5, r: 0.2, y: 2, t: 1 }, { f: 0.5, r: 0.2, y: 0, t: 5 }] }) },
+    b: { name: 'X2', tally: Object.assign({}, tl, { pf2: [{ f: 0.5, r: 0.2, y: 1, t: 3 }] }) } } });
+  t3.link('a', 'b');
+  assert.deepStrictEqual(t3.readTally('a').pf2.map((x) => x.t), [1, 3, 5]);
+  // The engine (TADA_MODE.parts.huPre, off): at a two-player table his own two-player hands move his preflop read.
+  assert.deepStrictEqual(E.TADA_HU_PRE, { sd: 0.5, sdFold: 0.3, lam: 1, max: 240, carry: 1 });
+  const L = (ys, f, rr) => ys.split('').map((y, i) => ({ f: f || 0.5, r: rr || 0.2, y: +y, t: i + 1 }));
+  const T2 = { bet: 10, check: 20, call: 14, raise: 4, fold: 6, pfFold: 30, pfCall: 15, pfRaise: 5 };
+  const facing = (list, profile, extra) => E.analyzeSync(Object.assign({ hero: C('Ah 9d'), board: [], pot: 9, toCall: 4, stack: 300, bigBlind: 2, inPosition: true,
+    mix: false, seed: 7, iterations: 3000, seats: ['A', 'Hero'],
+    opponents: [{ name: 'A', tally: Object.assign({}, T2, { pf2: list }), actions: { pre: 'raise' }, committed: 6, stack: 294, profile }] }, extra));
+  const ON = { tadaMode: { huPre: true } };
+  const evs = (x) => JSON.stringify(x.ranked.map((o) => [o.kind, o.amount, o.ev]));
+  const plain = facing([], 'tada'), aggro = facing(L('2'.repeat(30), 0.6, 0.1), 'tada', ON);
+  assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), 'tada')), evs(plain), 'off by default');
+  assert.ok(aggro.opponents[0].stats.pfr > plain.opponents[0].stats.pfr * 1.5, `pfr ${plain.opponents[0].stats.pfr} -> ${aggro.opponents[0].stats.pfr}`);
+  assert.ok(aggro.equity.share > plain.equity.share);
+  assert.deepStrictEqual(Object.keys(aggro.tadaMode.used.huPre), ['raise', 'fold', 'n']);
+  assert.strictEqual(aggro.tadaMode.used.huPre.n, 30);
+  // The same as PF_RECENT's offsets with TADA_HU_PRE's settings.
+  const pr = E.pfRecentOdds(L('2'.repeat(30), 0.6, 0.1), E.TADA_HU_PRE);
+  assert.strictEqual(aggro.tadaMode.used.huPre.raise, Math.round(pr.raise * 1000) / 1000);
+  // Not at a bigger table, not for an untagged player, not with Tada mode off.
+  assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), 'tada', Object.assign({ seats: ['A', 'B', 'Hero'] }, ON))), evs(facing([], 'tada', { seats: ['A', 'B', 'Hero'] })));
+  assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), undefined, ON)), evs(facing([], undefined)));
+  assert.strictEqual(evs(facing(L('2'.repeat(30), 0.6, 0.1), 'tada', { tadaMode: false })), evs(facing([], undefined)));
+});
+
+test('Tada mode T3 cell 2 (lines): facing his big third barrel heads-up, his range at his own tilt for it; folds first', () => {
+  const C2 = (s) => s.split(' ').map(E.parseCard);
+  assert.deepStrictEqual(E.TADA_LINES, { cells: ['barrel'], size: 0.45, k: 15, min: 0, max: 0.75 });
+  assert.strictEqual(E.TADA_MODE.parts.lines, false);
+  // The cells: a river bet of 45%+ after betting or raising the flop and the turn; a raise after the flop only when asked.
+  const BAR = { pre: 'call', flop: 'bet', turn: 'bet', river: 'bet' };
+  assert.deepStrictEqual(E.tadaLineCells(BAR, { river: 0.75 }, E.TADA_LINES), ['barrel']);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { flop: 'betraise', turn: 'betcall' }), { river: 0.45 }, E.TADA_LINES), ['barrel']);
+  assert.deepStrictEqual(E.tadaLineCells(BAR, { river: 0.44 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { flop: 'check' }), { river: 1 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells(Object.assign({}, BAR, { river: 'betraise' }), { river: 1 }, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells({ pre: 'call', flop: 'call', turn: 'raise' }, {}, E.TADA_LINES), []);
+  assert.deepStrictEqual(E.tadaLineCells({ pre: 'call', flop: 'call', turn: 'raise' }, {}, Object.assign({}, E.TADA_LINES, { cells: ['barrel', 'raise'] })), ['raise']);
+  // His tilt from his line shows: shows that ask for a stronger range lift it (capped, shrunk by k), weaker ones can't
+  // push it under none; only shows in the cell, not folded, at a showdown unless every show counts.
+  const UP = [-2, -1.4, -0.9, -0.4, 0, 0.4, 0.8, 1.2, 1.5], DOWN = UP.slice().reverse();
+  const S = (n, tl, extra) => Array.from({ length: n }, (_, i) => Object.assign({ c: 'AhAd', b: 'Kh8d3c5s2d', a: BAR, z: { flop: 0.5, turn: 0.6, river: 0.8 }, put: 40, sd: 1, f: 0, tl: tl.slice(), t: i + 1 }, extra));
+  const st = { tiltAgg: 0, tiltPas: -0.15 }, chip = { slope: 0.14, from: 15 };
+  const up = E.tadaLineTilt(S(10, UP), 'barrel', st, chip, E.TADA_LINES, true);
+  assert.ok(up.tilt > 0.2 && up.tilt <= 0.75 && up.n === 10 && up.gain > 0, JSON.stringify(up));
+  assert.ok(E.tadaLineTilt(S(10, UP), 'barrel', st, chip, Object.assign({}, E.TADA_LINES, { k: 60 }), true).tilt < up.tilt);
+  assert.deepStrictEqual(E.tadaLineTilt(S(10, DOWN), 'barrel', st, chip, E.TADA_LINES, true), { tilt: 0, n: 10, gain: 0 });
+  assert.strictEqual(E.tadaLineTilt(S(10, UP, { sd: 0 }), 'barrel', st, chip, E.TADA_LINES, false).n, 0);
+  assert.strictEqual(E.tadaLineTilt(S(10, UP, { sd: 0 }), 'barrel', st, chip, E.TADA_LINES, true).n, 10);
+  assert.strictEqual(E.tadaLineTilt(S(5, UP, { f: 1 }).concat(S(5, UP, { z: { river: 0.3 } }), S(5, UP, { tl: null }), S(5, UP, { a: { pre: 'call', flop: 'check', turn: 'bet', river: 'bet' } })), 'barrel', st, chip, E.TADA_LINES, true).n, 0);
+  assert.deepStrictEqual(E.tadaLineTilt(undefined, 'barrel', st, chip, E.TADA_LINES, true), { tilt: 0, n: 0, gain: 0 });
+  // The engine: heads-up river, his 75% third barrel, hero with top pair.
+  const T2 = { bet: 30, check: 30, call: 20, raise: 5, fold: 10 };
+  const SW = Array.from({ length: 25 }, (_, i) => ({ n: 3, y: 1, t: i + 1 }));
+  const spot = (hero, list, extra, opp) => E.analyzeSync(Object.assign({ hero: C2(hero), board: C2('Kh 8d 3c 5s 2d'), pot: 105, toCall: 45, stack: 200, bigBlind: 2, inPosition: true,
+    heroActions: { pre: 'raise', flop: 'call', turn: 'call' }, heroSizes: {}, heroPfAggressor: true, heroPosition: 'late', mix: false, seed: 7, iterations: 4000,
+    opponents: [Object.assign({ name: 'T', tally: Object.assign({}, T2, { lineShows: list, showWin: SW }), actions: BAR, sizes: { flop: 0.5, turn: 0.6, river: 0.75 }, position: 'blinds', committed: 75, bet: 45, stack: 200, profile: 'tada' }, opp)] }, extra));
+  const evs = (r) => r.ranked.map((x) => [x.kind, x.amount, x.ev]);
+  const ev = (r, k) => r.ranked.find((x) => x.kind === k).ev;
+  const ON = { tadaMode: { lines: true } };
+  const shows = S(10, UP);
+  // Off by default: his shows change nothing.
+  const off = spot('Kd 9h', shows);
+  assert.deepStrictEqual(evs(off), evs(spot('Kd 9h', [])));
+  assert.deepStrictEqual(off.tadaMode, { parts: [] });
+  // On: his range is stronger, so calling is worth less; the result says what was used.
+  const on = spot('Kd 9h', shows, ON);
+  assert.deepStrictEqual(on.tadaMode.parts, ['lines']);
+  const u = on.tadaMode.used.lines;
+  assert.ok(u.cell === 'barrel' && u.n === 10 && u.tilt > 0.2 && u.all === true, JSON.stringify(u));
+  assert.ok(ev(on, 'call') < ev(off, 'call') - 1, `call ${ev(off, 'call')} -> ${ev(on, 'call')}`);
+  assert.ok(on.equity.share < off.equity.share, `equity ${off.equity.share} -> ${on.equity.share}`);
+  // Showdowns only where he doesn't show his wins: these shows (showdowns) still count, and shows after a fold don't.
+  assert.strictEqual(spot('Kd 9h', S(10, UP, { sd: 0 }), ON, { tally: Object.assign({}, T2, { lineShows: S(10, UP, { sd: 0 }), showWin: [] }) }).tadaMode.used, undefined);
+  // One way: shows that ask for a weaker range keep the read's.
+  assert.deepStrictEqual(evs(spot('Kd 9h', S(10, DOWN), ON)), evs(off));
+  // Not for a smaller river bet, not for an untagged player, not with Tada mode off, not multiway.
+  const small = (extra) => spot('Kd 9h', shows, extra, { sizes: { flop: 0.5, turn: 0.6, river: 0.3 } });
+  assert.deepStrictEqual(evs(small(ON)), evs(small()));
+  assert.deepStrictEqual(evs(spot('Kd 9h', shows, ON, { profile: undefined })), evs(spot('Kd 9h', [], {}, { profile: undefined })));
+  assert.deepStrictEqual(evs(spot('Kd 9h', shows, { tadaMode: false })), evs(spot('Kd 9h', [], { tadaMode: false })));
+  const mw = (extra) => spot('Kd 9h', shows, Object.assign({ opponents: [
+    { name: 'T', tally: Object.assign({}, T2, { lineShows: shows, showWin: SW }), actions: BAR, sizes: { flop: 0.5, turn: 0.6, river: 0.75 }, position: 'blinds', committed: 75, bet: 45, stack: 200, profile: 'tada' },
+    { name: 'X', tally: T2, actions: { pre: 'call', flop: 'call', turn: 'call', river: '' }, sizes: {}, position: 'early', committed: 30, stack: 200 }] }, extra));
+  assert.ok(!(mw(ON).tadaMode.used && mw(ON).tadaMode.used.lines));
+  // Folds first: over hands from air to the nuts the part never raises where the read's solve doesn't.
+  const isUp = (b) => b.kind === 'raise' || (b.kind === 'allin' && b.amount > 45);
+  for (const h of ['Ah 9h', 'Kd 9h', 'Kd Qh', '8h 8s', '4c 4d', 'Kd 8c', '6h 7h', 'Qs Js']) {
+    const a = spot(h, shows), b = spot(h, shows, ON);
+    assert.ok(!(isUp(b.best) && !isUp(a.best)), `${h}: ${a.best.kind} -> ${b.best.kind}`);
+  }
 });
 
 test('Mark mode part 3 (riverBets): the tracker keeps each player\'s shown river first bets, the same from stored hands', () => {

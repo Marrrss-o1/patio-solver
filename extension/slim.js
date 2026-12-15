@@ -13,6 +13,7 @@ function slim(r) {
     margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, blueprint: r.blueprint, heroPot: r.heroPot || null,
     allinTie: r.allinTie || null,
     markMode: r.markMode || null,
+    tadaMode: r.tadaMode || null,
     riverValue: r.riverValue || null,
     riverLine: r.riverLine || null,
     checkLine: r.checkLine || null,

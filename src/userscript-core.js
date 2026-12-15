@@ -13,7 +13,7 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, tadaMode: r.tadaMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null,
     sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
@@ -522,6 +522,18 @@ function slim(r) {
       saveDb(true); render();
     }
     else if (what === 'links') { ui.showLinks = !ui.showLinks; linkNote = ''; markNote = ''; saveUi(); render(); }
+    else if (what === 'tadaSet' || what === 'tadaOff' || what === 'tadaOn') {
+      // Tada mode (v1.8.79): as Mark mode, for Tada.
+      if (what === 'tadaSet') {
+        var tres = tracker.setTada(a.getAttribute('data-id'), 'hand');
+        linkNote = tres.ok ? 'Tada mode is on for ' + tres.info.names.slice(0, 3).join(' / ') + ' (' + handsTxt(tres.info.hands) + ').' : tres.error;
+      } else {
+        tracker.setTadaOn(what === 'tadaOn');
+        linkNote = what === 'tadaOn' ? 'Tada mode is on again.' : 'Tada mode is off: Tada gets the same advice as everyone else.';
+      }
+      markNote = '';
+      afterLink();
+    }
     else if (what === 'markSet' || what === 'markOff' || what === 'markOn') {
       // Mark mode (v1.8.56): the tag goes on this player's whole read group, or Mark mode goes off / on again.
       if (what === 'markSet') {
@@ -577,7 +589,7 @@ function slim(r) {
   function readsHtml(list) {
     if (!list.length) return '';
     return '<div><div class="sec">Reads</div>' + list.map(function (o) {
-      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span>' + (o.profile === 'mark' ? MARK_BADGE : '') + '<span class="ty">' + esc(o.type) + '</span>' +
+      return '<div class="opp"><span class="nm">' + esc(o.name) + '</span>' + profileBadge(o.profile) + '<span class="ty">' + esc(o.type) + '</span>' +
         '<div class="muted">' + Math.round(o.hands) + ' hand' + (Math.round(o.hands) === 1 ? '' : 's') + ' · VPIP ' + pct(o.vpip) + ' · PFR ' + pct(o.pfr) + ' · folds to bets ' + pct(o.ftb) + (o.likely ? ' · likely ' + esc(o.likely) : '') + '</div>' +
         (o.summary ? '<div class="muted">' + esc(o.summary) + '</div>' : '') +
         (o.linked ? '<div class="muted">' + esc(o.linked) + '</div>' : '') +
@@ -612,6 +624,9 @@ function slim(r) {
   // Mark mode (v1.8.56): the panel's line about the first-start pick, and the badge.
   function markSeedTxt(info) { return 'Mark mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
   var MARK_BADGE = '<span class="badge">Mark mode</span>';
+  function tadaSeedTxt(info) { return 'Tada mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
+  var TADA_BADGE = '<span class="badge">Tada mode</span>';
+  function profileBadge(p) { return p === 'mark' ? MARK_BADGE : p === 'tada' ? TADA_BADGE : ''; }
   function authOf(name) {
     var h = tracker.hand;
     if (!h) return null;
@@ -672,9 +687,15 @@ function slim(r) {
     var mk = tracker.markInfo();
     html += '<div class="lk">' + (mk ? '<span>Mark mode ' + (mk.off ? 'off' : 'on') + ': ' + esc(readLabel(mk)) + '</span><button class="btn" data-a="' + (mk.off ? 'markOn' : 'markOff') + '">' + (mk.off ? 'Turn on' : 'Turn off') + '</button>'
       : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
+    // Tada mode (v1.8.79), the same for Tada.
+    var td = tracker.tadaInfo();
+    html += '<div class="lk">' + (td ? '<span>Tada mode ' + (td.off ? 'off' : 'on') + ': ' + esc(readLabel(td)) + '</span><button class="btn" data-a="' + (td.off ? 'tadaOn' : 'tadaOff') + '">' + (td.off ? 'Turn on' : 'Turn off') + '</button>'
+      : '<span class="muted">Tada mode: nobody is tagged as Tada yet. Tap “This is Tada” next to him.</span>') + '</div>';
     function markBtn(id) {
-      var tagged = mk && tracker.groupOf(id).some(function (k) { return tracker.markProfile().ids[k]; });
-      return tagged ? (mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE) : ' <button class="btn" data-a="markSet" data-id="' + esc(id) + '">This is Mark</button>';
+      var g = tracker.groupOf(id);
+      if (mk && g.some(function (k) { return tracker.markProfile().ids[k]; })) return mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE;
+      if (td && g.some(function (k) { return tracker.tadaProfile().ids[k]; })) return td.off ? '<span class="muted">Tada (off)</span>' : TADA_BADGE;
+      return ' <button class="btn" data-a="markSet" data-id="' + esc(id) + '">This is Mark</button> <button class="btn" data-a="tadaSet" data-id="' + esc(id) + '">This is Tada</button>';
     }
     var at = h ? Object.keys(h.players).map(function (k) { return h.players[k]; }).filter(function (p) { return p.id !== heroId && p.auth; }) : [];
     if (!at.length) html += '<div class="muted">Players at the table show here once a hand starts.</div>';
@@ -740,7 +761,7 @@ function slim(r) {
     else if (advice) {
       var b = advice.result.best;
       mainEl.innerHTML = '<span class="act ' + tone(b) + '">' + actionHtml(b, advice.ctx.heroStageBet, advice.result.toCall) + '</span>' +
-        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') + (advice.result.markMode && fresh ? MARK_BADGE : '') +
+        (advice.result.close && fresh ? '<span class="badge">close</span>' : '') + (advice.result.markMode && fresh ? MARK_BADGE : '') + (advice.result.tadaMode && fresh ? TADA_BADGE : '') +
         '<span class="ev' + (advice.stale && sizing.note ? ' neg' : '') + '">' + (advice.stale ? (sizing.note ? 'bet under the advice' : 'last turn') : (b.kind === 'fold' ? '' : (b.ev >= 0 ? '+' : '−') + money(Math.abs(b.ev)))) + '</span>' + logBadge;
     } else if (hookProblem) mainEl.innerHTML = '<span class="act idle">No game events: needs an update</span>';
     else mainEl.innerHTML = '<span class="act idle">' + esc(status) + '</span>' + logBadge;
@@ -1216,15 +1237,17 @@ function slim(r) {
       else if (type === 'linkAsk' || type === 'whoAsk') render();
       // Mark mode's first-start pick (tracker.seedMark): said once on the panel.
       else if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
+      else if (type === 'tadaMode') { if (p && p.by === 'auto') { markNote = tadaSeedTxt(p); markNoteHands = 0; } render(); }
     });
     // Mark mode (v1.8.56): the first start tags the read group holding Mark's names (most hands); later starts keep the tag.
     tracker.seedMark();
+    tracker.seedTada();
   }
   // Reads saved by older versions miss parts later reads count; each is filled in once from every stored hand
   // (as on the computer's panel).
   function retag() {
     var d = tracker.db;
-    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged) return;
+    if (d.hpTagged && d.jamTagged && d.cbTagged && d.mwTagged && d.sdTagged && d.vrTagged && d.brTagged && d.stTagged && d.prTagged && d.ctTagged && d.rvTagged && d.mcTagged && d.sbTagged && d.raTagged && d.tnTagged && d.acTagged && d.swTagged && d.oaTagged && d.p2Tagged) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (!tracker || tracker.db !== d) return;
       if (!d.hpTagged) { tracker.tagHeroPot(hands); d.hpTagged = 1; }
@@ -1243,6 +1266,9 @@ function slim(r) {
       if (!d.raTagged) { tracker.tagRvAns(hands); d.raTagged = 1; }
       if (!d.tnTagged) { tracker.tagTnAns(hands); d.tnTagged = 1; }
       if (!d.acTagged) { tracker.tagAcRiv(hands); d.acTagged = 1; }
+      if (!d.swTagged) { tracker.tagShowWin(hands); d.swTagged = 1; }
+      if (!d.oaTagged) { tracker.tagOpenAns(hands); tracker.tagLineShows(); d.oaTagged = 1; }
+      if (!d.p2Tagged) { tracker.tagPfRecent(hands, 'pf2'); d.p2Tagged = 1; }
       saveDb(true);
     });
   }

@@ -17,7 +17,7 @@ src/engine.js            The solver (exploitative Monte Carlo + CFR solvers). Pu
                          flopSolve/preflopSolve (cfr loop, showAdd, foldValues, riverExtra) needs the same change
                          there; the "kernels: ... bit-identical" test catches drift for the spots it covers.
                          The manifest allows 'wasm-unsafe-eval' for this.
-src/tracker.js           Socket events -> hand state, opponent tallies, solver input, linked reads, Mark mode's tag.
+src/tracker.js           Socket events -> hand state, opponent tallies, solver input, linked reads, Mark and Tada modes' tags.
                          Pure JS, unit-tested.
 src/userscript-core.js   iPhone/userscript UI + in-page socket hook + Web Worker solver. Since v1.8.51 the computer's full
                          solve on the phone's cores, reads and hand log in the site's IndexedDB, reads files (Known
@@ -1543,6 +1543,48 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     - So the group's settings are already the right ones for him, and his edge is in the parts built on his own lists
       (1 to 3). The sweeps ran as scripted shards (the last one on 12 cloud workers, 48 shards; rows solved twice came
       out identical), so a later re-check on new hands is one script (p7/run-shards.sh, CHUNKS.md).
+- Tada mode (v1.8.79; Marwin, 15 Dec: "Make a tada mode as well"): Mark mode's frame for Tada, every part off. Plan:
+  analysis/2026-12-15-tada-plan.md (parts F1-F4 and T1-T5, the Tada bot, the card-pinned replay, the rule in 6.5).
+  - The tag: `db.profiles.tada`, as Mark's (`profileOf` 'tada', links and splits carry it, Link reads "This is Tada",
+    "Tada mode" badges, reads files and the site backup). First start (`seedTada`): the read group with the most hands,
+    100+, that has used one of `TADA_SEED.names` (PrimeTada, Tada, Tader, PrimeKokomi, PrimePrime, 45suit; case ignored)
+    more than Mark's names. A group is in one mode only; tagging it by hand moves it out of the other.
+  - Engine: `tadaModeOf(input)`, `TADA_MODE.parts` { checkedTo, foldBefore, huPre, lines } all false. With the tag on and
+    every part off the advice is bit-identical (test "Tada mode: ... with no parts the advice is identical"; bench --ref
+    main: all same). The result's `tadaMode` { parts, used } and the hand log's `advice.tadaMode` say what a part did.
+  - Lists kept for every player (data only; stored hands fill them in once, both panels): `tally.showWin` (F2, pots won
+    without a showdown and whether shown; `SHOW_WIN`, `showWinRate`: Tada showed 84 of 86; db.swTagged), `tally.open` and
+    `tally.ans` (F3, every chance to open the betting after the flop, first to act or checked to, and every answer to a
+    bet or raise, by where they stood on the street: not acted, checked, bet, called; each with the read's P(bet) / P(fold)
+    then; db.oaTagged), `tally.lineShows` (F3, shown
+    hands after the flop with their line and TILTS log-likelihoods), `tally.pf2` (F4, preflop at two-player tables;
+    db.p2Tagged).
+  - Parts, each its own switch (`input.tadaMode: { part: true }` or an object of its fields): T1 `checkedTo` (Mark part 2's
+    code, `TADA_CHECKED` {k 10, guard 0.5}: his bet rate after hero's check from his own tally.chkTo, one way, value only),
+    T2 `foldBefore` (`TADA_FOLD_BEFORE` {sd 0.5, streets [3, 4]}: hero first to act against him alone, his fold before
+    acting moved down by an offset from his own tally.ans cell 'u'), T4's read `huPre` (`TADA_HU_PRE`: his preflop raise
+    and fold at two-player tables from tally.pf2), T3 `lines` (`TADA_LINES`: his big third barrels at his own shown tilt,
+    folds first).
+  - Simulator: the Tada bot (test/sim/README.md "Tada bot, v19r-tada"; `run.js --tada ID` tags a profile's seats as
+    Tada). A tagged profile sits only where the bots name it (`--bots home:tada`, `home:f5,friends`): `--bots friends`
+    leaves the tagged id out of the draw.
+  - T1 + T2 on the flop (B `{"tadaMode":{"checkedTo":true,"foldBefore":{"streets":[3]}}}` vs main; live budget, the
+    table's stacks; 6.5's rule set before the runs): same reads on the Tada bot +16.4 ± 3.0 bb/100 (+5.5 SE, 4,000 deals;
+    flop checks that become bets with both parts +10.1 ± 1.6; the rule's weak-bet clause 34, 33 of them mixed-pick flips
+    and one 0.446 thin value bet: met in spirit), classic on the Tada bot +23.6 ± 7.3 (+3.2 SE, 6,000), the seeded-read
+    run (his real tally before 14 Dec, his stacks) +7.3 ± 3.8, the card-pinned replay of his 40 changed picks on the Tada
+    bot +146.3 ± 59.6bb (T1's 11 +91.5 ± 33.9; T2's 29 +32.1 ± 39.1). The guard failed: v19r with f5 seated and tagged,
+    3-handed -4.7 ± 3.3 (2,000), 4-handed -4.3 ± 5.2 (1,216), 5-handed -4.8 ± 2.2 (960); pooled -4.7 ± 1.7 (-2.7 SE;
+    235 of 4,176 deals differ). So both stay off.
+    - Where the guard's loss is: the parts' own spots -1.7 ± 1.7 bb/100, all on f5's young lists (6-19 answers after 300
+      warm-up hands; the Tada bot's 40+), and the classic run's drift after them -2.9 ± 1.3. Against a player without the
+      habit, a one-way part on a short list applies whenever its noise points the part's way. At the table Tada's lists
+      were young too (T1's count at his 88 replayed uses: median 17, 58 under 20; T2's median 32); they only grow.
+    - Next: the same parts once his own list holds 20+ answers, judged on a guard whose tagged regular has a full list,
+      with its rule set before the runs.
+  - Files: /mnt/project-files/patio-solver/sims/2026-12-15-tada-t1t2/ (CHUNKS.md, pool.js, firstdiff.js, run-mini.sh),
+    sims/2026-12-15-tada-var/ (the variants, seeded reads), scripts/2026-12-15-tadamode/ (captures, solves, bot fit),
+    scripts/2026-12-15-tada-replay/ (README.md: R1-R4, the card-pinned replay).
 - Extension and userscript keep separate read databases (chrome.storage vs the site's IndexedDB "patio-solver-phone";
   page localStorage before v1.8.51). Reads files (v1.8.51, `PatioTracker.readsFile` / `readsFromFile`, kind
   "patio-solver-reads": every part of the db but `history`) copy them across by hand: "Export reads" on one panel,

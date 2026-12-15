@@ -339,6 +339,18 @@
       tracker.markNew(id);
       linkNote = `${name} reads as a new player. Link reads can still join them to an older read.`;
       render();
+    } else if (what === 'tadaSet' || what === 'tadaOff' || what === 'tadaOn') {
+      // Tada mode (v1.8.79): as Mark mode, for Tada.
+      if (!tracker) return;
+      if (what === 'tadaSet') {
+        const r = tracker.setTada(a.getAttribute('data-id'), 'hand');
+        linkNote = r.ok ? `Tada mode is on for ${r.info.names.slice(0, 3).join(' / ')} (${handsTxt(r.info.hands)}).` : r.error;
+      } else {
+        tracker.setTadaOn(what === 'tadaOn');
+        linkNote = what === 'tadaOn' ? 'Tada mode is on again.' : 'Tada mode is off: Tada gets the same advice as everyone else.';
+      }
+      markNote = '';
+      afterLink();
     } else if (what === 'markSet' || what === 'markOff' || what === 'markOn') {
       // Mark mode (v1.8.56): the tag goes on this player's whole read group, or Mark mode goes off / on again.
       if (!tracker) return;
@@ -630,6 +642,9 @@
   // Mark mode (v1.8.56): the panel's line about the first-start pick, and the badge.
   const markSeedTxt = (info) => `Mark mode is on for ${info.names.slice(0, 3).join(', ')} (${handsTxt(info.hands)}): advice against him uses settings built from his own hands. Link reads changes it.`;
   const MARK_BADGE = '<span class="badge" title="Mark mode: settings built from Mark\'s own hands">Mark mode</span>';
+  const tadaSeedTxt = (info) => `Tada mode is on for ${info.names.slice(0, 3).join(', ')} (${handsTxt(info.hands)}): advice against him uses settings built from his own hands. Link reads changes it.`;
+  const TADA_BADGE = '<span class="badge" title="Tada mode: settings built from Tada\'s own hands">Tada mode</span>';
+  const profileBadge = (p) => (p === 'mark' ? MARK_BADGE : p === 'tada' ? TADA_BADGE : '');
   function authOf(name) {
     const h = tracker && tracker.hand;
     const p = h && Object.values(h.players).find((x) => x.name === name);
@@ -691,8 +706,17 @@
     const mk = tracker.markInfo();
     html += '<div class="lk">' + (mk ? `<span>Mark mode ${mk.off ? 'off' : 'on'}: ${esc(readLabel(mk))}</span><button class="btn" data-a="${mk.off ? 'markOn' : 'markOff'}">${mk.off ? 'Turn on' : 'Turn off'}</button>`
       : '<span class="muted">Mark mode: nobody is tagged as Mark yet. Tap “This is Mark” next to him.</span>') + '</div>';
-    const markBtn = (id) => (tracker.groupOf(id).some((k) => mk && tracker.markProfile().ids[k]) ? (mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE)
-      : `<button class="btn" data-a="markSet" data-id="${esc(id)}" title="Mark mode for this player and every account linked to him">This is Mark</button>`);
+    // Tada mode (v1.8.79), the same for Tada.
+    const td = tracker.tadaInfo();
+    html += '<div class="lk">' + (td ? `<span>Tada mode ${td.off ? 'off' : 'on'}: ${esc(readLabel(td))}</span><button class="btn" data-a="${td.off ? 'tadaOn' : 'tadaOff'}">${td.off ? 'Turn on' : 'Turn off'}</button>`
+      : '<span class="muted">Tada mode: nobody is tagged as Tada yet. Tap “This is Tada” next to him.</span>') + '</div>';
+    const markBtn = (id) => {
+      const g = tracker.groupOf(id);
+      if (mk && g.some((k) => tracker.markProfile().ids[k])) return mk.off ? '<span class="muted">Mark (off)</span>' : MARK_BADGE;
+      if (td && g.some((k) => tracker.tadaProfile().ids[k])) return td.off ? '<span class="muted">Tada (off)</span>' : TADA_BADGE;
+      return `<button class="btn" data-a="markSet" data-id="${esc(id)}" title="Mark mode for this player and every account linked to him">This is Mark</button>`
+        + `<button class="btn" data-a="tadaSet" data-id="${esc(id)}" title="Tada mode for this player and every account linked to him">This is Tada</button>`;
+    };
     const at = h ? Object.values(h.players).filter((p) => p.id !== heroId && p.auth) : [];
     if (!at.length) html += '<div class="muted">Players at the table show here once a hand starts.</div>';
     const pick = (id, name, label) => {
@@ -759,7 +783,7 @@
   function oppReadsHtml(list) {
     if (!list.length) return '';
     return `<div><div class="sec">Reads</div>${list.map((o) => `
-      <div class="opp"><span class="nm">${esc(o.name)}</span>${o.profile === 'mark' ? MARK_BADGE : ''}<span class="ty">${esc(o.type)}</span>
+      <div class="opp"><span class="nm">${esc(o.name)}</span>${profileBadge(o.profile)}<span class="ty">${esc(o.type)}</span>
         <div class="muted">${Math.round(o.hands)} hand${Math.round(o.hands) === 1 ? '' : 's'} · VPIP ${pct(o.vpip)} · PFR ${pct(o.pfr)} · folds to bets ${pct(o.ftb)}${o.likely ? ' · likely ' + esc(o.likely) : ''}</div>
         ${o.summary ? `<div class="muted">${esc(o.summary)}</div>` : ''}
         ${o.linked ? `<div class="muted">${esc(o.linked)}</div>` : ''}
@@ -831,7 +855,7 @@
       const best = r.best;
       const evLine = best.kind === 'fold' ? 'Every other option loses chips' : (best.ev >= 0 ? '+' : '−') + money(Math.abs(best.ev)) + ' expected';
       html += `<div class="rec ${tone(best)} ${advice.stale ? 'stale' : ''}">
-        <div class="act">${actionHtml(best, c.heroStageBet, r.toCall)}${r.close ? '<span class="badge">close</span>' : ''}${r.markMode ? MARK_BADGE : ''}</div>
+        <div class="act">${actionHtml(best, c.heroStageBet, r.toCall)}${r.close ? '<span class="badge">close</span>' : ''}${r.markMode ? MARK_BADGE : ''}${r.tadaMode ? TADA_BADGE : ''}</div>
         <div class="sub">${best.sizeLabel && best.sizeLabel !== 'raise' ? esc(best.sizeLabel) + ' · ' : ''}${evLine}${advice.stale ? ' · last turn' : ''}</div>
         ${r.mix ? `<div class="sub">Close spot, so mix it up: ${r.mix.map((m) => esc(m.label) + ' ' + pct(m.freq)).join(' · ')}. This time: ${esc(best.label)}.</div>` : ''}
         ${advice.stale && sizing.note ? `<div class="sub neg">${esc(sizing.note)}</div>` : ''}
@@ -983,7 +1007,9 @@
     // blind's play with no raise in (tally sbOpp / sbCall / sbRaise, v1.8.65, CALL_WIDTH) from hands stored before: once.
     // First answers to hero's heads-up river bets (tally.rvAns, v1.8.69) and turn bets (tally.tnAns, v1.8.75): once.
     // River leads and stabs after only calling hero's turn bet (tally.acRiv, v1.8.74, AFTER_CALL_TREE): once.
-    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged) {
+    // Pots won without a showdown, shown or not (tally.showWin, v1.8.79, Tada mode F2), and chances to open the betting,
+    // answers to bets and shown lines after the flop (tally.open, tally.ans, tally.lineShows, v1.8.79, F3): once.
+    if (!t.db.cbTagged || !t.db.mwTagged || !t.db.sdTagged || !t.db.vrTagged || !t.db.brTagged || !t.db.stTagged || !t.db.prTagged || !t.db.ctTagged || !t.db.rvTagged || !t.db.mcTagged || !t.db.sbTagged || !t.db.raTagged || !t.db.tnTagged || !t.db.acTagged || !t.db.swTagged || !t.db.oaTagged || !t.db.p2Tagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || []).then((hands) => {
         if (tracker !== t) return;
         if (!t.db.cbTagged) { t.tagCheckBet(hands); t.db.cbTagged = 1; }
@@ -1000,6 +1026,9 @@
         if (!t.db.raTagged) { t.tagRvAns(hands); t.db.raTagged = 1; }
         if (!t.db.tnTagged) { t.tagTnAns(hands); t.db.tnTagged = 1; }
         if (!t.db.acTagged) { t.tagAcRiv(hands); t.db.acTagged = 1; }
+        if (!t.db.swTagged) { t.tagShowWin(hands); t.db.swTagged = 1; }
+        if (!t.db.oaTagged) { t.tagOpenAns(hands); t.tagLineShows(); t.db.oaTagged = 1; }
+        if (!t.db.p2Tagged) { t.tagPfRecent(hands, 'pf2'); t.db.p2Tagged = 1; }
         saveDb();
       });
     }
@@ -1021,9 +1050,11 @@
       if (type === 'heroDone') { reqId++; thinking = false; if (advice) advice.stale = true; render(); }
       // Mark mode's first-start pick (tracker.seedMark): said once on the panel.
       if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
+      if (type === 'tadaMode') { if (p && p.by === 'auto') { markNote = tadaSeedTxt(p); markNoteHands = 0; } render(); }
     });
     // Mark mode (v1.8.56): the first start tags the read group holding Mark's names (most hands); later starts keep the tag.
     t.seedMark();
+    t.seedTada();
     // The events that came while this panel decided to take over and loaded: the hand it takes over from its start.
     booting = false;
     claiming = false;

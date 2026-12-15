@@ -19,6 +19,7 @@
 //   --bot-params JSON  overrides for every friend profile's bot parameters (friends, home:<id>), e.g.
 //                      '{"sizeTell":-0.6}' (bigger bets with weaker hands, as in the logs; see bots.js)
 //   --bb CHIPS         big blind in chips (default 2, like the real lobby; small blind is half)
+//   --tada ID          Tada mode (v1.8.79): as --mark, with the Tada tag (db.profiles.tada); both can be given
 //   --mark ID          Mark mode (v1.8.56): every seat played by profile ID (home:ID, or an exploiter on @home:ID) is
 //                      tagged as Mark in hero's reads, as the panel tags his accounts, so the solver gets his profile
 // What is measured
@@ -173,6 +174,7 @@ function buildConfig(args) {
     tag: args.tag || null, quiet: !!args.quiet, variants, profiles: loadProfiles(args['bot-params'] ? JSON.parse(args['bot-params']) : null),
     diag: !!args.diag, parts: !!args.parts, flopinfo: !!args.flopinfo,
     mark: args.mark ? String(args.mark) : null,
+    tada: args.tada ? String(args.tada) : null,
     // --session N: sessions of N hands (blockSetup's clock, drifting bots).
     session: args.session ? Math.max(1, Math.round(+args.session)) : 0,
     // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
@@ -219,7 +221,7 @@ function lineup(cfg, block) {
   if (s === 'mixed') return Array.from({ length: k }, (_, i) => MIX[i % MIX.length]);
   if (s === 'friends') {
     // --mark: Mark's profile sits in its own seat (home:<id> in the list), never in the friends' rotation too.
-    const ids = Object.keys(cfg.profiles).filter((id) => id !== 'pool' && id !== 'hero' && id !== cfg.mark);
+    const ids = Object.keys(cfg.profiles).filter((id) => id !== 'pool' && id !== 'hero' && id !== cfg.mark && id !== cfg.tada);
     if (!ids.length) return Array.from({ length: k }, () => 'home');
     // v17r: profiles with `seatWeight` ({ '2' | '3' | '4' | '5': w }, 5 = 5 or more, or one number) sit in proportion to
     // it (a weighted draw without replacement: each seat's key is an exponential race, -ln(u) / w), so a block's lineup
@@ -257,9 +259,12 @@ function makeHero(variant, cfg, more) {
 // equity, and, only where a Mark mode part shaped the advice, what it did (result.markMode.used); in side pots and where
 // the Monte Carlo river's made-hand floor applied, a flags object at index 11 (index 10 null when Mark mode didn't).
 function diagRow(cfg, vw, input, res) {
+  // Tada mode's parts (v1.8.79) ride at index 10 too, under `tada`.
+  const mu = res.markMode && res.markMode.used, tu = res.tadaMode && res.tadaMode.used;
+  const used = mu || tu ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
     Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
-    res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(res.markMode && res.markMode.used ? [res.markMode.used] : res.sidePot || res.mcRiverFloor ? [null] : [])
+    res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(used ? [used] : res.sidePot || res.mcRiverFloor ? [null] : [])
     // Side pots (v1.8.66): { sp opponents all-in, able opponents who can act, mf 1 where the Monte Carlo river's made-hand
     // floor was in use }, at index 11.
     .concat(res.sidePot || res.mcRiverFloor ? [{ sp: res.sidePot ? res.sidePot.allin : 0, able: res.sidePot ? res.sidePot.able : vw.nOpp, mf: res.mcRiverFloor ? 1 : 0 }] : []);
@@ -304,10 +309,12 @@ function blockSetup(cfg, block, heroOpts, tick) {
   const heroes = cfg.variants.map((v) => makeHero(v, cfg, heroOpts));
   // --mark: the seats Mark's profile plays (seat j + 1 is account 'P' + (j + 1) in game.js) carry the Mark tag in each
   // hero's reads from the start of the block, as on the panel. Trackers without Mark mode ignore it.
-  if (cfg.mark) {
+  // --tada (v1.8.79): the same for Tada's profile, with the Tada tag.
+  for (const [name, who] of [['mark', cfg.mark], ['tada', cfg.tada]]) {
+    if (!who) continue;
     const ids = {};
-    specs.forEach((s, j) => { if (s === 'home:' + cfg.mark || String(s).endsWith('@home:' + cfg.mark)) ids['P' + (j + 1)] = 1; }); // a tag time (truthy)
-    if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = { mark: { ids, by: 'hand', at: 0 } };
+    specs.forEach((s, j) => { if (s === 'home:' + who || String(s).endsWith('@home:' + who)) ids['P' + (j + 1)] = 1; }); // a tag time (truthy)
+    if (Object.keys(ids).length) for (const h of heroes) if (h.tracker) h.tracker.db.profiles = Object.assign(h.tracker.db.profiles || {}, { [name]: { ids, by: 'hand', at: 0 } });
   }
   const stacks0 = new Array(n).fill(cfg.stack);
   if (cfg.seatStacks) cfg.seatStacks.forEach((x, i) => { if (x > 0 && i + 1 < n) stacks0[i + 1] = x; });
@@ -822,6 +829,7 @@ function blockKey(cfg) {
   if (cfg.seatStacks) k.push({ seatStacks: cfg.seatStacks });
   if (cfg.stackMix) k.push({ stackMix: cfg.stackMix });
   if (cfg.mark) k.push({ mark: cfg.mark });
+  if (cfg.tada) k.push({ tada: cfg.tada });
   if (cfg.session) k.push({ session: cfg.session, drift: crypto.createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).update(fs.readFileSync(path.join(__dirname, 'bots.js'))).digest('hex').slice(0, 12) });
   if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
   if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });

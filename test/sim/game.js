@@ -403,6 +403,9 @@ function playHand(cfg) {
   ev('game:game_ended', {});
   const res = { net: nets[hero], nets, chance: corr.chance, action: corr.action, adj: nets[hero] - corr.chance - corr.action, showdown: lv.length >= 2, parts: corr.parts || [], acts: g.nAct };
   if (flopInfo) res.flop = Object.assign(flopInfo, { ca: corr.chance + corr.action, net: nets[hero] });
+  // Env SIM_CARDS=1: every seat's hole cards of the hand just played, by name (module.exports.lastCards), for checking a
+  // bot's strength by line against a player's shown hands (fold-cal.js puts them in its entries; no effect on play).
+  if (process.env.SIM_CARDS) module.exports.lastCards = Object.fromEntries(g.hands.map((h, i) => [names[i], h.map(E.cardToString)]));
   if (log) {
     res.entry = {
       board: g.board.map(E.cardToString), bigBlind: bb, hero: g.hands[hero].map(E.cardToString), log,

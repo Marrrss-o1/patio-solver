@@ -54,6 +54,33 @@ const NC = 1326, CA = new Uint8Array(NC), CB = new Uint8Array(NC);
 const cidx = (x, y) => (x > y ? (x * (x - 1)) / 2 + y : (y * (y - 1)) / 2 + x);
 let PCT = null;
 const pctOf = (k) => { if (!PCT) { PCT = new Float64Array(NC); for (let j = 0; j < NC; j++) PCT[j] = pfPct([CA[j], CB[j]]); } return PCT[k]; };
+// Tada bot (15 Dec): pfRank { conn, low, suit, from } re-ranks the hands below the top `from` share (pfPct): each gains
+// conn if its ranks are 1-2 apart, low if both are 8 or lower, suit if suited, and the percentiles are counted again
+// over all combos (`byClass` for a hand's class, `byCombo` by combo index). His shown hands after the flop hold more
+// low connectors than a 77% range by equity (heads-up, 125 hands: ranks 1-2 apart 0.34 against the bot's 0.26, both 8
+// or lower 0.26 against 0.17, a ten or higher 0.68 against 0.75), so the hands he folds are high-card offsuit junk.
+const pfRankCache = new Map();
+function pfRankMap(R) {
+  const key = JSON.stringify(R);
+  let m = pfRankCache.get(key);
+  if (m) return m;
+  const sc = new Float64Array(NC);
+  for (let k = 0; k < NC; k++) {
+    const a = CA[k] >> 2, b = CB[k] >> 2, g = Math.abs(a - b), p = pctOf(k);
+    sc[k] = 1 - p + (p > (R.from || 0) ? (R.conn || 0) * (g >= 1 && g <= 2 ? 1 : 0) + (R.low || 0) * (Math.max(a, b) <= 6 ? 1 : 0) +
+      (R.suit || 0) * ((CA[k] & 3) === (CB[k] & 3) ? 1 : 0) : 0);
+  }
+  const sorted = Float64Array.from(sc).sort();
+  const byCombo = new Float64Array(NC), byClass = new Map();
+  for (let k = 0; k < NC; k++) {
+    let lo = 0, hi = NC; while (lo < hi) { const md = (lo + hi) >> 1; if (sorted[md] <= sc[k]) lo = md + 1; else hi = md; }
+    byCombo[k] = (NC - lo) / NC;
+    byClass.set(className([CA[k], CB[k]]), byCombo[k]);
+  }
+  m = { byCombo, byClass };
+  pfRankCache.set(key, m);
+  return m;
+}
 // Every combo's made-hand percentile (exactly handPercentile) and draw outs (as describeHero / post) on a board.
 const tblCache = new Map();
 function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
@@ -387,6 +414,21 @@ const HOME_DEFAULT = {
   // weak hands (under 0.4) 2 times in 74 at a showdown where his read said 0.16; the plain Mark bot's 0.15-0.20 (read
   // 0.17), since its bets barely depend on strength (betw 0.3).
   bigWeak: null,
+  // Tada bot (15 Dec, Tada mode; off by default and bit-identical off). ckCut [flop, turn, river]: facing hero's first bet
+  // of the street heads-up after the bot checked first, the continue cut moves by this in place of cutShift.hero.hu (flop,
+  // turn), and the river's answer line (riverAns or heroRiverAbs) by ckCut[2]. Tada folds to Marwin's flop and turn bets
+  // 0.16 / 0.07 before he has acted (Marwin out of position) and 0.61 / 0.53 after checking first (river 0.87), so one
+  // cut per size can't give both. riverAnsBB [under 8bb, 8-25bb, 25bb+]: riverAns's line also moves by the size of hero's
+  // river bet in big blinds (riverAbsBB does this for heroRiverAbs only, which riverAns replaces).
+  ckCut: null, riverAnsBB: null,
+  // pfRank: see pfRankMap (null: the hands' order by pfPct).
+  pfRank: null,
+  // clsOpen { first | hero: [[strong, med, draw, air] flop, turn, river] }: heads-up and checked to, first to act (first) or
+  // after hero's check (hero), the log-odds of betting move by this for the hand's class (strong: beats 0.7+ of all hands
+  // on the board, med 0.4-0.7, draw: under 0.4 with a draw, air), after openShift. Tada's bets there depend on strength far
+  // more than the bot's level shifts allow: first to act on the flop he bet 29 of 30 strong hands and 10 of 10 draws, 5 of
+  // 15 air (the bot 0.83 / 0.73 / 0.71); after hero's river check he bets strong hands and air and checks medium ones.
+  clsOpen: null,
   // v17r (10 Dec): sbPlay { hu | mw: [play, raise] }: in the small blind with nobody raised yet (heads-up the small blind
   // is the button and acts first), the bot plays (completes or raises) its top `play` share of hands and raises its top
   // `raise` share, in place of VPIP and PFR. The friends since 21 Nov play 0.87 of their small blinds 3+ handed
@@ -500,6 +542,7 @@ function softShare(r, play, w, wOld) {
 }
 function homeBot(params) {
   const P = Object.assign({}, HOME_DEFAULT, params || {});
+  const pfMap = P.pfRank ? pfRankMap(P.pfRank) : null;
   const posMul = { early: 0.85, late: 1.15, blinds: 1.0 };
   const relOn = (P.rel || 0) > 0 || (P.relBet || 0) > 0;
   // The decision for a hand described by info: { pct } preflop, { hp, outs, hpC, hpB } after the flop (hpC / hpB: the
@@ -679,6 +722,11 @@ function homeBot(params) {
           for (const key of spot === 'first' ? ['first', 'f' + ro] : [spot]) { const row = P.openShift[key] && P.openShift[key][huO]; sh += row ? row[si] || 0 : 0; }
           if (sh) { const q = clamp(pBet, 1e-4, 1 - 1e-4); pBet = sig(Math.log(q / (1 - q)) + sh); }
         }
+        if (P.clsOpen && huO === 'hu' && spot !== 'others' && P.clsOpen[spot]) {
+          const row = P.clsOpen[spot][si], c = hp >= 0.7 ? 0 : hp >= 0.4 ? 1 : v.street < 5 && outs >= 3 ? 2 : 3;
+          const sh = row ? row[c] || 0 : 0;
+          if (sh) { const q = clamp(pBet, 1e-4, 1 - 1e-4); pBet = sig(Math.log(q / (1 - q)) + sh); }
+        }
         if (BOT_DUMP && v.real && P.tag) dump({ open: 1, st: v.street, spot, ro, hu: huO === 'hu' ? 1 : 0, p: pBet, tag: P.tag });
         // Bet size: a min-bet sometimes, otherwise around their usual size, bigger when stronger.
         const tell = P.sizeTellSt && P.sizeTellSt[si] != null ? P.sizeTellSt[si] : P.sizeTell;
@@ -725,7 +773,9 @@ function homeBot(params) {
       const huAtBet = v.nLive + (v.foldsNow || 0) === 2;
       const bkt = first ? sizeBucket(v.cur / v.potAtStreet) : -1;
       const byHero = v.lastAgg === v.heroSeat;
-      if (P.cutShift && first) {
+      const ckd = !!(P.ckCut && first && byHero && huAtBet && (v.seq[STREET_OF[v.street]] || []).includes('check'));
+      if (ckd && v.street < 5) tc += P.ckCut[si] || 0;
+      if (P.cutShift && first && !(ckd && v.street < 5)) {
         const cs = P.cutShift[byHero ? 'hero' : 'others'];
         const row = cs && cs[huAtBet ? 'hu' : 'mw'];
         if (row) tc += row[bkt] || 0;
@@ -763,11 +813,13 @@ function homeBot(params) {
       if (P.riverAns && v.street === 5 && first && byHero) {
         const RA = P.riverAns, l = Math.log(clamp(v.cur / bb, 1, 200) / 8);
         absT = RA.a + RA.bb * l + (huAtBet ? 0 : RA.mw + RA.mwBB * l); absW = RA.w;
+        if (P.riverAnsBB) absT += P.riverAnsBB[bbBucket(v.cur / bb)] || 0;
+        if (ckd) absT += P.ckCut[2] || 0;
         abs = sig((hp - absT) / absW);
         pCont = abs;
       } else if (P.heroRiverAbs && v.street === 5 && v.lastAgg === v.heroSeat && (!P.heroRiverHU || v.nOpp === 1) && !(P.heroRaiseCut && raisedByHero)) {
-        const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
-        absT = P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0);
+        const shift = (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) + (ckd ? P.ckCut[2] || 0 : 0);
+        absT = P.heroRiverAbs + (P.riverAbsShift && bkt >= 0 ? P.riverAbsShift[bkt] || 0 : 0) + (P.riverAbsBB ? P.riverAbsBB[bbBucket(v.cur / bb)] || 0 : 0) + (ckd ? P.ckCut[2] || 0 : 0);
         absW = P.heroRiverW || 0.02;
         abs = sig((hp - P.heroRiverAbs - shift) / absW);
         pCont = P.heroRiverFloor ? Math.max(pCont, abs) : abs;
@@ -785,7 +837,7 @@ function homeBot(params) {
       const pRaise = pRv + (1 - pCont) * pRb;
       if (BOT_DUMP && v.real && (first || (P.tag && ownAgg && v.raises >= 2))) dump({ st: v.street, hero: byHero ? 1 : 0, hu: huAtBet ? 1 : 0, b: bkt, hpC, hp, tc, wc: wcEff, floor, commit: P.commit && v.put > 0 ? P.commit * v.put / Math.max(1e-9, v.put + v.stack) : 0,
         abs: abs != null ? 1 : 0, absT, absW: absW != null ? absW : P.heroRiverW || 0.02, absFloor: P.heroRiverFloor && !(P.riverAns && first && byHero) ? 1 : 0, ra: P.riverAns && v.street === 5 && first && byHero ? 1 : undefined,
-        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1 });
+        pRb, pRv, pCont, k: kAtBet, fa: firstAns ? 1 : 0, tag: P.tag || undefined, bbB: bbBucket(v.cur / bb), rz: first ? undefined : 1, ck: ckd ? 1 : undefined });
       const to = Math.round(v.cur * P.raiseX);
       const out = [{ t: 'call', p: pCont - pRv }, { t: 'fold', p: (1 - pCont) * (1 - pRb) }];
       // Raise sizes: min-raises, all-ins and bigger raises in the friends' mix (the old bots: always raiseX).
@@ -830,7 +882,7 @@ function homeBot(params) {
       const memo = new Map();
       for (let k = 0; k < NC; k++) {
         if (!(W[k] > 1e-6)) continue;
-        const pc = pctOf(k);
+        const pc = pfMap ? pfMap.byCombo[k] : pctOf(k);
         let p = memo.get(pc);
         if (p === undefined) { p = probOf(act(v, { pct: pc })); memo.set(pc, p); }
         out[k] = W[k] * p; tot += out[k]; if (out[k] > mx) mx = out[k];
@@ -852,7 +904,7 @@ function homeBot(params) {
     rangeAware: relOn,
     rangeBefore,
     policy(v) {
-      if (v.street === 0) return act(v, { pct: pfPct(v.hand) });
+      if (v.street === 0) return act(v, { pct: pfMap ? pfMap.byClass.get(className(v.hand)) : pfPct(v.hand) });
       if (!relOn) return act(v, post(v.hand, v.board));
       const { tbl, q } = postCtx(v, rangeBefore(v));
       return act(v, infoAt(v, tbl, q, cidx(v.hand[0], v.hand[1])));
