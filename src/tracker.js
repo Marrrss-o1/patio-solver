@@ -2354,7 +2354,8 @@
         // and the usual equity, what the no-bluff guard took away, and every option as [kind, amount, policy EV, usual EV,
         // everyone folds]. Where it could not be used: why.
         if (r.policy) a.policy = !r.policy.used ? { off: r.policy.why } : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
-          acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {});
+          acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {},
+          r.policy.modes ? { modes: r.policy.modes } : {}); // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));

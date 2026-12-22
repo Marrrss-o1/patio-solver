@@ -7301,6 +7301,10 @@
     // Tada mode (TADA_MODE): null unless an opponent carries the Tada tag and input.tadaMode isn't false; tadaUse as markUse.
     const TM = tadaModeOf(input);
     const tadaUse = {};
+    // What the two modes' parts said about the one opponent at this decision, for the friend policy (FRIEND_POLICY.modes):
+    // { who: 'tada' | 'mark', bet: his bet rate after hero's check, odds: the odds on his fold to hero's lead }, each only
+    // where its part applied.
+    let modeRates = null;
     // Hero's river value bets without the made-hand floor (RIVER_VALUE): null unless input.riverValue turns it on.
     const RV = riverValueOf(input);
     let rvUse = null;
@@ -7541,6 +7545,7 @@
           }
           ckM.use.checkedTo = { rate: Math.round(own.rate * 1000) / 1000, read: Math.round(base * 1000) / 1000, n: own.n };
           if (cc.guard > 0) ckM.use.checkedTo.ahead = Math.round(ahead * 1000) / 1000;
+          modeRates = Object.assign({ who: o.profile }, modeRates, { bet: own.rate });
         }
       }
       // Tada mode T2, cell 1 (TADA_MODE.parts.foldBefore): hero first to act against him alone on the flop or turn,
@@ -7553,6 +7558,7 @@
             stats.ansOdds = { street, odds: own.odds };
             if (statsHU) statsHU.ansOdds = stats.ansOdds;
             tadaUse.foldBefore = { u: Math.round(own.u * 1000) / 1000, n: own.n, fold: Math.round(own.fold * 1000) / 1000, read: Math.round(own.read * 1000) / 1000 };
+            modeRates = Object.assign({ who: o.profile }, modeRates, { odds: own.odds });
           }
         }
       }
@@ -8827,7 +8833,7 @@
     // (policy.acts), so later hands can judge the two against each other. Where the policy can't be used (policy.why) the
     // usual advice stands.
     const PLC = policyOf(input);
-    const policyRun = (options, extra) => policySolve(input, PLC, options, Object.assign({ strengths,
+    const policyRun = (options, extra) => policySolve(input, PLC, options, Object.assign({ strengths, modes: modeRates,
       pre: PLC.pre === 'main' ? input.opponents.map((oi, i) => buildRange(opps[i].stats, { pre: opps[i].actions.pre }, strengths, [], oi.sizes, oi.pfAggressor, oi.position)) : null }, extra));
     // The options: the ones the usual advice has an EV for. Where the Monte Carlo decides they are its scenarios, in one
     // fixed order, so the workers' parts of a flop (input.policyShare) and the final pass (input.policyParts) walk the same
@@ -8866,6 +8872,7 @@
           used: true, w, guard: pick.guard ? { kind: pick.guard.kind, amount: pick.guard.amount, ev: pick.guard.ev } : null,
           main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
           acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
+          ...(q.modes ? { modes: q.modes } : {}),
         },
       });
     }
@@ -9643,14 +9650,30 @@
   }
   // The hand checked down from here for one chip: its value over the ranges' weight is hero's share of the pot.
   const fpDown = (n, live) => ({ k: FP_SHOW, n, pots: [{ amt: 1, el: live }], ret: 0, live });
+  // How often his range as it stands takes a step (p by hand bin). Q: his range at the decision (w over the live hands,
+  // bin: their bins).
+  function fpRate(Q, p) { let z = 0, a = 0; for (let x = 0; x < Q.w.length; x++) { const b = Q.bin[x]; if (b >= Q.K) continue; z += Q.w[x]; a += Q.w[x] * p[b]; } return z > 0 ? a / z : 0; }
+  // The step moved in log-odds, the same for every hand, until that range takes it at the rate `to`; only where it takes
+  // it more (dir -1) or less (dir 1) than that. What it did goes in Q.used[key]: [from, to].
+  function fpToRate(Q, p, to, dir, key) {
+    const from = fpRate(Q, p); if (!(from > 0) || !(to > 0 && to < 1) || (dir < 0 ? from <= to : from >= to)) return p;
+    const l = Float64Array.from(p, (q) => { const x = fpClip(q, 1e-9, 1 - 1e-9); return Math.log(x / (1 - x)); }), o = new Float64Array(p.length);
+    let lo = dir < 0 ? -20 : 0, hi = dir < 0 ? 0 : 20;
+    for (let k = 0; k < 50; k++) { const d = (lo + hi) / 2; for (let b = 0; b < o.length; b++) o[b] = fpSig(l[b] + d); if (fpRate(Q, o) > to) hi = d; else lo = d; }
+    const r3 = (x) => Math.round(x * 1000) / 1000; (Q.used[key] || (Q.used[key] = [])).push([r3(from), r3(to)]);
+    return o;
+  }
   // The friend's answers as edges with their likelihood by hand bin.
   function fpOppNode(X, S, i) {
     const m = X.m, rd = X.rd[i], n = S.n, c = fpFacePost(S, i, rd), K = n === 5 ? FP_KR : FP_K, fc = Math.max(0, S.cur - S.stg[i]), room = fpRoom(S, i), e = [], fine = n === X.n0; X.n++;
     const Z = fine ? X.menu.fine : X.menu.coarse, B = (nm) => fpPost(m, nm, c, n);
+    // Tada mode's and Mark mode's numbers (X.md, FRIEND_POLICY.modes) at his first action on this street after hero's.
+    const Q = X.md && fine && X.md.i === i && !S.act[i] ? X.md : null;
     const edge = (kind, amt, L) => { const q = e.find((x) => x.kind === kind && Math.abs(x.add - amt) < 1e-6); if (q) { for (let k = 0; k < K; k++) q.L[k] += L[k]; return; } e.push({ kind, add: amt, L }); };
     const mix = (f) => { const L = new Float64Array(K); for (let k = 0; k < K; k++) L[k] = f(k); return L; };
     if (fc > 0) {
-      const pc = B('cont'), can = room > fc + 1e-6 && S.nag < X.cap(S), pr = can ? B('raise') : null;
+      // T2's odds stand in for his general offset (uF), where they fold him less than it does.
+      const pc = Q && Q.odds < 1 ? fpToRate(Q, B('cont'), 1 - oddsScale(1 - fpRate(Q, fpPost(m, 'cont', Object.assign({}, c, { uF: 0 }), n)), Q.odds), 1, 'cont') : B('cont'), can = room > fc + 1e-6 && S.nag < X.cap(S), pr = can ? B('raise') : null;
       edge('fold', 0, mix((k) => 1 - pc[k]));
       edge('call', Math.min(fc, S.beh[i]), mix((k) => pc[k] * (pr ? 1 - pr[k] : 1)));
       if (pr) {
@@ -9659,7 +9682,7 @@
         else { edge('raise', at(Z.rs), mix((k) => pc[k] * pr[k] * (1 - g[k]))); edge('raise', at(Z.rl), mix((k) => pc[k] * pr[k] * g[k])); }
       }
     } else {
-      const pb = room > 1e-6 ? B('bet') : new Float64Array(K);
+      const pb = room > 1e-6 ? (Q && Q.bet != null ? fpToRate(Q, B('bet'), Q.bet, -1, 'bet') : B('bet')) : new Float64Array(K);
       edge('check', 0, mix((k) => 1 - pb[k]));
       if (room > 1e-6) {
         const g = B('big'), at = (x) => { let a = Math.max(S.bb, x * S.pot); if (a >= X.menu.jam * room) a = room; return a; };
@@ -9970,8 +9993,11 @@
   // decisions) what came back asks for 0.35 to 0.64.
   // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
   // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
-  // 'main': the ranges start from the usual preflop read instead of the policy's.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  // 'main': the ranges start from the usual preflop read instead of the policy's. `modes`: Tada mode's and Mark mode's own
+  // numbers (their parts checkedTo and foldBefore) replace the policy's in the cell each part is about, where the part
+  // applied: his bet rate after hero's check, and his fold to hero's lead ({ tada, mark }: one of them only). The policy
+  // ignores the two tags otherwise.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: false, params: null, pre: 'policy', menu: FP_TREE };
   const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   // input.policy: true / false, or an object that turns it on and replaces fields; nothing: `on`.
   function policyOf(input) {
@@ -10038,6 +10064,7 @@
     }
     const live = R.opps.map((o) => o.i), split = n === 3 && (A.share || A.parts) ? (X.part = { share: A.share || null, parts: (A.parts || []).filter(Boolean), out: [], j: 0 }) : null;
     const bin = n === 5 ? (() => { const b = fpBins(input.board, A.strengths && A.strengths[5]); return Uint16Array.from(B.live, (q) => b[q]); })() : B.base, K = n === 5 ? FP_KR : FP_K;
+    if (A.modes && k === 1 && (cfg.modes === true || (cfg.modes && cfg.modes[A.modes.who]))) { const i = live[0]; X.md = { i, w: W[i], bin, K, bet: A.modes.bet, odds: A.modes.odds, used: {} }; }
     if (split) X.part = null;
     const eq = A.share ? null : fpEval(X, fpDown(n, live), W, B, -1, -1);
     if (split) X.part = split;
@@ -10048,7 +10075,7 @@
       delete o.k; delete o.a;
     }
     if (A.share) return { part: { k: A.share.k, of: A.share.of, out: split.out } };
-    return { acts, eq, R, nodes: X.n, ms: Date.now() - t0 };
+    return { acts, eq, R, nodes: X.n, ms: Date.now() - t0, ...(X.md && Object.keys(X.md.used).length ? { modes: X.md.used } : {}) };
   }
   // The pick: the best option by EV; with hero's share (the lower of the two models') under the street's guard, a bet or
   // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Returns { best,

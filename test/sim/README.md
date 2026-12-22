@@ -86,6 +86,19 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
      what follows the fork, so the estimate keeps its mean and loses the future's luck in the hands that fork (a side
      that folds at the fork has nothing to play again). `sum.fork.asDealt` is the same run's result from the hands as
      dealt alone and `futureSD` the spread of a forked hand's B - A over its futures.
+   - `--fork-hands` (22 Dec, with `--fork-rollouts`): every future but the hand as dealt also deals the bots still in the
+     hand other cards, drawn from what they could hold: each two cards weighted by how likely the bot's own policy plays
+     them the way it did up to the fork (game.js `handWeights`; its past is played again with `forced` actions). The cards
+     it was dealt are one draw from the same weights, so the mean stays where it was, and a forked hand's result stops
+     hanging on the one hand the bot happened to hold. Against one bot the draws are spread evenly over its hands ordered
+     by strength; against more each bot draws in turn given the cards the others hold. Checked on 5,346 spots: the dealt
+     hand's place in its weights is uniform (mean 0.504 ± 0.005 on the Tada bot heads-up, chi2(9) 9.7; 0.500 ± 0.009, 11.1
+     and 0.494 ± 0.008, 8.9 on f5 3-handed and f1 heads-up). 48 deals heads-up at the live budget with K 24: as dealt
+     +8.3 ± 17.6, with other boards and hands +7.9 ± 7.1. About 40 ms a fork for the weights; a pair of futures is what
+     costs (3.5 s at the live budget).
+   - `--fork-skip NAMES` (22 Dec): B's solver is asked only where A's result says one of these modes' parts acted (`tada`,
+     `mark`: result.tadaMode.used / markMode.used), for a switch that by its own tests answers bit for bit like A
+     everywhere else. The same block to the digit, in a little over half the time (selftest.js).
    - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
      must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
      tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,

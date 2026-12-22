@@ -177,9 +177,35 @@ function normalizeWith(s, a) {
   return { t, add: 0 };
 }
 
+// How likely each two cards are in a bot's seat given its decisions so far (rows of cfg.trace): the product of its own
+// policy's probabilities of what it did with them, 0 where a card is in `dead` (a Set). Hands in { a, b, w } with w > 0.
+function handWeights(seat, rows, dead) {
+  const out = [];
+  for (let a = 0; a < 52; a++) {
+    if (dead.has(a)) continue;
+    for (let b = a + 1; b < 52; b++) {
+      if (dead.has(b)) continue;
+      let w = 1;
+      for (const r of rows) {
+        let hit = 0, tot = 0;
+        for (const d of seat.policy(Object.assign({}, r.v, { hand: [a, b] }))) {
+          if (!(d.p > 0)) continue;
+          const x = normalizeWith(r.ns, d);
+          tot += d.p; if (x.t === r.did.t && x.add === r.did.add) hit += d.p;
+        }
+        w *= tot > 0 ? hit / tot : 0;
+        if (!(w > 0)) break;
+      }
+      if (w > 0) out.push({ a, b, w });
+    }
+  }
+  return out;
+}
+
 // ---------- the hand ----------
 // cfg: { n, btn, hands, boardAll, stacks, sb, bb, seats, hero, emit(ev, data, snapFn), seed, aivat: { pending, pfSamples } | null,
 //        names, ids, log: true to build a hand-log entry, reseed: { at, seed } (the bots' draws from action `at` on),
+//        trace: [] (filled with every bot decision), forced: [action by number] (the bots' past, replayed),
 //        watchers: [{ seat, onEvent(ev, data, snapFn) }] for other seats with their own tracker (solver opponents):
 //        each gets the events as that seat's overlay would, with its own hole cards and itself as hero }
 function playHand(cfg) {
@@ -342,7 +368,16 @@ function playHand(cfg) {
         const drawSeed = cfg.reseed && g.nAct >= cfg.reseed.at ? cfg.reseed.seed : cfg.seed;
         let u = keyed(drawSeed, actor, g.nAct, 77) * tot, pick = outs[outs.length - 1];
         for (const o of outs) { u -= o.p; if (u < 0) { pick = o; break; } }
+        // cfg.forced (run.js --fork-hands): the bots' actions of a hand played before, by action number, so its past can be
+        // played again with another hand in a bot's seat, one its policy plays that way too (handWeights below).
+        if (cfg.forced && g.nAct < cfg.forced.length) {
+          const w = cfg.forced[g.nAct];
+          pick = w && outs.find((o) => o.t === w.t && o.add === w.add);
+          if (!pick) throw new Error('playHand: the forced action ' + JSON.stringify(w) + ' is not one this hand makes');
+        }
         na = pick;
+        // cfg.trace: every bot decision as the bot saw it, with what it did.
+        if (cfg.trace) cfg.trace.push({ i: actor, nAct: g.nAct, v: Object.assign({}, v, { seq: { pre: v.seq.pre.slice(), flop: v.seq.flop.slice(), turn: v.seq.turn.slice(), river: v.seq.river.slice() }, hist: g.hist[actor].slice() }), ns: actState(actor), did: { t: pick.t, add: pick.add } });
         // The decision as the bot saw it (seq copied: it keeps growing) and what it did, for its range later on.
         if (ns) g.hist[actor].push({ v: Object.assign({}, v, { seq: { pre: v.seq.pre.slice(), flop: v.seq.flop.slice(), turn: v.seq.turn.slice(), river: v.seq.river.slice() }, hist: null }), ns, did: { t: pick.t, add: pick.add } });
         if (vf && !g.folded[hero] && actor !== hero && outs.length > 1) {
@@ -421,4 +456,4 @@ function playHand(cfg) {
   return res;
 }
 
-module.exports = { playHand, payouts, posGroup, seatOrderFrom, rng32, keyed, shuffled, ValueFn, normalizeWith };
+module.exports = { playHand, handWeights, payouts, posGroup, seatOrderFrom, rng32, keyed, shuffled, ValueFn, normalizeWith };
