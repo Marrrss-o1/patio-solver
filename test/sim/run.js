@@ -261,7 +261,16 @@ function makeHero(variant, cfg, more) {
 function diagRow(cfg, vw, input, res) {
   // Tada mode's parts (v1.8.79) ride at index 10 too, under `tada`.
   const mu = res.markMode && res.markMode.used, tu = res.tadaMode && res.tadaMode.used;
-  const used = mu || tu ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}) : null;
+  // The friend policy (input.policy) under `pol`, where it decided: [the usual pick's kind, its chips (bb), its equity, 1 if
+  // the pick is a bet or raise the guard forbids (hero under half the pot by either model, and the usual pick bets less or
+  // not at all), the option the guard took away, the policy's ms].
+  const po = res.policy && res.policy.used ? res.policy : null, r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
+  const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && (o.amount || 0) > (input.toCall || 0) + 1e-6);
+  const low = po ? Math.min(res.equity ? res.equity.share : 1, po.main.eq == null ? 1 : po.main.eq) : 1;
+  const pol = po ? [po.main.kind, Math.round((po.main.amount || 0) / cfg.bb * 10) / 10, r3(po.main.eq),
+    low < 0.5 && up(res.best) && !(up(po.main) && (res.best.amount || 0) <= (po.main.amount || 0) + 1e-6) ? 1 : 0,
+    po.guard ? po.guard.kind : 0, res.solver ? res.solver.ms || 0 : 0] : null;
+  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
     Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
     res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(used ? [used] : res.sidePot || res.mcRiverFloor ? [null] : [])
