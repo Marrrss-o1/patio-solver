@@ -157,6 +157,10 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # 0; selftest.js runs it). Two solver variants only. A same-reads run needs its own rule set
                          # before it, like any other. Watch (AFTER_CALL_TREE, 11 Dec): its classic run's first changed
                          # hands came out 2.1 SE under the fork's forked hands; check it on a neutral change.
+                         # Since 22 Dec --fork-hands (with --fork-rollouts 24): the other futures deal the bots other
+                         # cards too, drawn from what they could hold given their own policy (48 deals: as dealt +8.3 ± 17.6,
+                         # with it +7.9 ± 7.1), and --fork-skip tada | mark asks B only where that mode's part acted (a
+                         # switch that can act nowhere else; the same block in a little over half the time).
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
@@ -269,6 +273,27 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     the spots it covers counts for 0.15-0.3 of what it did; `{"policy":false}` in both arms tests it alone. A change to a
     read reaches the policy through computeStats. Bots built from the policy decide nothing about it. Refit when the logs
     have grown by about a third: audit-2026-12-22/policy/README.md (spec u0, `export10.py`).
+  - What is left in it on Marwin's hands (22 Dec, the strict judge of Logged-hand prices, the policy playing his later streets
+    too; 1,359 turns and rivers): its own EVs are within 1bb of the prices with nothing to call, but for the check of a strong
+    turn hand (0.7+ equity +2.38 ± 0.47bb too high, n 104; main's own EV +6.05 ± 0.78) and weak river bets (2.7 to 3.7bb too low;
+    the no-bluff rule keeps those out). The first is Tada: he bets after Marwin's check 0.256 where the policy expects 0.559 with
+    his own offsets in (n 195 since 30 Nov; turns 2 of 71 against 0.503). A group term for it fails on both halves of the logs.
+  - Bluffs at the table (22 Dec): Marwin's 110 heads-up river bets with main's equity under 0.45 were folded to 0.318 of the time
+    (friend models 0.378, needed 0.296) and came back +0.68 ± 1.10bb over the check's price. So the +0.48bb a decision above is a
+    price, not something the logs show, and there is no case for lifting the rule.
+  - Per-player habits, tried and off (22 Dec; code at c621efa on claude/project-thread-v7ehf9, taken out again): each friend's own
+    small regression by situation in place of his one offset a step. It predicts all 11 regulars better in time order (+568 ± 33
+    nats over 24,044 decisions) and earns nothing: -0.006 ± 0.025bb a decision over 2,294 decisions by the strict judge (rule
+    set before; bar +1 SE). Turns with nothing to call +0.077 ± 0.041: a lead for hands after 15 Dec only.
+  - The two modes inside it: the policy doesn't look at the Tada and Mark tags, so their parts move only the usual 30%. They still
+    earn there (with the parts minus without, the decisions where one applied): Tada +0.415 ± 0.087bb a decision (n 288; turn
+    +1.371 ± 0.283), Mark +0.095 ± 0.154 (n 139). `modes` (off; `input.policy: { modes: true }` or `{ modes: { tada: true, mark:
+    false } }`) hands the parts' own numbers to the policy in the same cells, one way as in the parts: his bet rate after hero's
+    check, and T2's odds on his fold to hero's flop lead in place of his general fold offset. The hand log keeps what it moved
+    (`advice.policy.modes`). Logged hands (the pick minus v1.9.0's, rule set before any price): Tada +0.047 ± 0.019bb a decision
+    (+2.5 SE, n 490; 30 picks change, 17 of them checks that become bets at +1.35 ± 0.35bb each, no weak bet), so his half waits
+    for its simulator runs (rule, kit and piece list: sims/2026-12-22-tadamodes/ RULE.md, CHUNKS.md); Mark +0.075 ± 0.132 (n 257),
+    inside one SE, so his comes last.
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 3.3bb high.
 - Log captures (6 Nov): `solverInput()` copies each opponent's tally one level deep (Object.assign onto blankTally), so
