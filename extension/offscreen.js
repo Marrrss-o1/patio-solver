@@ -105,6 +105,9 @@ async function analyze(input, tab) {
     const per = solver ? 3000 : Math.ceil(total / CORES);
     const planSamples = 500 * POWER.plan;
     const turn = solver === 'turn';
+    // The friend policy's flops: its tree over every turn card is the most work it has, so each worker takes a share of the
+    // cards and the final pass adds them up (on turns and rivers it takes a few hundredths of a second there).
+    const share = typeof PokerEngine !== 'undefined' && (input.board || []).length === 3 && PokerEngine.policyRuns(input);
     const parts = await Promise.all(pool.map((slot, i) => run(slot, {
       mode: 'partial',
       input: Object.assign({}, input, {
@@ -112,7 +115,7 @@ async function analyze(input, tab) {
         turnSolver: turn, turnTimeMs: turnMs(input), turnIterations: 20000,
         flopSolver: solver === 'flop', flopTimeMs: turnMs(input), flopIterations: 20000,
         seed: ((input.seed >>> 0) + i * 2654435761) >>> 0,
-      }),
+      }, share ? { policyShare: { k: i, of: pool.length } } : {}),
     }, req)));
     if (req.cancelled) return Object.assign({}, SUPERSEDED);
     const bad = parts.find((p) => !p.ok);
@@ -124,7 +127,7 @@ async function analyze(input, tab) {
         merge: parts.map((p) => p.partial), planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
         riverIterations: (input.riverIterations || 250) * POWER.river,
         preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true,
-      }, turn ? { turnRedoMs: turnMs(input) } : {}),
+      }, turn ? { turnRedoMs: turnMs(input) } : {}, share ? { policyParts: parts.map((p) => p.policy).filter(Boolean) } : {}),
     }, req);
     if (req.cancelled) return Object.assign({}, SUPERSEDED);
     if (fin.ok) { fin.ms = Date.now() - t0; fin.workers = CORES; fin.iterationsTotal = per * CORES; fin.kernels = !!fin.kernels && parts.every((p) => p.kernels); }

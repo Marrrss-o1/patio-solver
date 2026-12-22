@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.81
+// @version      1.9.0
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -7183,7 +7183,7 @@ function ENGINE() {
       const EQF = eqFoldOf(input);
       if (EQF && input.eqFoldEq == null && input.board && EQF.streets.includes(input.board.length) && input.opponents && input.opponents.length === 1) {
         const q = createAnalysis(Object.assign({}, input, { eqFold: false, iterations: EQF.iters, turnSolver: false, flopSolver: false,
-          riverSolver: false, partial: false, merge: undefined, mix: false, seed: 0x5eed, lookahead: false }));
+          riverSolver: false, partial: false, merge: undefined, mix: false, seed: 0x5eed, lookahead: false, policy: undefined }));
         while (q.step(5000) < 1);
         const r = q.result();
         input = Object.assign({}, input, { eqFoldEq: r.equity ? r.equity.share : 0.5 });
@@ -8837,7 +8837,56 @@ function ENGINE() {
       };
     }
 
+    // The friend policy (FRIEND_POLICY, on since v1.9.0; input.policy: false is the old advice). The usual advice is worked out exactly as without it
+    // (usualResult); then each option's EV is the policy's and the usual one mixed (cfg.w) and policyPick takes one. The
+    // usual pick stays in the result (policy.main, with the policy's EV for it) and so do both EVs of every option
+    // (policy.acts), so later hands can judge the two against each other. Where the policy can't be used (policy.why) the
+    // usual advice stands.
+    const PLC = policyOf(input);
+    const policyRun = (options, extra) => policySolve(input, PLC, options, Object.assign({ strengths,
+      pre: PLC.pre === 'main' ? input.opponents.map((oi, i) => buildRange(opps[i].stats, { pre: opps[i].actions.pre }, strengths, [], oi.sizes, oi.pfAggressor, oi.position)) : null }, extra));
+    // The options: the ones the usual advice has an EV for. Where the Monte Carlo decides they are its scenarios, in one
+    // fixed order, so the workers' parts of a flop (input.policyShare) and the final pass (input.policyParts) walk the same
+    // lines.
+    const policyMenu = (r) => {
+      const m = [], add = (x) => { if (x && isFinite(x.amount) && !m.some((y) => y.kind === x.kind && Math.abs(y.amount - x.amount) < 1e-6)) m.push({ kind: x.kind, amount: x.amount, label: x.label, sizeLabel: x.sizeLabel || '' }); };
+      if (!r || r.scenarios.every((x) => r.ranked.includes(x))) scenarios.forEach(add); else r.ranked.forEach(add);
+      if (r) add(r.best);
+      return m;
+    };
+    const policyPart = () => (PLC && input.policyShare ? policyRun(policyMenu(null), { share: input.policyShare }).part || null : null);
+    let policyDone = null;
     function result() {
+      const r = usualResult();
+      if (!PLC) return r;
+      const was = r.best, menu = policyMenu(r), q = policyDone || (policyDone = policyRun(menu, { parts: input.policyParts }));
+      if (q.why) return Object.assign(r, { policy: { used: false, why: q.why } });
+      const w = policyWeight(PLC, opps.length), like = (a) => (y) => y.kind === a.kind && Math.abs(y.amount - a.amount) < 1e-6;
+      const all = q.acts.map((a) => {
+        const x = menu.find(like(a)), u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
+        return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, ev: ue == null ? (w >= 1 ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
+      }), acts = all.filter((a) => a.ev != null);
+      const eqUsual = r.equity ? r.equity.share : null, pick = policyPick(acts, was, eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), street, PLC, toCall);
+      if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
+      const best = pick.best, ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
+      const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
+      const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
+      const bins = fpBins(board, strengths[street]), bare = (w) => { let a = 0, z = 0; for (let k = 0; k < NUM_COMBOS; k++) if (w[k] > 0 && bins[k] !== 65535) { z += w[k]; if (!(bins[k] & 1)) a += w[k]; } return z > 0 ? a / z : null; };
+      const call = acts.find((a) => a.kind === 'call' || a.kind === 'check'), need = toCall > 0 && street < 5 && call && call.ev < 0 && q.eq > 0 ? toCall / q.eq - potWin - toCall : 0;
+      return Object.assign(out, {
+        equity: { share: q.eq, win: q.eq, tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
+        solver: { kind: 'policy', field: opps.length > 1 ? opps.length : 0, ms: q.ms, nodes: q.nodes },
+        // Their likely hands, and how often a bettor has no pair of his own or better, from the policy's ranges.
+        opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs, bluffChance: o.bluffChance == null ? null : bare(g.w) }); }),
+        policy: {
+          used: true, w, guard: pick.guard ? { kind: pick.guard.kind, amount: pick.guard.amount, ev: pick.guard.ev } : null,
+          main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
+          acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
+        },
+      });
+    }
+
+    function usualResult() {
       for (const sc of scenarios) {
         if (sc.kind === 'fold') { sc.ev = sc.evRead = sc.evWorst = 0; sc.se = 0; continue; }
         const n = Math.max(1, sc.n);
@@ -9093,7 +9142,7 @@ function ENGINE() {
     }
 
     const solvedOut = () => (solved ? Object.assign({ kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) }, solved.ac ? { ac: true } : {}) : null);
-    return { step, result, partial, solvedOut, target, scenarios };
+    return { step, result, partial, solvedOut, policyPart, target, scenarios };
   }
 
   // Average the solves of several workers (same spot, different random river cards).
@@ -9192,9 +9241,876 @@ function ENGINE() {
   function analyzeSync(input) {
     const a = createAnalysis(input);
     while (a.step(5000) < 1);
-    return input.partial ? { partial: a.partial(), solved: a.solvedOut() } : a.result();
+    return input.partial ? Object.assign({ partial: a.partial(), solved: a.solvedOut() }, input.policyShare ? { policy: a.policyPart() } : {}) : a.result();
   }
 
+  /*
+   * ---- Friend policy (FRIEND_POLICY, on since v1.9.0; input.policy: false is the old advice, an object replaces fields) ----
+   *
+   * One model of how a friend plays each hand he can hold: P(action | his two cards, the public situation, his own read).
+   * The same model leaves his range after what he has done and says what every hand in it does next. Before, the two were
+   * separate: past calls were read with 45% noise (rangeNoise) while the answers to hero's next bet came from a sharp cut
+   * at the read's fold rate, so the callers were always the top of the range; 28% of 560 shown river callers sat below the
+   * bottom tenth of the callers it predicted.
+   *
+   * The model: a logistic step for each choice (continue, raise, bet, and the size's class), its strength slope moving
+   * with the price in big blinds, the street, who bet the street before, how many are in and the player's own reads
+   * (computeStats), fitted by maximum likelihood on every hand of the logs from the deal (hidden hands summed out).
+   * The player's own newest decisions move each step by a log-odds offset (FP_OWN).
+   *
+   * Hero's best play against it needs no equilibrium: a friend's play depends on his own cards and the public state only,
+   * so hero's EV is an exact walk over the public tree (policySolve), each friend's range carried as weights over hands.
+   * Notes, numbers and what it was decided on: CLAUDE.md, Friend policy.
+   */
+  // Coefficients (fitted on all logs to 15 Dec; scripts in audit-2026-12-22/policy/). f: features, t: a row per feature
+  // over the hand columns. After the flop: 1, hats of S (share of all hands beaten) at KN, 10 x Q (mean chance to
+  // improve), S - 0.5, no pair of its own. Before: 1, hats of the starting hand's place Sp at KP, seven shape flags.
+  const FP_PARAMS = {KN:[0.05,0.2,0.35,0.5,0.65,0.78,0.88,0.96],KP:[0.05,0.2,0.35,0.5,0.65,0.8,0.9,0.98],Q:[0.0,0.03433,0.06664,0.10996,0.17232,0.28671],
+    Sp:[0.73529,0.00452,0.01357,0.03167,0.02262,0.04072,0.07692,0.11312,0.19759,0.26697,0.3635,0.48115,0.64706,0.08296,0.7911,0.04977,0.08899,0.06787,0.05882,0.09804,0.1644,0.22474,0.31523,0.41176,0.53544,0.68024,0.10407,0.17949,0.83484,0.15535,0.13424,0.12519,0.14329,0.17345,0.25792,0.33635,0.4359,0.55958,0.72247,0.14932,0.30618,0.42986,0.86652,0.21569,0.20664,0.23379,0.24284,0.27602,0.37255,0.4721,0.58673,0.75113,0.10709,0.1825,0.3454,0.45701,0.91327,0.28507,0.30015,0.3273,0.35143,0.42383,0.51433,0.61991,0.74208,0.11916,0.18552,0.25189,0.40573,0.52036,0.94495,0.3816,0.39668,0.44495,0.49321,0.55053,0.66214,0.79789,0.18854,0.19155,0.2911,0.34238,0.49925,0.60483,0.96757,0.46305,0.5264,0.57164,0.62896,0.70437,0.82504,0.24887,0.29412,0.3092,0.38763,0.454,0.58069,0.67119,0.97511,0.59578,0.63801,0.69231,0.78431,0.85671,0.32127,0.35747,0.39065,0.40271,0.50226,0.56561,0.66817,0.75716,0.97964,0.71342,0.76923,0.84163,0.90347,0.4178,0.45098,0.48718,0.5083,0.54148,0.61086,0.68627,0.77526,0.85068,0.98416,0.81297,0.8733,0.92308,0.50528,0.54449,0.57768,0.60181,0.61388,0.65611,0.72851,0.80694,0.87934,0.9095,0.98869,0.88839,0.93514,0.60784,0.65309,0.67421,0.69834,0.73152,0.7632,0.80392,0.86275,0.89744,0.92911,0.94872,0.99321,0.95475,0.76018,0.77828,0.819,0.84766,0.83107,0.88235,0.89442,0.91704,0.94118,0.96078,0.9638,0.97134,0.99774],
+    sub:{
+    cont:{f:["one","turn","river","mwF","mwA","un","chk","ra","raMW","lp","lf","rdf","uF"],t:[[0.3403,-2.7218,-1.8672,-1.2678,-0.1006,-0.0705,0.9128,2.3784,2.9636,1.7442,0,-1.2537],[0.0285,0.1766,-0.3594,-0.0917,-0.5014,0.0802,0.3139,0.2435,0.1478,0.5449,0,0.2119],[0.984,-0.0491,0.0938,0.3616,-0.2307,0.0196,0.2574,-0.276,0.1514,-0.6115,0,0.1817],[-0.7398,0,0,0,0,0,0,0,0,0,0.9439,0],[-1.0641,0,0,0,0,0,0,0,0,0,-0.4166,0],[0.1425,0,0,0,0,0,0,0,0,0,0,0],[-0.1129,0,0,0,0,0,0,0,0,0,0,0],[0.0501,0,0,0,0,0,0,0,0,0,0.2189,0],[-0.4102,0,0,0,0,0,0,0,0,0,0,0],[-0.7136,0,0,0,0,0,0,0,0,0,0.2155,0],[-0.2455,0,0,0,0,0,0,0,0,0,-1.0346,0],[-0.626,0,0,0,0,0,0,0,0,0,0,0],[1.4863,0,0,0,0,0,0,0,0,0,0,0]]},
+    raise:{f:["one","turn","river","mw","un","chk","ra","lp","lf","rdr","uR"],t:[[-1.6363,-0.0921,-0.0205,-0.7956,-0.898,-0.712,-0.1849,-0.1208,1.733,-0.1173,0,-0.3157],[0.1798,-0.2431,0.1118,0.0139,-0.052,-0.1501,0.2242,-0.1739,0.3291,-0.5352,0,0.2113],[0.4144,0.4119,0.2377,-0.167,-0.1094,-0.8111,-0.3155,0.4019,0.4896,0.4159,0,0.6318],[0.2633,0,0,0,0,0,0,0,0,0,0,0],[-0.1615,0,0,0,0,0,0,0,0,0,0,0],[0.3104,0,0,0,0,0,0,0,0,0,0,0],[-0.3165,0,0,0,0,0,0,0,0,0,-0.5682,0],[-0.1159,0,0,0,0,0,0,0,0,0,-0.9257,0],[-0.054,0,0,0,0,0,0,0,0,0,0,0],[1.1851,0,0,0,0,0,0,0,0,0,0,0],[1.4491,0,0,0,0,0,0,0,0,0,0,0]]},
+    bet:{f:["one","turn","river","mw","last","lpot","spr","rdo","aggr*flop","lead*flop","stab*flop","aggr*turn","lead*turn","stab*turn","aggr*river","lead*river","stab*river","uO"],t:[[-0.7767,-0.8519,-0.9694,-0.7038,-0.4604,-0.0168,0.3455,0.9276,1.2113,0.8552,0,-0.8143],[0.311,0.1384,0.1046,-0.1309,-0.0036,-0.3785,-0.0592,-0.1527,0.5856,-0.4551,0,0.4195],[0.8413,-0.026,-0.0603,0.0629,-0.6316,-0.2416,-0.2124,0.3566,1.0327,-1.3209,0,0.2736],[-0.0793,0,0,0,0,0,0,0,0,0,1.0806,0],[0.0706,0,0,0,0,0,0,0,0,0,0,0],[-0.0031,0,0,0,0,0,0,0,0,0,-0.8953,0],[0.038,0,0,0,0,0,0,0,0,0,0,0],[1.117,0,0,0,0,0,0,0,0,0,0,0],[0.0323,0,0,0,0,0,0,0,0,0,-0.2658,0],[0.2141,0,0,0,0,0,0,0,0,0,-0.059,0],[0.1297,0,0,0,0,0,0,0,0,0,0.5514,0],[0.5212,0,0,0,0,0,0,0,0,0,0.2924,0],[-0.456,0,0,0,0,0,0,0,0,0,-0.738,0],[-0.6593,0,0,0,0,0,0,0,0,0,0.4385,0],[-0.1388,0,0,0,0,0,0,0,0,0,-0.5788,0],[-1.3045,0,0,0,0,0,0,0,0,0,-0.045,0],[-0.8489,0,0,0,0,0,0,0,0,0,-0.2361,0],[1.1373,0,0,0,0,0,0,0,0,0,0,0]]},
+    pcont:{f:["one","first","over","sbu","cold1","bb1","limped","cold2","called2","raised2","first*rv","over*rv","sbu*rv","first*behp","over*limps","np2","cold1*lcs","bb1*lcs","limped*lcs","cold1*lcb","bb1*lcb","limped*lcb","cold2*lcb","called2*lcb","raised2*lcb","lcx","callers","odds","short","cold1*rv","bb1*rv","limped*rcc","cold2*rv","called2*rcc","raised2*rcc","myin","uPF"],t:[[0.2171,-1.5701,-1.2968,-0.8862,0.1763,0.1977,0.922,1.0686,1.5331,1.0675,1.3375,0.8321,1.0696,0,0,0],[0.2356,-0.2915,-0.3059,-0.0768,0.1437,0.2665,0.1556,0.1891,-0.0021,0.4982,0.0447,0.3839,0.1215,0,0,0],[0.4236,-0.1107,-0.1094,-0.2365,-0.1056,0.2922,0.1904,0.124,0.0968,0.3572,0.0579,0.1601,0.1599,0,0,0],[1.1531,-0.3012,0.0362,0.2893,-0.2093,0.1685,0.2772,0.0715,0.0523,0.3868,0.0331,0.0843,0.1657,0,0,0],[-0.3341,-0.3973,-0.4104,-0.2065,0.0747,0.4201,0.4996,0.0832,-0.1747,-0.3059,-0.0175,0.2,0.147,0,0,0],[0.2006,-0.282,-0.1245,-0.0554,-0.1913,-0.2687,0.4438,0.3638,0.1812,0.5355,-0.0684,0.4643,0.2841,0,0,0],[0.0895,0.3508,0.2327,0.0198,0.2598,-0.3119,-0.1616,-0.1133,-0.2465,-0.3253,-0.2544,-0.1716,-0.1247,0,0,0],[-1.0297,0.0975,0.1431,-0.0422,-0.1433,-0.1007,0.0022,-0.2925,-0.0073,-0.108,0.2714,-0.0342,-0.3309,0,0,0],[-0.9639,-0.0549,-0.0158,-0.1102,0.1824,-0.3993,-0.6636,0.1929,0.5472,-0.4781,0.1865,-0.3361,-0.0101,0,0,0],[0.3049,0.1961,-0.1043,-0.0325,0.0717,0.0246,-0.287,-0.0864,0.3193,-0.2109,0.1919,-0.485,-0.0597,0,0,0],[0.9371,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.6826,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.3593,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0187,0,0,0,0,0,0,0,0,0,0,0,0,0.5683,0,0],[0.1703,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.3093,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-1.0945,0,0,0,0,0,0,0,0,0,0,0,0,-0.1562,0,0],[-1.2466,0,0,0,0,0,0,0,0,0,0,0,0,-0.2468,0,0],[-1.449,0,0,0,0,0,0,0,0,0,0,0,0,-0.2588,0,0],[-0.7203,0,0,0,0,0,0,0,0,0,0,0,0,-0.4846,0,0],[-0.4124,0,0,0,0,0,0,0,0,0,0,0,0,-0.1173,0,0],[-1.2323,0,0,0,0,0,0,0,0,0,0,0,0,-0.0571,0,0],[-0.8493,0,0,0,0,0,0,0,0,0,0,0,0,0.0577,0,0],[-1.0142,0,0,0,0,0,0,0,0,0,0,0,0,0.2036,0,0],[-0.9788,0,0,0,0,0,0,0,0,0,0,0,0,0.0182,0,0],[-0.7513,0,0,0,0,0,0,0,0,0,0,0,0,0.3136,0,0],[-0.5623,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-1.3332,0,0,0,0,0,0,0,0,0,0,0,0,0.0347,0,0],[-0.3516,0,0,0,0,0,0,0,0,0,0,0,0,0.1074,0,0],[0.5401,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1.7686,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.6293,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.9492,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.6046,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.5542,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.1976,0,0,0,0,0,0,0,0,0,0,0,0,0.1379,0,0],[1.651,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+    praise:{f:["one","first","over","sbu","cold1","bb1","limped","cold2","called2","raised2","bbo","first*rpv","over*rpv","sbu*rpv","bbo*rpv","first*behp","over*limps","np2","cold1*rt","bb1*rt","limped*rcr","cold2*rcr","called2*rcr","raised2*rcr","cold1*lcs","bb1*lcs","limped*lcs","cold1*lcb","bb1*lcb","lcx","callers","short","myin","uPR"],t:[[-2.1631,-0.8459,-0.9232,-1.2028,-1.0014,-0.0305,-0.0789,1.0634,1.5772,0.1645,0.9427,0.5101,0.3293,0,0,0],[0.7181,0.3909,-0.1918,0.1888,-0.0643,-0.1655,-0.1049,0.2922,-0.1061,0.5093,-0.1106,0.1683,-0.0496,0,0,0],[0.5618,-0.0438,0.1802,-0.4924,-0.3968,-0.0388,0.3212,0.4804,0.1772,-0.1598,0.1993,0.0746,-0.0864,0,0,0],[0.5103,-0.4085,-0.5995,0.2569,0.636,0.1555,0.2694,0.2607,-0.4005,0.3636,0.3265,0.4247,0.4865,0,0,0],[0.5462,-0.1125,0.4742,-0.2428,-0.271,-0.0447,0.0396,-0.0667,0.4059,-0.0058,0.0457,-0.2194,0.458,0,0,0],[-0.0577,0.2985,0.1411,-0.2229,0.2194,-0.112,-0.2213,-0.253,0.131,-0.1291,-0.2137,0.4871,0.3461,0,0,0],[-1.4938,-0.1022,-0.1849,-0.1512,-0.2231,-0.074,-0.4825,0.063,0.657,-0.0776,0.3859,-0.1901,-0.2107,0,0,0],[-0.5716,0.0199,0.217,-0.0475,-0.0352,0.2383,0.0222,-0.3313,-0.274,-0.0166,-0.0332,-0.208,-0.2149,0,0,0],[-1.2373,0.0003,0.0009,-0.0111,-0.0855,0.0785,-0.0384,-0.1716,-0.1854,-0.2674,-0.2473,-0.019,-0.3077,0,0,0],[-2.0723,-0.0468,-0.0148,-0.008,-0.0562,-0.1178,-0.3759,-0.545,0.4736,-0.3963,-0.0603,-0.1513,-0.0244,0,0,0],[0.9101,-0.4188,-0.4841,0.1287,-0.2241,0.0579,0.5308,0.803,-0.0901,0.2269,0.022,-0.1968,-0.287,0,0,0],[1.2565,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.8242,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1.2516,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.699,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0317,0,0,0,0,0,0,0,0,0,0,0,0,0.2664,0,0],[0.5455,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0049,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1.4448,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.6605,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.6501,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.2774,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.1285,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1.3353,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-1.0325,0,0,0,0,0,0,0,0,0,0,0,0,-0.1619,0,0],[-0.9869,0,0,0,0,0,0,0,0,0,0,0,0,0.0795,0,0],[-0.8206,0,0,0,0,0,0,0,0,0,0,0,0,-0.3971,0,0],[-0.01,0,0,0,0,0,0,0,0,0,0,0,0,-0.033,0,0],[-0.2243,0,0,0,0,0,0,0,0,0,0,0,0,-0.0745,0,0],[-0.4489,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.1505,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.3079,0,0,0,0,0,0,0,0,0,0,0,0,0.0605,0,0],[-0.01,0,0,0,0,0,0,0,0,0,0,0,0,-0.0109,0,0],[1.6544,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+    big:{f:["one","turn","river","mw","lpot","lroom","aggr*flop","aggr*turn","aggr*river"],t:[[-0.403,0,0,0,0,0,0,0.2634,0.433,-0.0087,-0.031,0],[-0.0677,0,0,0,0,0,0,-0.2562,0.3616,0,0,0],[0.3174,0,0,0,0,0,0,0.4817,0.9197,0,0,0],[-0.2419,0,0,0,0,0,0,0,0,0,0,0],[-0.7282,0,0,0,0,0,0,0,0,0,0,0],[0.1636,0,0,0,0,0,0,0,0,0,0,0],[-0.331,0,0,0,0,0,0,0,0,0,0,0],[-0.7005,0,0,0,0,0,0,0,0,0,0,0],[-0.4733,0,0,0,0,0,0,0,0,0,0,0]]},
+    over:{f:["one","turn","river","mw","lpot","lroom","aggr*flop","aggr*turn","aggr*river"],t:[[-1.1787,0,0,0,0,0,0,0.8592,0.5299,0.0856,-0.0626,0],[-0.1012,0,0,0,0,0,0,-0.3555,0.3718,0,0,0],[0.3194,0,0,0,0,0,0,-0.158,0.3435,0,0,0],[0.1765,0,0,0,0,0,0,0,0,0,0,0],[-0.427,0,0,0,0,0,0,0,0,0,0,0],[-0.1848,0,0,0,0,0,0,0,0,0,0,0],[-0.2158,0,0,0,0,0,0,0,0,0,0,0],[-0.497,0,0,0,0,0,0,0,0,0,0,0],[-0.0644,0,0,0,0,0,0,0,0,0,0,0]]},
+    tiny:{f:["one","turn","river","mw","lpot","lroom","aggr*flop","aggr*turn","aggr*river"],t:[[-0.0223,0,0,0,0,0,0,-0.2295,-0.8018,-0.1828,0.331,0],[-0.04,0,0,0,0,0,0,-0.0727,0.0823,0,0,0],[-0.0224,0,0,0,0,0,0,-0.471,-0.4492,0,0,0],[0.4323,0,0,0,0,0,0,0,0,0,0,0],[0.3599,0,0,0,0,0,0,0,0,0,0,0],[-0.3447,0,0,0,0,0,0,0,0,0,0,0],[-0.1253,0,0,0,0,0,0,0,0,0,0,0],[0.4908,0,0,0,0,0,0,0,0,0,0,0],[0.3459,0,0,0,0,0,0,0,0,0,0,0]]},
+    bigR:{f:["one","turn","river","mw","lpot","lroom"],t:[[-0.5243,0,0,0,0,0,0,-0.4018,0.479,-0.4929,0.2083,0],[-0.1366,0,0,0,0,0,0,0,0,0,0,0],[0.6568,0,0,0,0,0,0,0,0,0,0,0],[-0.4579,0,0,0,0,0,0,0,0,0,0,0],[-0.2897,0,0,0,0,0,0,0,0,0,0,0],[0.0562,0,0,0,0,0,0,0,0,0,0,0]]},
+    overR:{f:["one","turn","river","mw","lpot","lroom"],t:[[-0.7694,0,0,0,0,0,0,0.4665,0.1286,-0.8033,0.2028,0],[-0.5428,0,0,0,0,0,0,0,0,0,0,0],[-0.2146,0,0,0,0,0,0,0,0,0,0,0],[0.2104,0,0,0,0,0,0,0,0,0,0,0],[0.0585,0,0,0,0,0,0,0,0,0,0,0],[-0.264,0,0,0,0,0,0,0,0,0,0,0]]},
+    bigO:{f:["one","over","sbu","bbo","np2","eff0","limps"],t:[[-0.9393,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0109,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.2012,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.5398,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.1531,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.433,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.3678,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+    hugeO:{f:["one","over","sbu","bbo","np2","eff0","limps"],t:[[-0.5724,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.1373,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0028,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0537,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0196,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.5925,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.2295,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+    bigQ:{f:["one","lcb","np2","eff0","callers","raised2"],t:[[-0.1729,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0645,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.7055,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.6738,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.0472,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.9028,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},
+    hugeQ:{f:["one","lcb","np2","eff0","callers","raised2"],t:[[-0.384,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.1728,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0047,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.5812,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.2158,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0086,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]}}};
+  const FP_K = 480, FP_KR = 80, FP_KS = 40, FP_QCUT = [0.02, 0.05, 0.09, 0.14, 0.22];
+  const fpSig = (z) => 1 / (1 + Math.exp(-z));
+  const fpLg = (p) => { const x = p < 0.01 ? 0.01 : p > 0.99 ? 0.99 : p; return Math.log(x / (1 - x)); };
+  const fpClip = (x, a, b) => (x < a ? a : x > b ? b : x);
+  function fpHats(x, kn) {
+    const o = new Array(kn.length).fill(0), n = kn.length;
+    if (x <= kn[0]) { o[0] = 1; return o; }
+    if (x >= kn[n - 1]) { o[n - 1] = 1; return o; }
+    let j = 0; while (x > kn[j + 1]) j++;
+    const w = (x - kn[j]) / (kn[j + 1] - kn[j]);
+    o[j] = 1 - w; o[j + 1] = w;
+    return o;
+  }
+  // Parameters ready to use: every step's feature names split at '*', its rows of coefficients.
+  function fpModel(raw) {
+    const m = { KN: raw.KN, KP: raw.KP, Q: raw.Q, sub: {} };
+    for (const k of Object.keys(raw.sub)) m.sub[k] = { keys: raw.sub[k].f.map((x) => x.split('*')), t: raw.sub[k].t };
+    m.hat = []; for (let i = 0; i < FP_KS; i++) m.hat.push(fpHats((i + 0.5) / FP_KS, raw.KN));
+    // The 16 hand columns of each of the 169 starting hands (by COMBO_CLASS).
+    m.pre = [];
+    for (let cl = 0; cl < 169; cl++) {
+      const row = Math.floor(cl / 13), col = cl % 13, suited = row < col, pair = row === col;
+      const hi = 12 - Math.min(row, col), lo = 12 - Math.max(row, col), gap = hi - lo;
+      const S = raw.Sp[suited ? hi * 13 + lo : lo * 13 + hi];
+      m.pre.push([1].concat(fpHats(S, raw.KP), [suited ? 1 : 0, pair ? 1 : 0, !pair && gap <= 2 && hi < 12 ? 1 : 0, hi === 12 ? 1 : 0, S - 0.5, pair && hi <= 5 ? 1 : 0, lo >= 8 && !pair ? 1 : 0]));
+    }
+    return m;
+  }
+  function fpCoef(sub, c) {
+    const nb = sub.t[0].length, o = new Float64Array(nb);
+    for (let i = 0; i < sub.t.length; i++) {
+      let x = 1; for (const k of sub.keys[i]) { const v = c[k]; if (!v) { x = 0; break; } x *= v; }
+      if (x === 0) continue;
+      const r = sub.t[i]; for (let j = 0; j < nb; j++) o[j] += x * r[j];
+    }
+    return o;
+  }
+  // Probability of "yes" by table bin: 480 before the river ((strength * 6 + chance) * 2 + pair), 80 on it.
+  function fpPost(m, name, c, n) {
+    const t = fpCoef(m.sub[name], c), river = n === 5, o = new Float64Array(river ? FP_KR : FP_K);
+    for (let s = 0; s < FP_KS; s++) {
+      const h = m.hat[s]; let z = t[0] + t[10] * ((s + 0.5) / FP_KS - 0.5);
+      for (let j = 0; j < 8; j++) if (h[j]) z += h[j] * t[1 + j];
+      if (river) { o[s * 2] = fpSig(z + t[11]); o[s * 2 + 1] = fpSig(z); continue; }
+      for (let q = 0; q < 6; q++) { const y = z + 10 * m.Q[q] * t[9], b = (s * 6 + q) * 2; o[b] = fpSig(y + t[11]); o[b + 1] = fpSig(y); }
+    }
+    return o;
+  }
+  function fpPre(m, name, c) {
+    const t = fpCoef(m.sub[name], c), o = new Float64Array(169);
+    for (let k = 0; k < 169; k++) { const b = m.pre[k]; let z = 0; for (let j = 0; j < 16; j++) if (b[j]) z += b[j] * t[j]; o[k] = fpSig(z); }
+    return o;
+  }
+
+  // ---- The public state, from the hand's history ----
+  // Players in the order they act after the flop (input.seats). beh: chips behind, stg: in on this street, tot: in this
+  // hand, out: folded, ai: all-in, fst: first action on this street (1 a check, 2 anything else), act: actions on it.
+  const FP_ST = { pre: 0, flop: 3, turn: 4, river: 5 };
+  const fpAggr = (a) => a === 'bet' || a === 'raise' || /^\dbet$/.test(a);
+  function fpStart(input) {
+    const names = input.seats, hist = input.history, bb = input.bigBlind > 0 ? +input.bigBlind : 1;
+    if (!Array.isArray(names) || !Array.isArray(hist) || !hist.length || names.length < 2) return null;
+    if (new Set(names).size !== names.length) return null;
+    // heroName null: the tracker's recorder, in a hand hero isn't dealt into.
+    const P = names.length, hero = names.indexOf(input.heroName);
+    if (hero < 0 && input.heroName != null) return null;
+    const start = new Array(P).fill(null), opp = new Array(P).fill(-1);
+    for (const [j, o] of (input.opponents || []).entries()) {
+      const i = names.indexOf(o.name); if (i < 0 || i === hero) return null;
+      opp[i] = j;
+      if (o.committed != null && o.stack != null) start[i] = +o.committed + +o.stack;
+    }
+    if (Array.isArray(input.seatStacks) && input.seatStacks.length === P) for (let i = 0; i < P; i++) if (isFinite(+input.seatStacks[i]) && input.seatStacks[i] != null) start[i] = +input.seatStacks[i];
+    if (start[hero] == null && input.heroCommitted != null && input.stack > 0) start[hero] = +input.heroCommitted + +input.stack;
+    // A folded player's stack is unknown in older inputs: what they put in, at least.
+    const put = new Array(P).fill(0); for (const e of hist) { const i = names.indexOf(e.who); if (i >= 0) put[i] += +e.amt || 0; }
+    for (let i = 0; i < P; i++) if (start[i] == null) start[i] = Math.max(put[i], 1e-9);
+    const z = () => new Array(P).fill(0);
+    const S = { n: 0, bb, pot: 0, cur: 0, beh: start.slice(), stg: z(), tot: z(), out: z(), ai: z(), fst: z(), act: z(), agg: -1, rs: 0, stay: 0, nag: 0, prev: -1, pfr: -1, fbet: 0, csn: z(),
+      pre: { raises: 0, limps: 0, callers: 0, seq: names.map(() => []), top: z(), blind: names.map(() => '') } };
+    return { S, P, names, hero, opp, start };
+  }
+  const fpCopy = (S) => Object.assign({}, S, { beh: S.beh.slice(), stg: S.stg.slice(), tot: S.tot.slice(), out: S.out.slice(), ai: S.ai.slice(), fst: S.fst.slice(), act: S.act.slice(), csn: S.csn.slice() });
+  function fpStreet(S, n) {
+    const P = S.beh.length;
+    S.prev = S.agg; S.n = n; S.cur = 0; S.agg = -1; S.rs = 0; S.stay = 0; S.nag = 0;
+    for (let i = 0; i < P; i++) { S.stg[i] = 0; S.fst[i] = 0; S.act[i] = 0; }
+  }
+  // Player i puts `amt` more in (or folds, checks). kind: fold, check, call, bet, raise, 3bet, sb, bb.
+  function fpAct(S, i, kind, amt, allin) {
+    if (amt > 0) { S.beh[i] = Math.max(0, S.beh[i] - amt); S.stg[i] += amt; S.tot[i] += amt; S.pot += amt; }
+    if (kind === 'sb' || kind === 'bb') {
+      if (kind === 'bb' || !S.pre.blind.includes('sb')) S.pre.blind[i] = kind;
+      S.cur = Math.max(S.cur, amt); if (allin || S.beh[i] <= 1e-9) S.ai[i] = 1;
+      return;
+    }
+    if (kind === 'fold') S.out[i] = 1;
+    if (allin || (amt > 0 && S.beh[i] <= 1e-9)) S.ai[i] = 1;
+    const ag = fpAggr(kind);
+    if (S.n === 0) {
+      const p = S.pre; p.seq[i].push(kind);
+      if (kind === 'call') { if (!p.raises) p.limps++; else p.callers++; }
+      if (ag) { p.raises++; p.callers = 0; p.top[i] = p.raises; S.pfr = i; }
+    } else if (S.n === 3) {
+      if (kind === 'bet' && !S.fbet) S.fbet = i === S.pfr ? 'cbet' : 'donk';
+      S.csn[i] = 1;
+    }
+    if (ag) { S.agg = i; S.rs = kind === 'raise' ? 1 : 0; S.stay = 0; S.nag++; }
+    else if (kind === 'call') S.stay++;
+    if (S.stg[i] > S.cur) S.cur = S.stg[i];
+    if (!S.act[i]) S.fst[i] = kind === 'check' ? 1 : 2;
+    S.act[i]++;
+  }
+  const fpPreAct = (S, i) => { const q = S.pre.seq[i]; if (!q.length) return 'pending'; if (q.includes('fold')) return 'fold'; const r = q.some((a) => fpAggr(a)); if (r) return S.pre.top[i] >= 4 ? '5bet' : S.pre.top[i] === 3 ? '4bet' : S.pre.top[i] === 2 ? '3bet' : 'raise'; return q.includes('call') ? 'call' : 'check'; };
+
+  // ---- A player's own recent play: a log-odds offset on every step of the policy ----
+  // The tracker keeps each player's newest `max` decisions of every step (tally.fpFold, fpRaise, fpBet, fpPfold, fpPraise:
+  // { l: log-odds of the policy's prediction without offsets, y: 1 when they did it, t: the hand's start }, oldest first;
+  // makePolicyRecorder). The offset is the best fit on them with a normal prior around none (sd); a decision counts
+  // lam^age, and x carry before the last break of `gap` or more. In time order over all logs: +309 +- 24 nats on the
+  // actions, and the shown hands, which it isn't fitted on, +31 +- 7.
+  const FP_OWN = { lam: 0.99, carry: 0.3, gap: 45 * 60e3, max: 150, sd: { fold: 0.4, raise: 0.3, bet: 0.5, pfold: 0.5, praise: 0.5 } };
+  const FP_OWN_F = { fold: ['uF', -1, 'fpFold'], raise: ['uR', 1, 'fpRaise'], bet: ['uO', 1, 'fpBet'], pfold: ['uPF', -1, 'fpPfold'], praise: ['uPR', 1, 'fpPraise'] };
+  function fpOffset(list, now, sd) {
+    if (!Array.isArray(list) || !list.length) return 0;
+    const q = list.length > FP_OWN.max ? list.slice(-FP_OWN.max) : list, n = q.length, w = new Array(n);
+    let x = 1, next = now;
+    for (let i = n - 1; i >= 0; i--) {
+      if (next != null && q[i].t != null && next - q[i].t >= FP_OWN.gap) { next = null; x = FP_OWN.carry; } else if (next != null) next = q[i].t;
+      w[i] = x * Math.pow(FP_OWN.lam, n - 1 - i);
+    }
+    let u = 0; const v = 1 / (sd * sd);
+    for (let it = 0; it < 12; it++) {
+      let g = -u * v, h = v;
+      for (let i = 0; i < n; i++) { const p = fpSig(q[i].l + u); g += w[i] * (q[i].y - p); h += w[i] * p * (1 - p); }
+      const d = g / h; u += d; if (Math.abs(d) < 1e-6) break;
+    }
+    return u;
+  }
+  // As the model's features: { uF, uR, uO, uPF, uPR }, all of them "does it more" (continues, raises, bets).
+  function fpOwn(tally, now) {
+    const o = {}; if (!tally) return o;
+    for (const k of Object.keys(FP_OWN_F)) { const [f, sign, list] = FP_OWN_F[k], u = fpOffset(tally[list], now, FP_OWN.sd[k]); if (u) o[f] = sign * u; }
+    return o;
+  }
+
+  // ---- A player's own reads, as the engine makes them, for the situations the policy asks about (cached) ----
+  function fpReads(o, input, own) {
+    const style = input.tableStyle || 'typical', pool = input.pool, cache = new Map();
+    const base = computeStats(o.tally || {}, style, pool);
+    const at = (n, mw, line, rr) => { const k = n + '|' + (mw ? 1 : 0) + '|' + line + '|' + (rr ? 1 : 0); let s = cache.get(k); if (!s) { s = computeStats(o.tally || {}, style, pool, { street: n, reraised: !!rr, line, multiway: !!mw }); cache.set(k, s); } return s; };
+    return { base, at, pos: o.position || null, own: own === false ? {} : o.fpOwn || fpOwn(o.tally, input.handT) };
+  }
+
+  // ---- The situation as the policy's features ----
+  function fpFacePost(S, i, rd) {
+    const bb = S.bb, P = S.beh.length, n = S.n, fc = Math.max(0, S.cur - S.stg[i]);
+    let k = 0, eff = 0, last = 1;
+    for (let j = 0; j < P; j++) { if (S.out[j]) continue; k++; if (j !== i) eff = Math.max(eff, S.beh[j] + S.stg[j]); if (j > i && !S.ai[j]) last = 0; }
+    eff = Math.min(S.beh[i] + S.stg[i], eff) / bb;
+    const mw = k >= 3 ? 1 : 0, pot = S.pot / bb, sb = S.stg[i] / bb, f0 = fc / bb;
+    const c = { one: 1, flop: n === 3 ? 1 : 0, turn: n === 4 ? 1 : 0, river: n === 5 ? 1 : 0, mw, last, canr: eff > S.cur / bb + 1e-6, fc: f0, pot, sb, eff };
+    c.lpot = Math.log(fpClip(pot, 1, 400) / 10);
+    const room = Math.max(0, eff - sb - f0) / Math.max(0.5, pot + f0);
+    c.lroom = Math.log(fpClip(room, 0.1, 30) / 3);
+    const pv = S.prev; c.aggr = c.lead = c.stab = 0;
+    if (pv === i) c.aggr = 1; else if (pv >= 0 && !S.out[pv] && !S.ai[pv]) { if (S.act[pv] > 0) c.stab = 1; else c.lead = 1; }
+    const rr = /^\dbet$/.test(S.pre.seq ? fpPreAct(S, i) : '');
+    if (fc > 0) {
+      const st = S.stay > 0 ? 1 : 0, f = fc / Math.max(1, S.pot - fc);
+      c.mwF = mw * (1 - st); c.mwA = mw * st; c.un = S.act[i] ? 0 : 1; c.chk = S.act[i] && S.fst[i] === 1 ? 1 : 0; c.ra = S.rs ? 1 : 0; c.raMW = c.ra * mw;
+      const price = eff > 0 ? Math.min(f0, eff) : f0;
+      c.lp = Math.log(fpClip(price, 0.3, 300) / 6); c.lf = Math.log(fpClip(f, 0.05, 3) / 0.5);
+      const line = S.act[i] ? (S.fst[i] === 1 ? 'checked' : null) : 'unacted';
+      const fold = foldAtSize(rd.at(n, mw && st, line, rr), f, n), share = streetStats(rd.at(n, mw, line, rr), n).raiseFreq;
+      c.uF = rd.own.uF || 0; c.uR = rd.own.uR || 0;
+      c.rdf = fpLg(fpClip(fold, 0.01, 0.99)) + 0.6; c.rdr = fpLg(fpClip(share, 0.005, 0.9)) + 2.2; c.f = f;
+    } else {
+      c.spr = Math.log(fpClip(Math.max(0, eff - sb) / Math.max(0.5, pot), 0.05, 30) / 3);
+      const cbet = n === 3 && S.pfr === i && !S.csn[i] && !S.fbet;
+      c.uO = rd.own.uO || 0;
+      c.rdo = fpLg(predictAction(rd.base, { kind: 'open', n, cbet, mw: !!mw }).bet) + 0.5;
+    }
+    return c;
+  }
+  const FP_CTX = ['first', 'over', 'sbu', 'bbo', 'cold1', 'bb1', 'limped', 'cold2', 'called2', 'raised2'];
+  function fpFacePre(S, i, rd) {
+    const bb = S.bb, P = S.beh.length, p = S.pre, fc = Math.max(0, S.cur - S.stg[i]) / bb, seq = p.seq[i], act = seq.length;
+    let eff = 0, beh = 0;
+    for (let j = 0; j < P; j++) { if (S.out[j] || j === i) continue; eff = Math.max(eff, S.beh[j] + S.stg[j]); if (!S.ai[j] && !p.seq[j].length) beh++; }
+    eff = Math.min(S.beh[i] + S.stg[i], eff) / bb;
+    const cb0 = S.cur / bb, cb = Math.max(cb0, 1), rs = p.raises, bl = p.blind[i], pot = S.pot / bb, sb = S.stg[i] / bb, put = S.tot[i] / bb, stk = S.beh[i] / bb;
+    const raised = seq.some((a) => fpAggr(a)), c = { one: 1, fc, pot, sb, eff, cb, canr: eff > cb0 + 1e-6 };
+    const x = rs === 0 ? (bl === 'bb' || (fc <= 0) ? 'bbo' : bl === 'sb' ? 'sbu' : p.limps > 0 ? 'over' : 'first')
+      : rs === 1 ? (act === 0 ? (bl === 'bb' ? 'bb1' : 'cold1') : 'limped') : act === 0 ? 'cold2' : raised ? 'raised2' : 'called2';
+    c[x] = 1; c.ctx = x;
+    const g = rd.pos && rd.base.byPos && rd.base.byPos[rd.pos] ? rd.base.byPos[rd.pos] : rd.base, s = rd.base;
+    c.lcs = rs > 0 ? Math.min(Math.log(cb / 4), Math.log(2)) : 0; c.lcb = rs > 0 ? fpClip(Math.log(cb / 8), 0, Math.log(30 / 8)) : 0; c.lcx = rs > 0 ? Math.max(0, Math.log(cb / 30)) : 0;
+    c.odds = rs > 0 ? (fc / Math.max(0.1, pot + fc) - 0.33) * 3 : 0; c.callers = Math.min(3, p.callers); c.limps = Math.min(3, p.limps); c.behp = Math.min(5, beh); c.np2 = P === 2 ? 1 : 0;
+    c.eff0 = Math.log(fpClip(eff, 2, 400) / 100); c.short = Math.max(0, -Math.log(fpClip(eff, 2, 400) / 40)); c.myin = rs > 0 ? fpClip(put / Math.max(1e-6, put + stk), 0, 1) : 0;
+    c.uPF = rd.own.uPF || 0; c.uPR = rd.own.uPR || 0;
+    c.rv = fpLg(g.vpip) - fpLg(0.6); c.rt = fpLg(s.threeBet) - fpLg(0.17); c.rpv = fpLg(fpClip(g.pfr / fpClip(g.vpip, 0.02, 1), 0.02, 0.97)) - fpLg(0.33);
+    if (rs > 0) {
+      let cont = 0.5, share = 0.15;
+      if (fc > 0) {
+        const facing = S.cur - S.stg[i], ctx = { street: 0, bigBlind: bb, heroBet: 0, raisedRead: true, reraiserRead: true, pfLimpCurve: P === 2 ? PF_LIMP_CURVE : null };
+        const q = continueRule({ stats: s, pending: !act, actions: { pre: act ? fpPreAct(S, i) : 'pending' }, committed: S.tot[i], behind: S.beh[i] }, ctx, (S.pot - facing) / S.pot, { amount: S.cur, openTo: rs === 1 ? S.cur : null });
+        cont = q.cont; share = fpClip(q.reraise / fpClip(q.cont, 0.02, 1), 0.01, 0.97);
+      }
+      c.rcc = fpLg(cont); c.rcr = fpLg(share) + 1.7;
+    } else { c.rcc = 0; c.rcr = 0; }
+    return c;
+  }
+
+  // ---- What a player did, as a likelihood per hand ----
+  // Multiplies w (1,326 hands) by P(the action, with its size | hand). bins: the hand's table bin on the board (after the flop).
+  function fpLike(m, S, i, kind, amt, rd, w, bins) {
+    const N = NUM_COMBOS, ag = fpAggr(kind), bb = S.bb;
+    if (S.n === 0) {
+      const c = fpFacePre(S, i, rd), L = new Float64Array(169).fill(1), sz = (nm, yes) => { const q = fpPre(m, nm, c); for (let k = 0; k < 169; k++) L[k] *= yes ? q[k] : 1 - q[k]; };
+      if (c.fc > 0) sz('pcont', kind !== 'fold');
+      if (kind !== 'fold' && (c.canr || ag)) sz('praise', ag);
+      if (ag) {
+        const to = (S.stg[i] + amt) / bb;
+        if (S.pre.raises === 0) { sz('bigO', to >= 4.5); if (to >= 4.5) sz('hugeO', to >= 10); }
+        else { sz('bigQ', to / c.cb >= 3); if (to / c.cb >= 3) sz('hugeQ', to / c.cb >= 5); }
+      }
+      for (let k = 0; k < N; k++) w[k] *= L[COMBO_CLASS[k]];
+      return c;
+    }
+    const c = fpFacePost(S, i, rd), K = S.n === 5 ? FP_KR : FP_K, L = new Float64Array(K).fill(1), sz = (nm, yes) => { const q = fpPost(m, nm, c, S.n); for (let k = 0; k < K; k++) L[k] *= yes ? q[k] : 1 - q[k]; };
+    if (c.fc > 0) {
+      sz('cont', kind !== 'fold');
+      if (kind !== 'fold' && (c.canr || ag)) sz('raise', ag);
+      if (ag) { const x = (amt / bb - c.fc) / Math.max(0.5, c.pot + c.fc); sz('bigR', x >= 0.7); if (x >= 0.7) sz('overR', x >= 1.5); }
+    } else {
+      sz('bet', ag);
+      if (ag) { const x = amt / bb / Math.max(0.5, c.pot); sz('big', x >= 0.65); if (x >= 0.65) sz('over', x >= 1.2); else sz('tiny', x < 0.33); }
+    }
+    for (let k = 0; k < N; k++) if (w[k] > 0) w[k] = bins[k] === 65535 ? 0 : w[k] * L[bins[k]];
+    return c;
+  }
+  // The table bin of every hand on a board (65535: blocked). 480 bins before the river, 80 on it.
+  function fpBins(board, st0) {
+    const n = board.length, st = st0 || boardStrength(board), o = new Uint16Array(NUM_COMBOS), buf = new Int32Array(8), on = new Uint8Array(13), cnt = new Uint8Array(13);
+    for (let i = 0; i < n; i++) { buf[i] = board[i]; on[board[i] >> 2] = 1; cnt[board[i] >> 2]++; }
+    let bc = 0;
+    if (n === 5) bc = evaluate(buf, 5) >> 20; else { let a = 0, b = 0; for (const x of cnt) { if (x > a) { b = a; a = x; } else if (x > b) b = x; } bc = a === 4 ? 7 : a === 3 ? (b >= 2 ? 6 : 3) : a === 2 ? (b === 2 ? 2 : 1) : 0; }
+    setBoard(buf, n);
+    for (let k = 0; k < NUM_COMBOS; k++) {
+      if (!(st.hs[k] >= 0)) { o[k] = 65535; continue; }
+      const a = COMBO_HI[k], b = COMBO_LO[k], ra = a >> 2, rb = b >> 2;
+      const s = Math.min(FP_KS - 1, Math.floor((Math.round(st.hs[k] * 60000) / 60000) * FP_KS));
+      const pr = ra === rb || on[ra] || on[rb] || (scoreHole(a, b) >> 20) > bc ? 1 : 0;
+      if (n === 5) { o[k] = s * 2 + pr; continue; }
+      const pq = Math.min(255, Math.round(st.pot[k] * 400)) / 400; let q = 0; while (q < 5 && pq >= FP_QCUT[q]) q++;
+      o[k] = (s * 6 + q) * 2 + pr;
+    }
+    return o;
+  }
+  // Every opponent's range from the deal through all they have done this hand (input.history), and the public state now.
+  // { S, P, hero, opps: [{ i seat, j index in input.opponents, w, rd }] } or null when the history can't carry it.
+  // opt: own false (no offsets), strengths (boardStrength by street, worked out already), pre (weights by index in
+  // input.opponents that stand in for what they did before the flop), log(i, entry, features, w, S) after each action.
+  function fpRanges(m, input, opt) {
+    const G = fpStart(input), A = opt || {}; if (!G) return null;
+    const { S, hero, opp } = G, board = input.board || [], N = NUM_COMBOS, bins = {}, opps = [], at = {};
+    for (let i = 0; i < G.P; i++) {
+      if (opp[i] < 0) continue;
+      const from = A.pre && A.pre[opp[i]], w = from ? Float64Array.from(from) : new Float64Array(N).fill(1), o = { i, j: opp[i], w, rd: fpReads(input.opponents[opp[i]], input, A.own) };
+      for (let k = 0; k < N; k++) if (input.hero.includes(COMBO_HI[k]) || input.hero.includes(COMBO_LO[k])) w[k] = 0;
+      opps.push(o); at[i] = o;
+    }
+    for (const e of input.history) {
+      const n = FP_ST[e.st], i = G.names.indexOf(e.who); if (n == null || i < 0) return null;
+      if (n !== S.n) { if (n < S.n || board.length < n) return null; fpStreet(S, n); }
+      const kind = e.act, amt = +e.amt || 0;
+      if (at[i] && kind !== 'sb' && kind !== 'bb' && !(n === 0 && A.pre)) {
+        if (n && !bins[n]) bins[n] = fpBins(board.slice(0, n), A.strengths && A.strengths[n]);
+        const c = fpLike(m, S, i, kind, amt, at[i].rd, at[i].w, bins[n]);
+        if (A.log) A.log(i, e, c, at[i].w, S);
+      }
+      fpAct(S, i, kind, amt, e.allin);
+    }
+    if (board.length !== S.n) { if (board.length < S.n) return null; fpStreet(S, board.length); }
+    for (const o of opps) {
+      let z = 0; for (let k = 0; k < N; k++) { if (o.w[k] > 0 && (board.includes(COMBO_HI[k]) || board.includes(COMBO_LO[k]))) o.w[k] = 0; z += o.w[k]; }
+      if (!(z > 0)) return null;
+      for (let k = 0; k < N; k++) o.w[k] /= z;
+    }
+    return { S, P: G.P, hero, opps, names: G.names };
+  }
+
+  // ---- Hero's best play against the policy ----
+  // The friends' play is a fixed function of their own cards and the public state, so hero needs only his own cards: walk
+  // the public tree (his options, their answers, the cards to come) with each friend's range as weights over hands, and
+  // take the best option at each of his decisions, exactly. A node's value is what hero gets back from it on, times the
+  // weight of the live ranges there (so ranges needn't be normalised); chips he adds are charged where he adds them.
+  const FP_HERO = 0, FP_OPP = 1, FP_WON = 2, FP_LOST = 3, FP_SHOW = 4, FP_DEAL = 5;
+  // Hero's sizes after the current decision (bets x pot, raises: extra x pot after the call), the friends' size classes by
+  // their mean in the logs, and how many bets and raises a street can have.
+  const FP_TREE = {
+    bets: { 3: [0.4, 1], 4: [0.5, 1], 5: [0.4, 0.8, 1.3] }, raise: [0.75], jam: 0.7,
+    fine: { tiny: 0.2, mid: 0.45, big: 0.93, over: 2.3, rs: 0.32, rb: 0.98, ro: 3 },
+    coarse: { small: 0.32, large: 1.25, rs: 0.38, rl: 1.6 },
+    cap0: 3, cap: 2,
+  };
+  // Hands shown at a showdown sit a little higher than the policy's ranges leave them (all logs, 1,710 showdowns: tilt 0.32
+  // +- 0.11 per unit of strength, the same with hero in or not, all-in before the river or not), a little more after a big
+  // river bet. X.tilt { c, b }: at a showdown each friend's hands are weighed by exp((c + b ln(bet / 0.65 pot)) (S - 0.5)),
+  // the weight in all unchanged; b for a first bet on the river of 0.65 pot or more.
+  const FP_TILT = { c: 0.3, b: 0.5 };
+  const fpTiltOf = (X, x) => (X.tilt ? X.tilt.c + (x > 0.65 ? X.tilt.b * Math.log(Math.min(5, x) / 0.65) : 0) : 0);
+  function fpTiltCells(t) { const o = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) o[k] = Math.exp(t * (((k >> 1) + 0.5) / FP_KS - 0.5)); return o; }
+  function fpNextActor(S, from) {
+    const P = S.beh.length;
+    let can = 0; for (let j = 0; j < P; j++) if (!S.out[j] && !S.ai[j]) can++;
+    for (let k = 1; k <= P; k++) {
+      const j = (from + k) % P;
+      if (S.out[j] || S.ai[j]) continue;
+      if (S.stg[j] < S.cur - 1e-9) return j;
+      if (!S.act[j] && can > 1) return j;
+    }
+    return -1;
+  }
+  // The most player i can usefully put in now: his own chips, up to what the deepest other live player can match.
+  function fpRoom(S, i) {
+    let m = 0; for (let j = 0; j < S.beh.length; j++) if (j !== i && !S.out[j]) m = Math.max(m, S.beh[j] + S.stg[j]);
+    return Math.max(0, Math.min(S.beh[i], m - S.stg[i]));
+  }
+  // Pots by who can win them: [{ amt, el: [seats] }] over the live players, `ret` what nobody else can win from hero.
+  function fpPots(S, hero) {
+    const P = S.beh.length, lv = [];
+    for (let i = 0; i < P; i++) if (!S.out[i]) lv.push(S.tot[i]);
+    const cuts = [...new Set(lv.map((x) => Math.round(x * 1e6) / 1e6))].sort((a, b) => a - b), out = []; let prev = 0, ret = 0, sum = 0;
+    for (const c of cuts) {
+      let amt = 0; for (let i = 0; i < P; i++) amt += Math.min(S.tot[i], c) - Math.min(S.tot[i], prev);
+      const el = []; for (let i = 0; i < P; i++) if (!S.out[i] && S.tot[i] >= c - 1e-6) el.push(i);
+      sum += amt; prev = c;
+      if (!el.includes(hero)) continue;
+      if (el.length === 1) { ret += amt; continue; }
+      const q = el.filter((i) => i !== hero), last = out[out.length - 1];
+      if (last && last.el.length === q.length) last.amt += amt; else out.push({ amt, el: q });
+    }
+    if (S.pot > sum + 1e-6 && out.length) out[out.length - 1].amt += S.pot - sum;   // folded players' chips above every live stack
+    return { pots: out, ret };
+  }
+  // X: { m the policy, hero: his seat, rd: reads by seat, menu, cap(S): bets and raises a street can have, n0: the street
+  // now, tilt, last, guard: by street, hero's share of the pot under which he doesn't bet or raise at a later decision,
+  // part: the flop's work shared out (fpDeal), n: nodes }.
+  function fpAfter(X, S, i) {
+    if (S.out[X.hero]) return { k: FP_LOST };
+    const P = S.beh.length; let live = 0; for (let j = 0; j < P; j++) if (!S.out[j]) live++;
+    if (live === 1) return { k: FP_WON, pot: S.pot };
+    const j = fpNextActor(S, i);
+    if (j >= 0) return j === X.hero ? fpHeroNode(X, S) : fpOppNode(X, S, j);
+    let can = 0; for (let q = 0; q < P; q++) if (!S.out[q] && !S.ai[q]) can++;
+    if (S.n === 5 || can < 2) { const L = fpPots(S, X.hero); return { k: FP_SHOW, n: S.n, pots: L.pots, ret: L.ret, live: S.out.map((x, q) => (x || q === X.hero ? -1 : q)).filter((q) => q >= 0) }; }
+    const D = fpCopy(S); fpStreet(D, S.n === 0 ? 3 : S.n + 1);
+    return { k: FP_DEAL, n: S.n, live: live - 1, to: fpAfter(X, D, P - 1) };
+  }
+  function fpDo(X, S, i, kind, amt) { const D = fpCopy(S); fpAct(D, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return fpAfter(X, D, i); }
+  function fpHeroNode(X, S) {
+    const h = X.hero, fc = Math.max(0, S.cur - S.stg[h]), room = fpRoom(S, h), T = X.menu, o = []; X.n++;
+    const put = (kind, amt) => { if (!o.some((q) => q.kind === kind && Math.abs(q.add - amt) < 1e-6)) o.push({ kind, add: amt, up: fpAggr(kind), to: fpDo(X, S, h, kind, amt) }); };
+    if (fc > 0) {
+      o.push({ kind: 'fold', add: 0, to: { k: FP_LOST } });
+      put('call', Math.min(fc, S.beh[h]));
+      if (room > fc + 1e-6 && S.nag < X.cap(S)) for (const f of T.raise) { let a = Math.max(2 * fc, fc + f * (S.pot + fc)); if (a >= T.jam * room) a = room; put('raise', a); }
+    } else {
+      put('check', 0);
+      if (room > 1e-6) for (const f of T.bets[S.n]) { let a = Math.max(S.bb, f * S.pot); if (a >= T.jam * room) a = room; put('bet', a); }
+    }
+    return { k: FP_HERO, o, g: (X.guard && X.guard[S.n]) || 0 };
+  }
+  // The hand checked down from here for one chip: its value over the ranges' weight is hero's share of the pot.
+  const fpDown = (n, live) => ({ k: FP_SHOW, n, pots: [{ amt: 1, el: live }], ret: 0, live });
+  // The friend's answers as edges with their likelihood by hand bin.
+  function fpOppNode(X, S, i) {
+    const m = X.m, rd = X.rd[i], n = S.n, c = fpFacePost(S, i, rd), K = n === 5 ? FP_KR : FP_K, fc = Math.max(0, S.cur - S.stg[i]), room = fpRoom(S, i), e = [], fine = n === X.n0; X.n++;
+    const Z = fine ? X.menu.fine : X.menu.coarse, B = (nm) => fpPost(m, nm, c, n);
+    const edge = (kind, amt, L) => { const q = e.find((x) => x.kind === kind && Math.abs(x.add - amt) < 1e-6); if (q) { for (let k = 0; k < K; k++) q.L[k] += L[k]; return; } e.push({ kind, add: amt, L }); };
+    const mix = (f) => { const L = new Float64Array(K); for (let k = 0; k < K; k++) L[k] = f(k); return L; };
+    if (fc > 0) {
+      const pc = B('cont'), can = room > fc + 1e-6 && S.nag < X.cap(S), pr = can ? B('raise') : null;
+      edge('fold', 0, mix((k) => 1 - pc[k]));
+      edge('call', Math.min(fc, S.beh[i]), mix((k) => pc[k] * (pr ? 1 - pr[k] : 1)));
+      if (pr) {
+        const g = B('bigR'), v = fine ? B('overR') : null, at = (x) => { let a = Math.max(2 * fc, fc + x * (S.pot + fc)); if (a >= X.menu.jam * room) a = room; return a; };
+        if (fine) { edge('raise', at(Z.rs), mix((k) => pc[k] * pr[k] * (1 - g[k]))); edge('raise', at(Z.rb), mix((k) => pc[k] * pr[k] * g[k] * (1 - v[k]))); edge('raise', at(Z.ro), mix((k) => pc[k] * pr[k] * g[k] * v[k])); }
+        else { edge('raise', at(Z.rs), mix((k) => pc[k] * pr[k] * (1 - g[k]))); edge('raise', at(Z.rl), mix((k) => pc[k] * pr[k] * g[k])); }
+      }
+    } else {
+      const pb = room > 1e-6 ? B('bet') : new Float64Array(K);
+      edge('check', 0, mix((k) => 1 - pb[k]));
+      if (room > 1e-6) {
+        const g = B('big'), at = (x) => { let a = Math.max(S.bb, x * S.pot); if (a >= X.menu.jam * room) a = room; return a; };
+        if (fine) {
+          const v = B('over'), t = B('tiny');
+          edge('bet', at(Z.tiny), mix((k) => pb[k] * (1 - g[k]) * t[k])); edge('bet', at(Z.mid), mix((k) => pb[k] * (1 - g[k]) * (1 - t[k])));
+          edge('bet', at(Z.big), mix((k) => pb[k] * g[k] * (1 - v[k]))); edge('bet', at(Z.over), mix((k) => pb[k] * g[k] * v[k]));
+        } else { edge('bet', at(Z.small), mix((k) => pb[k] * (1 - g[k]))); edge('bet', at(Z.large), mix((k) => pb[k] * g[k])); }
+      }
+    }
+    for (const x of e) { x.to = fpDo(X, S, i, x.kind, x.add); x.f = n === 5 && x.kind === 'bet' ? x.add / Math.max(1e-9, S.pot) : 0; }
+    return { k: FP_OPP, i, e };
+  }
+
+  // Plain evaluation, hand by hand and card by card: the reference the fast one is tested against.
+  // W: weights over the 1,326 hands by seat (null: not in). board: cards so far. Returns the node's value.
+  function fpRefEval(X, nd, W, board, H, memo) {
+    const N = NUM_COMBOS, P = W.length, key = board.join(',');
+    const B = memo[key] || (memo[key] = { bins: null, cmp: null });
+    const mass = (w) => { let z = 0; for (let k = 0; k < N; k++) z += w[k]; return z; };
+    if (nd.k === FP_LOST) return 0;
+    if (nd.k === FP_WON) return nd.pot;
+    if (nd.k === FP_HERO) {
+      let z = 1; for (let i = 0; i < P; i++) if (W[i]) z *= mass(W[i]);
+      const live = []; W.forEach((w, i) => { if (w) live.push(i); });
+      const weak = nd.g > 0 && nd.o.some((o) => o.up) && fpRefEval(X, fpDown(board.length, live), W, board, H, memo) < nd.g * z;
+      let v = -Infinity, b = 0; nd.o.forEach((o, x) => { if (weak && o.up) return; const q = fpRefEval(X, o.to, W, board, H, memo) - o.add * z; if (q > v) { v = q; b = x; } });
+      if (memo.rec) (nd.best || (nd.best = {}))[key] = b;
+      return v;
+    }
+    if (nd.k === FP_OPP) {
+      if (!B.bins) B.bins = fpBins(board);
+      let v = 0;
+      for (const e of nd.e) {
+        const w = new Float64Array(N), o = W[nd.i]; let z = 0;
+        for (let k = 0; k < N; k++) if (o[k] > 0) { w[k] = o[k] * e.L[B.bins[k]]; z += w[k]; }
+        if (!(z > 0)) continue;
+        if (board.length === 5) w.tl = fpTiltOf(X, e.f);
+        const V = W.slice(); if (e.kind === 'fold') { V[nd.i] = null; v += z * fpRefEval(X, e.to, V, board, H, memo); } else { V[nd.i] = w; v += fpRefEval(X, e.to, V, board, H, memo); }
+      }
+      return v;
+    }
+    const deal = (f) => {
+      let J = 0, v = 0; for (let i = 0; i < P; i++) if (W[i]) J++;
+      for (let c = 0; c < 52; c++) {
+        if (board.includes(c) || H.includes(c)) continue;
+        const V = W.map((w) => { if (!w) return null; const q = w.slice(); for (let k = 0; k < N; k++) if (COMBO_HI[k] === c || COMBO_LO[k] === c) q[k] = 0; return q; });
+        v += f(V, board.concat(c));
+      }
+      return v / (52 - board.length - 2 - 2 * J);
+    };
+    if (nd.k === FP_DEAL) return deal((V, b) => fpRefEval(X, nd.to, V, b, H, memo));
+    // Showdown: run the board out if it isn't.
+    if (board.length < 5) return deal((V, b) => fpRefEval(X, nd, V, b, H, memo));
+    if (!B.cmp) { setBoard(board, 5); const s = scoreHole(H[0], H[1]), q = new Int8Array(N); for (let k = 0; k < N; k++) { if (board.includes(COMBO_HI[k]) || board.includes(COMBO_LO[k])) continue; const x = scoreHole(COMBO_HI[k], COMBO_LO[k]); q[k] = x < s ? 1 : x === s ? 2 : 3; } B.cmp = q; }
+    const M = [], A = [], Ti = [];
+    if (X.tilt && !B.bins) B.bins = fpBins(board);
+    for (let i = 0; i < P; i++) {
+      M[i] = 0; A[i] = 0; Ti[i] = 0; if (!W[i]) continue; const w = W[i], tl = X.tilt ? (w.tl != null ? w.tl : fpTiltOf(X, X.n0 === 5 && X.last ? X.last[i] || 0 : 0)) : 0; let y = 0;
+      for (let k = 0; k < N; k++) if (w[k] > 0) { const f = tl ? w[k] * Math.exp(tl * (((B.bins[k] >> 1) + 0.5) / FP_KS - 0.5)) : w[k]; M[i] += w[k]; y += f; if (B.cmp[k] === 1) A[i] += f; else if (B.cmp[k] === 2) Ti[i] += f; }
+      if (y > 0) { A[i] *= M[i] / y; Ti[i] *= M[i] / y; }
+    }
+    return fpShare(nd, M, A, Ti);
+  }
+  // A showdown's value from each live friend's weight (M), the part of it hero beats (A) and ties (T).
+  function fpShare(nd, M, A, T) {
+    let all = 1; for (const i of nd.live) all *= M[i];
+    let v = nd.ret * all;
+    for (const p of nd.pots) {
+      let e = [1], rest = 1;
+      for (const i of nd.live) {
+        if (!p.el.includes(i)) { rest *= M[i]; continue; }
+        const g = new Array(e.length + 1).fill(0); for (let k = 0; k < e.length; k++) { g[k] += e[k] * A[i]; g[k + 1] += e[k] * T[i]; } e = g;
+      }
+      let s = 0; for (let k = 0; k < e.length; k++) s += e[k] / (k + 1);
+      v += p.amt * s * rest;
+    }
+    return v;
+  }
+
+  // ---- The fast evaluation: live hands only, the river by strength cells ----
+  // One board's cards: every hand's place among all hands (as boardStrength), and for the live hands its river cell: 80
+  // bins (40 strengths x a pair of its own or not); hands in hero's own strength bin that he beats sit in 80-81, ties in
+  // 82-83, blocked ones in 84.
+  function fpFive(b5, H, L) {
+    const N = NUM_COMBOS, dead = new Uint8Array(52), on = new Uint8Array(13), p = new Float32Array(N).fill(-1), buf = FP_BUF;
+    for (let i = 0; i < 5; i++) { buf[i] = b5[i]; dead[b5[i]] = 1; on[b5[i] >> 2] = 1; }
+    const bc = evaluate(buf, 5) >> 20; setBoard(buf, 5);
+    const E1 = FP_E1, E2 = FP_E2, ent = FP_ENT; E2.fill(0); let ne = 0, cnt = 0;
+    for (let k = 0; k < N; k++) {
+      const a = COMBO_HI[k], c = COMBO_LO[k]; if (dead[a] || dead[c]) { ent[k] = -1; continue; }
+      let e = holeKey(a, c); if (e < 0) e = 169 + k;
+      if (E2[e]++ === 0) { E1[e] = scoreHole(a, c); FP_KEY[ne++] = E1[e] * 2048 + e; }
+      ent[k] = e; cnt++;
+    }
+    const key = FP_KEY.subarray(0, ne).sort(), den = Math.max(1, cnt - 1); let i = 0, j = 0;
+    while (j < ne) {
+      const s = Math.floor(key[j] / 2048); let c = 0, j2 = j; while (j2 < ne && Math.floor(key[j2] / 2048) === s) { c += E2[key[j2] % 2048]; j2++; }
+      const q = (i + (c - 1) / 2) / den; for (let x = j; x < j2; x++) FP_EP[key[x] % 2048] = q; i += c; j = j2;
+    }
+    for (let k = 0; k < N; k++) if (ent[k] >= 0) p[k] = FP_EP[ent[k]];
+    if (!H || dead[H[0]] || dead[H[1]]) return { p, cell: null, h: 0 };
+    const hk = ent[COMBO_INDEX[H[0] * 52 + H[1]]], hs = E1[hk], bin = (q) => Math.min(FP_KS - 1, Math.floor((Math.round(q * 60000) / 60000) * FP_KS)), h = bin(FP_EP[hk]);
+    // A cell per scored entry, then every live hand takes its entry's.
+    for (let x = 0; x < ne; x++) {
+      const e = key[x] % 2048, s = bin(FP_EP[e]), sc = E1[e]; let f;
+      if (e < 169) { const a = (e / 13) | 0, c = e % 13; f = a === c || on[a] || on[c] || (sc >> 20) > bc ? 1 : 0; } else { const a = COMBO_HI[e - 169] >> 2, c = COMBO_LO[e - 169] >> 2; f = a === c || on[a] || on[c] || (sc >> 20) > bc ? 1 : 0; }
+      FP_CE[e] = s !== h ? s * 2 + f : sc < hs ? 80 + f : sc === hs ? 82 + f : s * 2 + f;
+    }
+    const cell = new Uint8Array(L.length); for (let x = 0; x < L.length; x++) { const e = ent[L[x]]; cell[x] = e < 0 ? 84 : FP_CE[e]; }
+    return { p, cell, h };
+  }
+  const FP_BUF = new Int32Array(9), FP_E1 = new Int32Array(169 + 1326), FP_E2 = new Int32Array(169 + 1326), FP_ENT = new Int16Array(1326), FP_KEY = new Float64Array(169 + 1326), FP_EP = new Float64Array(169 + 1326), FP_CE = new Uint8Array(169 + 1326);
+  function fpBoards(board, H) {
+    const N = NUM_COMBOS, dead = new Uint8Array(52); for (const c of board) dead[c] = 1;
+    const cards = []; for (let c = 0; c < 52; c++) if (!dead[c] && c !== H[0] && c !== H[1]) cards.push(c);
+    const L = []; for (let k = 0; k < N; k++) { const a = COMBO_HI[k], b = COMBO_LO[k]; if (!dead[a] && !dead[b] && a !== H[0] && a !== H[1] && b !== H[0] && b !== H[1]) L.push(k); }
+    const live = Int16Array.from(L), NL = live.length, n0 = board.length, fives = new Map(), fours = new Map(), eqs = new Map(), eqt = new Map(), hiL = live.map((k) => COMBO_HI[k]), loL = live.map((k) => COMBO_LO[k]);
+    const toL = (b) => { const o = new Uint16Array(NL); for (let x = 0; x < NL; x++) { const v = b[live[x]]; o[x] = v === 65535 ? FP_K : v; } return o; };
+    const base = n0 < 5 ? toL(fpBins(board)) : null;
+    const five = (x, y) => { const k = x < y ? x * 52 + y : y * 52 + x; let q = fives.get(k); if (!q) { const b = board.slice(); if (x >= 0) b.push(x); if (y >= 0) b.push(y); fives.set(k, q = fpFive(b, H, live)); } return q; };
+    // The bins on the board plus one card, from the river places already worked out (the same numbers as boardStrength).
+    const four = (t) => {
+      let o = fours.get(t); if (o) return o;
+      const b = board.concat(t), st = fpFour(b), sum = new Float64Array(N), cn = new Uint8Array(N);
+      for (let c = 0; c < 52; c++) { if (dead[c] || c === t) continue; const p = five(t, c).p; for (let k = 0; k < N; k++) { const v = p[k]; if (v < 0) continue; const d = v - st.hs[k]; if (d > 0) sum[k] += d; cn[k]++; } }
+      const pot = st.pot; for (let k = 0; k < N; k++) pot[k] = cn[k] ? sum[k] / cn[k] : 0;
+      fours.set(t, o = toL(fpBins(b, st))); return o;
+    };
+    // The share of the pot hero's hand has against each live hand when the board is run out from here (t: a turn card, or none).
+    // tl: each runout's hands weighed by the tilt (eqz the weights' sums, in the same units).
+    const eqz = new Map();
+    const eq = (t, tl) => {
+      const by = tl ? eqt : eqs; let o = by.get(t); if (o) return o; o = new Float64Array(NL); const g = tl ? new Float64Array(NL) : null, f0 = tl ? fpTiltCells(tl) : null;
+      if (n0 === 5) { const f = five(-1, -1); fpWins(f, o, 1, f0, g); } else if (n0 === 4) { for (const r of cards) fpWins(five(r, -1), o, 1 / 44, f0, g); } else if (t >= 0) { for (const r of cards) if (r !== t) fpWins(five(t, r), o, 1 / 44, f0, g); }
+      else for (const c of cards) { const q = eq(c, tl), y = tl ? eqz.get(c) : null; for (let x = 0; x < NL; x++) if (hiL[x] !== c && loL[x] !== c) { o[x] += q[x] / 45; if (y) g[x] += y[x] / 45; } }
+      by.set(t, o); if (tl) eqz.set(t, g); return o;
+    };
+    return { board, H, cards, live, NL, n0, base, five, four, eq, eqz, hiL, loL, clearT: () => { eqt.clear(); eqz.clear(); } };
+  }
+  function fpWins(f, o, w, tl, g) {
+    const c = f.cell, h2 = f.h * 2;
+    if (tl) { for (let x = 0; x < c.length; x++) { const v = c[x]; if (v === 84) continue; const y = w * tl[v < 80 ? v : h2 + (v & 1)]; g[x] += y; if (v < h2 || v === 80 || v === 81) o[x] += y; else if (v === 82 || v === 83) o[x] += y / 2; } return; }
+    for (let x = 0; x < c.length; x++) { const v = c[x]; if (v < h2 || v === 80 || v === 81) o[x] += w; else if (v === 82 || v === 83) o[x] += w / 2; }
+  }
+  // Places on a four-card board (boardStrength's hs, without its look at the next card).
+  function fpFour(b) {
+    const N = NUM_COMBOS, dead = new Uint8Array(52), sc = new Int32Array(N), va = new Int16Array(N), hs = new Float64Array(N).fill(-1); let n = 0;
+    for (let i = 0; i < b.length; i++) { FP_BUF[i] = b[i]; dead[b[i]] = 1; } setBoard(FP_BUF, b.length);
+    for (let k = 0; k < N; k++) { const x = COMBO_HI[k], y = COMBO_LO[k]; if (dead[x] || dead[y]) continue; sc[k] = scoreHole(x, y); va[n++] = k; }
+    percentiles(sc, va, n, hs); return { hs, pot: new Float64Array(N) };
+  }
+
+  // The river part of a tree for one line, each friend's path so far as one likelihood per cell.
+  function fpPrepRiver(X, nd, path) {
+    if (nd.k === FP_HERO) { for (const o of nd.o) fpPrepRiver(X, o.to, path); return; }
+    if (nd.k !== FP_OPP) return;
+    for (const e of nd.e) {
+      const p = path[nd.i], q = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) q[k] = (p ? p[k] : 1) * e.L[k]; e.P = q;
+      if (X.tilt) { const f = fpTiltCells(fpTiltOf(X, e.f)), r = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) r[k] = q[k] * f[k]; e.PT = r; }
+      const z = Object.assign({}, path); z[nd.i] = q; fpPrepRiver(X, e.to, z);
+    }
+  }
+  const FP_S = new Float64Array(3);
+  // The tilt of friend i's range as it reaches the tree's river: X.last[i] is the size of the river bet he made last (0: none).
+  function fpRootTilt(X, i) { if (!X.tilt) return null; const q = X.rt || (X.rt = {}); return q[i] || (q[i] = fpTiltCells(fpTiltOf(X, X.last ? X.last[i] || 0 : 0))); }
+  // Weight, beaten and tied weight of the cells c along a path P, hero in strength bin h.
+  function fpScan(c, off, P, h, PT) {
+    const h2 = h * 2; let a = 0, r = 0;
+    if (PT) {
+      let m = 0;
+      if (P) { for (let k = 0; k < FP_KR; k++) m += c[off + k] * P[k]; m += (c[off + 80] + c[off + 82]) * P[h2] + (c[off + 81] + c[off + 83]) * P[h2 + 1]; } else for (let k = 0; k < 84; k++) m += c[off + k];
+      for (let k = 0; k < h2; k++) a += c[off + k] * PT[k];
+      for (let k = h2; k < FP_KR; k++) r += c[off + k] * PT[k];
+      a += c[off + 80] * PT[h2] + c[off + 81] * PT[h2 + 1]; const t = c[off + 82] * PT[h2] + c[off + 83] * PT[h2 + 1], z = a + r + t > 0 ? m / (a + r + t) : 0;
+      FP_S[0] = m; FP_S[1] = a * z; FP_S[2] = t * z; return;
+    }
+    if (P) {
+      for (let k = 0; k < h2; k++) a += c[off + k] * P[k];
+      for (let k = h2; k < FP_KR; k++) r += c[off + k] * P[k];
+      a += c[off + 80] * P[h2] + c[off + 81] * P[h2 + 1]; const t = c[off + 82] * P[h2] + c[off + 83] * P[h2 + 1];
+      FP_S[0] = a + r + t; FP_S[1] = a; FP_S[2] = t; return;
+    }
+    for (let k = 0; k < h2; k++) a += c[off + k]; for (let k = h2; k < FP_KR; k++) r += c[off + k];
+    a += c[off + 80] + c[off + 81]; const t = c[off + 82] + c[off + 83]; FP_S[0] = a + r + t; FP_S[1] = a; FP_S[2] = t;
+  }
+  // River value with one friend left: m his weight here, w the weight hero beats plus half the ties.
+  function fpRiver1(nd, c, h, m, w) {
+    switch (nd.k) {
+      case FP_LOST: return 0;
+      case FP_WON: return nd.pot * m;
+      case FP_SHOW: return (nd.pots.length ? nd.pots[0].amt : 0) * w + nd.ret * m;
+      case FP_HERO: { let v = -Infinity; const o = nd.o, weak = nd.g > 0 && w < nd.g * m; for (let j = 0; j < o.length; j++) { if (weak && o[j].up) continue; const q = fpRiver1(o[j].to, c, h, m, w) - o[j].add * m; if (q > v) v = q; } return v; }
+      default: { let v = 0; const e = nd.e; for (let j = 0; j < e.length; j++) { fpScan(c, 0, e[j].P, h, e[j].PT); const m1 = FP_S[0], w1 = FP_S[1] + FP_S[2] / 2; v += fpRiver1(e[j].to, c, h, m1, w1); } return v; }
+    }
+  }
+  // The same with several: C each friend's cells, M / A / T their weight, beaten and tied part along the path.
+  function fpRiverN(nd, C, h, M, A, T, live) {
+    switch (nd.k) {
+      case FP_LOST: return 0;
+      case FP_WON: return nd.pot;
+      case FP_SHOW: return fpShare(nd, M, A, T);
+      case FP_HERO: { let z = 1; for (let i = 0; i < live.length; i++) z *= M[live[i]]; const weak = nd.g > 0 && fpShare(fpDown(5, live), M, A, T) < nd.g * z; let v = -Infinity; for (const o of nd.o) { if (weak && o.up) continue; const q = fpRiverN(o.to, C, h, M, A, T, live) - o.add * z; if (q > v) v = q; } return v; }
+      default: {
+        const i = nd.i, m0 = M[i], a0 = A[i], t0 = T[i]; let v = 0;
+        for (const e of nd.e) { fpScan(C[i], 0, e.P, h, e.PT); const z = FP_S[0]; if (!(z > 0)) continue; M[i] = z; A[i] = FP_S[1]; T[i] = FP_S[2]; if (e.kind === 'fold') v += z * fpRiverN(e.to, C, h, M, A, T, live.filter((q) => q !== i)); else v += fpRiverN(e.to, C, h, M, A, T, live); }
+        M[i] = m0; A[i] = a0; T[i] = t0; return v;
+      }
+    }
+  }
+  // Values of `nd` for weights W by seat over B's live hands. at: { t, r } cards dealt since B's board (-1: none).
+  function fpEval(X, nd, W, B, t, r) {
+    const NL = B.NL, n = B.n0 + (t >= 0 ? 1 : 0) + (r >= 0 ? 1 : 0);
+    if (nd.k === FP_LOST) return 0;
+    if (nd.k === FP_WON) return nd.pot;
+    const live = []; for (let i = 0; i < W.length; i++) if (W[i]) live.push(i);
+    const J = live.length;
+    if (n === 5) {
+      // Into cells.
+      const f = B.n0 === 5 ? B.five(-1, -1) : B.n0 === 4 ? B.five(t, -1) : B.five(t, r), cell = f.cell, C = X.C || (X.C = W.map(() => new Float64Array(85))), M = X.M || (X.M = []), A = X.A || (X.A = []), T = X.T || (X.T = []);
+      for (const i of live) { const c = C[i], w = W[i]; c.fill(0); for (let x = 0; x < NL; x++) c[cell[x]] += w[x]; fpScan(c, 0, null, f.h, fpRootTilt(X, i)); M[i] = FP_S[0]; A[i] = FP_S[1]; T[i] = FP_S[2]; }
+      if (!nd.ready) { fpPrepRiver(X, nd, {}); nd.ready = true; }
+      return J === 1 ? fpRiver1(nd, C[live[0]], f.h, M[live[0]], A[live[0]] + T[live[0]] / 2) : fpRiverN(nd, C, f.h, M, A, T, live);
+    }
+    const mass = (w) => { let z = 0; for (let x = 0; x < NL; x++) z += w[x]; return z; };
+    if (nd.k === FP_HERO) {
+      let z = 1; for (const i of live) z *= mass(W[i]);
+      const weak = nd.g > 0 && nd.o.some((o) => o.up) && fpEval(X, fpDown(n, live), W, B, t, r) < nd.g * z;
+      let v = -Infinity; for (const o of nd.o) { if (weak && o.up) continue; const q = fpEval(X, o.to, W, B, t, r) - o.add * z; if (q > v) v = q; }
+      return v;
+    }
+    if (nd.k === FP_OPP) {
+      const bin = B.n0 === n ? B.base : B.four(t), i = nd.i, w0 = W[i]; let v = 0;
+      const V = W.slice(), w = fpVec(X, NL);
+      for (const e of nd.e) {
+        const L = e.L; let z = 0;
+        for (let x = 0; x < NL; x++) { const b = bin[x], q = b < FP_K ? w0[x] * L[b] : 0; w[x] = q; z += q; }
+        if (!(z > 0)) continue;
+        if (e.kind === 'fold') { V[i] = null; v += z * fpEval(X, e.to, V, B, t, r); } else { V[i] = w; v += fpEval(X, e.to, V, B, t, r); }
+      }
+      X.pool.push(w); return v;
+    }
+    if (nd.k === FP_SHOW && J === 1) {
+      // All-in with cards to come against one friend: his hands' equity.
+      const w = W[live[0]]; let a = 0, z = 0;
+      if (X.tilt) { const q = B.eq(t, X.tilt.c), g = B.eqz.get(t); let y = 0; for (let x = 0; x < NL; x++) { a += w[x] * q[x]; y += w[x] * g[x]; z += w[x]; } a = y > 0 ? a / y * z : 0; }
+      else { const q = B.eq(t); for (let x = 0; x < NL; x++) { a += w[x] * q[x]; z += w[x]; } }
+      return (nd.pots.length ? nd.pots[0].amt : 0) * a + nd.ret * z;
+    }
+    // The next card.
+    const nx = nd.k === FP_DEAL ? nd.to : nd;
+    if (X.part && n === 3) return fpDeal(X, nx, W, B, live);
+    const use = B.n0 === 3 && t >= 0 && X.rivers ? X.rivers(t) : B.n0 === 3 && t < 0 && X.turns ? X.turns : null; let v = 0;
+    if (n === 4) {
+      // On to the river: the weights go straight into cells, no copy needed.
+      const list = use ? use.list : B.cards; let k = 0;
+      for (const c of list) { if (c === t) continue; v += (use ? use.w[k] : 1) * (B.n0 === 4 ? fpEval(X, nx, W, B, c, -1) : fpEval(X, nx, W, B, t, c)); k++; }
+      return v / (52 - n - 2 - 2 * J);
+    }
+    const V = W.map((w) => (w ? fpVec(X, NL) : null)), list = use ? use.list : B.cards; let k = 0;
+    for (const c of list) {
+      for (const i of live) { const a = W[i], b = V[i]; for (let x = 0; x < NL; x++) b[x] = B.hiL[x] === c || B.loL[x] === c ? 0 : a[x]; }
+      v += (use ? use.w[k] : 1) * fpEval(X, nx, V, B, c, -1); k++;
+    }
+    for (const i of live) X.pool.push(V[i]);
+    return v / (52 - n - 2 - 2 * J);
+  }
+  function fpVec(X, n) { return (X.pool || (X.pool = [])).pop() || new Float64Array(n); }
+  // A flop line's turn cards with the work shared out over workers: X.part { share: { k, of } | null, parts, out, j }. A
+  // share adds up its own cards (every of-th one) into `out`, line by line in the order the tree is walked, and its
+  // return value means nothing. The final pass walks the same tree, takes each line's sum from the parts and works out
+  // the cards nobody sent.
+  function fpDeal(X, nx, W, B, live) {
+    const P = X.part, of = P.share ? P.share.of : P.parts.length ? P.parts[0].of : 1, j = P.j++, V = W.map((w) => (w ? fpVec(X, B.NL) : null));
+    const sum = (mine) => {
+      let v = 0;
+      B.cards.forEach((c, x) => {
+        if (!mine(x % of)) return;
+        for (const i of live) { const a = W[i], b = V[i]; for (let q = 0; q < B.NL; q++) b[q] = B.hiL[q] === c || B.loL[q] === c ? 0 : a[q]; }
+        v += fpEval(X, nx, V, B, c, -1);
+      });
+      return v;
+    };
+    let v = 0;
+    if (P.share) P.out[j] = sum((q) => q === P.share.k);
+    else {
+      const got = new Set();
+      for (const q of P.parts) if (q.of === of && q.out && j < q.out.length && !got.has(q.k)) { got.add(q.k); v += q.out[j]; }
+      if (got.size < of) v += sum((q) => !got.has(q));
+      v /= 52 - 3 - 2 - 2 * live.length;
+    }
+    for (const i of live) X.pool.push(V[i]);
+    return v;
+  }
+
+  // ---- The policy's advice for a decision ----
+  // FRIEND_POLICY: streets it decides, the most opponents by street, the showdown tilt (FP_TILT), whether each player's
+  // own recent decisions move the model (FP_OWN), and the no-bluff guard by street: with hero's share of the pot against
+  // their ranges under it (by the policy's ranges or by the usual ones), a bet or raise is advised only where the usual
+  // advice makes one, and no bigger (Marwin, 3 Dec: no more bluffs, on the river most of all; on the logs his weak turn
+  // bets came back 5.4 +- 2.7bb under the policy's EV too).
+  // `w`: the policy's weight in each option's EV, against one opponent and against more; the rest is the usual EV (1: the
+  // policy alone). Choosing the option with the best EV favours the ones a model over-rates, and the two models err on
+  // different ones. 36,962 simulator decisions with every option priced against the bots' real cards and play (v19r, a
+  // model family the policy was not fitted on): the priced differences between options follow the policy's EVs with weight
+  // 0.64 to 1.19 and the usual ones with 0.21 to 0.41 heads-up, 0.85 to 1.14 and about 0 against two; the picks gained
+  // +0.21 +- 0.04bb a decision at 0.7 / 0.85, +0.14 +- 0.04 with the policy alone. On Marwin's hands (3,558 heads-up
+  // decisions) what came back asks for 0.35 to 0.64.
+  // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
+  // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
+  // 'main': the ranges start from the usual preflop read instead of the policy's.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
+  // input.policy: true / false, or an object that turns it on and replaces fields; nothing: `on`.
+  function policyOf(input) {
+    const p = input && input.policy, q = p === undefined || p === null ? FRIEND_POLICY.on : p;
+    return q === true ? FRIEND_POLICY : q && typeof q === 'object' ? Object.assign({}, FRIEND_POLICY, q) : null;
+  }
+  // Whether the policy will be used for a decision, from the input alone: the workers share out a flop only then.
+  function policyRuns(input) {
+    const q = policyOf(input), n = (input.board || []).length, k = (input.opponents || []).length;
+    return !!q && q.streets.includes(n) && k > 0 && k <= (q.opps[n] || 0) && !!fpStart(input);
+  }
+  // Coefficients ready to use, worked out once for each set.
+  const FP_MODELS = new WeakMap();
+  function fpParams(raw) {
+    const p = raw || FP_PARAMS; let m = FP_MODELS.get(p);
+    if (!m) FP_MODELS.set(p, m = fpModel(p));
+    return m;
+  }
+  // Each friend's last river action when it was a first bet: its size as a share of the pot before it (FP_TILT.b).
+  function fpLastBet(input, names) {
+    const o = {}; if (input.board.length < 5) return o;
+    for (const e of input.history) { if (e.st !== 'river') continue; o[names.indexOf(e.who)] = e.act === 'bet' ? e.amt / Math.max(1e-9, e.pot) : 0; }
+    return o;
+  }
+  // The chance everyone left to answer folds at once (the first round of answers after hero's bet or raise).
+  function fpFoldAll(nd, W, bin, K) {
+    let p = 1;
+    for (; nd && nd.k === FP_OPP; nd = nd.next) {
+      const e = nd.e.find((q) => q.kind === 'fold'); if (!e) return 0;
+      const w = W[nd.i]; let a = 0, z = 0; for (let x = 0; x < w.length; x++) { const b = bin[x]; if (b >= K) continue; a += w[x] * e.L[b]; z += w[x]; }
+      p *= z > 0 ? a / z : 0; nd = { next: e.to };
+    }
+    return p;
+  }
+  // The EV of each of hero's options against the policy, relative to now (fold = 0): { acts: [{ kind, amount, ev, foldP }],
+  // eq: hero's share of the pot if the hand were checked down from here, R: the ranges, ms }, or { why } when it can't be
+  // used here. options: [{ kind, amount }] as the advice lists them.
+  // On flops the work splits by turn card (aux.share { k, of }: this worker's cards, returned as { part }; aux.parts: all
+  // the workers' parts, for the final pass): what the friends do on the flop is summed over the cards to come, so each
+  // line's value adds up over them, and only hero's own choices need the totals.
+  function policySolve(input, cfg, options, aux) {
+    const t0 = Date.now(), n = (input.board || []).length, k = (input.opponents || []).length, bb = input.bigBlind > 0 ? +input.bigBlind : 1, A = aux || {};
+    if (!cfg.streets.includes(n)) return { why: 'street' };
+    if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
+    const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
+    if (!R) return { why: 'history' };
+    const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
+    // A player who left the table mid-hand has no logged fold.
+    for (let i = 0; i < R.P; i++) if (i !== h && !S.out[i] && !R.opps.some((o) => o.i === i)) S.out[i] = 1;
+    const fc = Math.max(0, S.cur - S.stg[h]), room = fpRoom(S, h);
+    if (S.out[h] || Math.abs(S.pot - input.pot) > tol || (Math.abs(fc - toCall) > tol && !(fc > toCall && toCall >= S.beh[h] - tol))) return { why: 'chips' };
+    const T = cfg.menu, X = { m, hero: h, rd: {}, menu: T, cap: (s) => (s.n === n ? T.cap0 : T.cap), n: 0, n0: n, tilt: cfg.tilt || null, last: fpLastBet(input, R.names), guard: cfg.tree || null };
+    for (const o of R.opps) X.rd[o.i] = o.rd;
+    const B = fpBoards(input.board, input.hero), W = R.names.map(() => null); for (const o of R.opps) W[o.i] = Float64Array.from(B.live, (q) => o.w[q]);
+    // Hero's options in the policy's terms; a raise nobody can answer is not one.
+    const acts = [];
+    for (const o of options) {
+      if (o.kind === 'fold') { acts.push({ kind: o.kind, amount: 0, ev: 0, foldP: null }); continue; }
+      let kind = o.kind, amt = Math.min(+o.amount || 0, S.beh[h]);
+      if (kind === 'allin') kind = fc > 0 ? (amt > fc + 1e-6 ? 'raise' : 'call') : 'bet';
+      if (kind === 'bet' || kind === 'raise') { amt = Math.min(amt, room); if (!(amt > fc + 1e-6)) continue; }
+      if (kind === 'call') amt = Math.min(fc, S.beh[h]);
+      acts.push({ kind: o.kind, amount: o.amount, k: kind, a: amt });
+    }
+    const live = R.opps.map((o) => o.i), split = n === 3 && (A.share || A.parts) ? (X.part = { share: A.share || null, parts: (A.parts || []).filter(Boolean), out: [], j: 0 }) : null;
+    const bin = n === 5 ? (() => { const b = fpBins(input.board, A.strengths && A.strengths[5]); return Uint16Array.from(B.live, (q) => b[q]); })() : B.base, K = n === 5 ? FP_KR : FP_K;
+    if (split) X.part = null;
+    const eq = A.share ? null : fpEval(X, fpDown(n, live), W, B, -1, -1);
+    if (split) X.part = split;
+    for (const o of acts) {
+      if (!o.k) continue;
+      const to = fpDo(X, S, h, o.k, o.a);
+      o.ev = fpEval(X, to, W, B, -1, -1) - o.a; o.foldP = o.k === 'bet' || o.k === 'raise' ? fpFoldAll(to, W, bin, K) : null;
+      delete o.k; delete o.a;
+    }
+    if (A.share) return { part: { k: A.share.k, of: A.share.of, out: split.out } };
+    return { acts, eq, R, nodes: X.n, ms: Date.now() - t0 };
+  }
+  // The pick: the best option by EV; with hero's share (the lower of the two models') under the street's guard, a bet or
+  // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Returns { best,
+  // guard: the option the guard took away }.
+  function policyPick(acts, main, eq, n, cfg, toCall) {
+    const up = (o) => !!o && (o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (toCall || 0) + 1e-9));
+    const by = acts.slice().sort((a, b) => b.ev - a.ev), top = by[0] || null, g = cfg.guard && cfg.guard[n], most = up(main) ? main.amount + 1e-6 : 0;
+    if (g > 0 && eq < g && up(top) && top.amount > most) { const q = by.find((o) => !up(o) || o.amount <= most); if (q) return { best: q, guard: top }; }
+    return { best: top, guard: null };
+  }
+  // For the tracker (tracker.policy): one friend's action as the policy sees it, for his own recent offsets (FP_OWN). style
+  // and pool as for makePredictor (functions). hand: an object the tracker keeps for the hand (his ranges so far, the
+  // table's counts when it started); q: { seats, seatStacks, heroName, hero, board, bigBlind, history (this action last),
+  // who, tally, position }. Returns [[step, log-odds of the policy's prediction without his own offsets, 1 when he did it]]
+  // over the steps this decision had, or null when the hand can't be followed.
+  function makePolicyRecorder(style, pool, params) {
+    const m = fpParams(params), lg = (p) => { const x = p < 0.004 ? 0.004 : p > 0.996 ? 0.996 : p; return Math.log(x / (1 - x)); };
+    return (hand, q) => {
+      if (hand.bad) return null;
+      const G = fpStart({ seats: q.seats, seatStacks: q.seatStacks, heroName: q.heroName, bigBlind: q.bigBlind, history: q.history, opponents: [] });
+      if (!G) { hand.bad = true; return null; }
+      const S = G.S, H = q.history, last = H.length - 1, N = NUM_COMBOS;
+      if (hand.pool === undefined) hand.pool = (pool && pool()) || null;
+      for (let j = 0; j < last; j++) { const e = H[j], n = FP_ST[e.st], i = G.names.indexOf(e.who); if (n == null || i < 0) { hand.bad = true; return null; } if (n !== S.n) fpStreet(S, n); fpAct(S, i, e.act, +e.amt || 0, e.allin); }
+      const e = H[last], n = FP_ST[e.st], i = G.names.indexOf(q.who); if (n == null || i < 0 || e.who !== q.who || (q.board || []).length < n) { hand.bad = true; return null; }
+      if (n !== S.n) fpStreet(S, n);
+      if (S.out[i] || S.ai[i]) { hand.bad = true; return null; } // out of step with the table: the rest of the hand teaches nothing
+      const rd = fpReads({ tally: q.tally, position: q.position, fpOwn: {} }, { tableStyle: style ? style() : 'typical', pool: hand.pool || undefined });
+      if (!hand.w) { hand.w = {}; hand.bins = {}; }
+      let w = hand.w[q.who];
+      if (!w) { w = hand.w[q.who] = new Float64Array(N).fill(1); const hc = q.hero || []; for (let k = 0; k < N; k++) if (hc.includes(COMBO_HI[k]) || hc.includes(COMBO_LO[k])) w[k] = 0; }
+      const bins = n ? hand.bins[n] || (hand.bins[n] = fpBins(q.board.slice(0, n))) : COMBO_CLASS, pre = n === 0;
+      if (!pre) for (let k = 0; k < N; k++) if (bins[k] === 65535) w[k] = 0;
+      const c = (pre ? fpFacePre : fpFacePost)(S, i, rd), P = pre ? fpPre : fpPost, out = [], up = fpAggr(e.act);
+      const facing = c.fc > 0, a = P(m, facing ? (pre ? 'pcont' : 'cont') : pre ? 'praise' : 'bet', c, n), r = facing && c.canr ? P(m, pre ? 'praise' : 'raise', c, n) : null;
+      let z = 0, y = 0, x = 0; for (let k = 0; k < N; k++) { if (!(w[k] > 0)) continue; const b = bins[k]; z += w[k]; y += w[k] * a[b]; if (r) x += w[k] * a[b] * r[b]; }
+      if (z > 0) {
+        if (facing) { out.push([pre ? 'pfold' : 'fold', lg(1 - y / z), e.act === 'fold' ? 1 : 0]); if (e.act !== 'fold' && x > 0) out.push([pre ? 'praise' : 'raise', lg(x / y), up ? 1 : 0]); }
+        else if (!pre || e.act !== 'fold') out.push([pre ? 'praise' : 'bet', lg(y / z), up ? 1 : 0]);
+      }
+      fpLike(m, S, i, e.act, +e.amt || 0, rd, w, pre ? null : bins);
+      z = 0; for (let k = 0; k < N; k++) z += w[k];
+      if (z > 0) for (let k = 0; k < N; k++) w[k] /= z; else hand.w[q.who] = null;
+      return out;
+    };
+  }
   const api = {
     RANKS, SUITS, CATEGORY_NAMES, CLASS_NAMES, CLASS_COMBO_COUNT, PREFLOP_ORDER, PLAYER_TYPES, TABLE_PRIORS,
     parseCard, cardToString, evaluate, describeScore, describeHero,
@@ -9202,10 +10118,13 @@ function ENGINE() {
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyWeight, policySolve, policyPick, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
     // For tests.
+    _fp: { params: FP_PARAMS, model: fpModel, start: fpStart, copy: fpCopy, street: fpStreet, act: fpAct, reads: fpReads, offset: fpOffset, own: fpOwn, facePost: fpFacePost, facePre: fpFacePre,
+      post: fpPost, pre: fpPre, bins: fpBins, like: fpLike, ranges: fpRanges, boards: fpBoards, refEval: fpRefEval, eval: fpEval, act1: fpDo, down: fpDown, tree: FP_TREE, tilt: FP_TILT },
     _pf: { classMass, preflopCompat, preflopEquityTable, fieldMax, preflopMulti, classIndex: (n) => CLASS_NAMES.indexOf(n), fieldStats, foldAtSize, computeStats, sortByValue, sortByScore },
   };
 
@@ -9265,10 +10184,14 @@ ENGINE();
   const MAX_ANS_HERO = 240;
   const MAX_LINE_SHOWS = 240;
   const MAX_PF2 = 240;
+  const MAX_FP = 150; // FP_OWN's window (engine.js): the friend policy's newest decisions of each kind
   // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
   const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
     pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
-    open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
+    open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2,
+    fpFold: MAX_FP, fpRaise: MAX_FP, fpBet: MAX_FP, fpPfold: MAX_FP, fpPraise: MAX_FP };
+  // The friend policy's steps (engine.js FP_OWN, makePolicyRecorder) and the list each one's decisions go on.
+  const FP_LISTS = { fold: 'fpFold', raise: 'fpRaise', bet: 'fpBet', pfold: 'fpPfold', praise: 'fpPraise' };
   const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
@@ -9398,6 +10321,11 @@ ENGINE();
       // in, pos, pfa: 1 preflop raiser, f: 1 shown after folding, tl / nl / top: scoreShow's tilt and noise
       // log-likelihoods and place in the read then (when scored), t: time }. Newest MAX_LINE_SHOWS.
       lineShows: [],
+      // The friend policy's view of each decision (engine.js FP_OWN, the player's own recent offsets): folding, raising
+      // when continuing and opening the betting after the flop, folding and raising before it. { l: the log-odds the policy
+      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start }. A hand's decisions go on
+      // the lists when it ends. Newest MAX_FP of each.
+      fpFold: [], fpRaise: [], fpBet: [], fpPfold: [], fpPraise: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -9497,7 +10425,7 @@ ENGINE();
     for (const t of list) for (const a of t.showWin || []) sw.push(a);
     sw.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.showWin = sw.slice(-MAX_SHOW_WIN);
-    for (const k of ['open', 'ans', 'ansHero', 'lineShows', 'pf2']) {
+    for (const k of ['open', 'ans', 'ansHero', 'lineShows', 'pf2'].concat(Object.values(FP_LISTS))) {
       const l = [];
       for (const t of list) for (const a of t[k] || []) l.push(a);
       l.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
@@ -10270,6 +11198,8 @@ ENGINE();
 
       const isHero = p.id === this.heroId();
       const r = isHero ? null : this.record(p.auth, p.name);
+      // Before the action counts: the friend policy's view of it (tracker.policy).
+      if (r && this.policy) this.notePolicy(p, r);
       if (r && street > 0) {
         const d = facing > 0
           ? (kind === 'fold' || kind === 'call' || kind === 'raise') && { kind: 'face', n: street, out: kind, frac: facing / Math.max(1, potBefore - facing), aggLine: p.agg.length > 0, mw: multiway, reraised: /^\dbet$/.test(PatioTracker.preAction(p)),
@@ -10447,10 +11377,35 @@ ENGINE();
       this.emit('action', { player: p, kind, added });
     }
 
+    // A friend's decision as the friend policy saw it (engine.js makePolicyRecorder), from the read as it stood before it.
+    // Kept on the hand and put on his lists when it ends (finishHand), so a hand counts only for the ones after it.
+    notePolicy(p, r) {
+      const h = this.hand, hero = h.players[this.heroId()], order = this.seatOrder();
+      let got = null;
+      try {
+        got = this.policy(h.fp || (h.fp = {}), {
+          seats: order.map((x) => x.name), seatStacks: order.map((x) => x.start), heroName: hero ? hero.name : null,
+          hero: h.heroUids.map((u) => h.heroCards[u]).filter(Boolean).map(cardId), board: h.board.map(cardId),
+          bigBlind: h.bigBlind, history: h.log, who: p.name, tally: this.readTally(p.auth) || r.tally, position: this.posGroup(p.id),
+        });
+      } catch (e) { h.fp = { bad: true }; }
+      for (const [k, l, y] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y]);
+    }
+    // One decision on its list (tally.fpFold and the others).
+    static addPolicy(t, step, l, y, time) {
+      const k = FP_LISTS[step];
+      if (!k || !isFinite(l)) return;
+      if (!t[k]) t[k] = [];
+      t[k].push({ l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 });
+      if (t[k].length > MAX_FP) t[k].splice(0, t[k].length - MAX_FP);
+    }
+
     finishHand() {
       const h = this.hand;
       if (!h || h.finished) return;
       h.finished = true;
+      if (h.started) for (const [id, k, l, y] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now()); }
+      h.fp = h.fpActs = null;
       if (h.started) {
         const heroId = this.heroId();
         const live = Object.values(h.players).filter((p) => !p.folded).length;
@@ -11532,6 +12487,11 @@ ENGINE();
         // Side pot (v1.8.66): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
         if (r.sidePot) a.sidePot = { allin: r.sidePot.allin, able: r.sidePot.able };
         if (r.mcRiverFloor) a.mcFloor = true;
+        // The friend policy (engine.js FRIEND_POLICY): its weight in the EVs, the usual advice with its EV by either model
+        // and the usual equity, what the no-bluff guard took away, and every option as [kind, amount, policy EV, usual EV,
+        // everyone folds]. Where it could not be used: why.
+        if (r.policy) a.policy = !r.policy.used ? { off: r.policy.why } : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
+          acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {});
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
@@ -12007,6 +12967,8 @@ ENGINE();
           // Every action so far and the effective stack at the start of the hand (blueprint lookup).
           history: h.log.map((e) => ({ st: e.st, who: e.who, hero: !!e.hero, act: e.act, amt: e.amt, to: e.to, pot: e.pot, facing: e.facing, allin: !!e.allin })),
           seats: afterDealer.map((p) => p.name), heroName: hero.name,
+          // Every seat's stack at the start of the hand (folded players too), for the friend policy's view of it.
+          seatStacks: afterDealer.map((p) => p.start),
           startStack: heroStack != null ? Math.min(heroStack + hero.total, Math.max(...opps.map((o) => { const s = snapOf(o.id); return s ? s.stack + o.total : 0; }))) : null,
           // Every known opponent's counts added up, for the engine's table prior.
           pool: this.poolTally(),
@@ -12102,7 +13064,8 @@ ENGINE();
       t.rawKeep = 0; t.linkReads = false; t.markSeed = false; t.tadaSeed = false; t.rescoreLimit = 0;
       if (scored && o.setup) o.setup(t);
       // From zero: a flat predictor, so the lists that keep the read's chances (betRecent) get their entries.
-      else if (!scored) { const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
+      // The friend policy's recorder is the real one: how many entries a decision has depends on the spot alone.
+      else if (!scored) { if (o.setup) o.setup(t); t.scorer = t.fitVersion = undefined; const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
       return t;
     };
     const zeroed = (t) => {
@@ -12259,6 +13222,28 @@ ENGINE();
     for (const k of ['same', 'notSame', 'seen', 'linkLog']) if (t.db[k]) db[k] = t.db[k];
     return { db, replayed: list.length, skipped: entries.length - all.length, leftOut: all.length - list.length };
   }
+  // The friend policy's lists (tally.fpFold and the others; engine.js FP_OWN) from hands stored before there were any, once:
+  // the stored hands are replayed from nothing as rebuildReads does, a few at a time (yieldEvery), so each decision is seen
+  // with the read of its day, and every account's lists come from that replay, followed by what the panel has counted since.
+  // t: the panel's tracker; setup(tracker): what the panel gives every tracker (setupTracker, as for Import): the recorder
+  // (tracker.policy) and the show scorer (the shows' fits move the folds a player is read with a little). Returns the
+  // entries added.
+  async function fillPolicy(t, entries, opts) {
+    const o = opts || {}, known = {}, seen = {};
+    for (const [id, r] of Object.entries(t.db.players)) if (r && r.name && id.slice(0, 5) !== 'name:') known[r.name] = t.canon ? t.canon(id) : id;
+    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; if (o.setup) o.setup(q); if (o.policy) q.policy = o.policy(q); } });
+    let n = 0;
+    for (const [id, r] of Object.entries(res.db.players)) {
+      const cur = t.db.players[id]; if (!cur || !r) continue;
+      if (!cur.tally) cur.tally = blankTally();
+      for (const k of Object.values(FP_LISTS)) {
+        const live = cur.tally[k] || [], from = live.length ? live[0].t : Infinity, old = (r.tally[k] || []).filter((x) => x.t < from);
+        if (!old.length) continue;
+        cur.tally[k] = old.concat(live).slice(-MAX_FP); n += old.length; seen[id] = 1;
+      }
+    }
+    return { added: n, players: Object.keys(seen).length, hands: res.replayed };
+  }
   // Reads files (v1.8.51): the reads alone (every part of the db but the hand log: counts, shows, links, "not the same
   // player" answers, left-out ranges), so the computer's panel and the phone's can hand them to each other ("Export
   // reads", then "Import" on the other side). Each side keeps its own reads otherwise.
@@ -12293,6 +13278,8 @@ ENGINE();
   PatioTracker.readsFileName = readsFileName;
   PatioTracker.rebuildReads = rebuildReads;
   PatioTracker.dropHands = dropHands;
+  PatioTracker.fillPolicy = fillPolicy;
+  PatioTracker.FP_LISTS = FP_LISTS;
   PatioTracker.leftOutTest = leftOutTest;
   PatioTracker.predSummary = predSummary;
   PatioTracker.blankTally = blankTally;
@@ -12728,7 +13715,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.81";
+var PATIO_VERSION = "1.9.0";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -12745,7 +13732,7 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, tadaMode: r.tadaMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, tadaMode: r.tadaMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null, policy: r.policy || null, heroPot: r.heroPot || null,
     sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
@@ -12953,7 +13940,7 @@ function slim(r) {
             f = a.step(5000);
             if (f >= 1 || (Date.now() > stop && f * a.target >= floor)) break;
           }
-          self.postMessage({ id: d.id, ok: true, partial: a.partial(), solved: a.solvedOut(), n: Math.round(Math.min(1, f || 0) * a.target), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
+          self.postMessage({ id: d.id, ok: true, partial: a.partial(), solved: a.solvedOut(), policy: a.policyPart(), n: Math.round(Math.min(1, f || 0) * a.target), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
         } else {
           var r = PokerEngine.analyzeSync(d.input);
           self.postMessage({ id: d.id, ok: true, result: slim(r), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
@@ -13055,6 +14042,9 @@ function slim(r) {
     var per = solver ? 3000 : Math.ceil(total / K), floor = solver ? 3000 : Math.ceil(base / K);
     var planSamples = 500 * POWER.plan, turn = solver === 'turn';
     var shareMs = mcMs(input), tMs = turnMs(input);
+    // The friend policy's flops: each worker takes a share of the turn cards, as on the computer (extension/offscreen.js).
+    var share = false;
+    try { share = (input.board || []).length === 3 && PokerEngine.policyRuns(input); } catch (e) { share = false; }
     var finish = function (r) { if (running === req) running = null; return r; };
     return Promise.all(pool.map(function (slot, i) {
       return run(slot, {
@@ -13063,7 +14053,7 @@ function slim(r) {
           partial: true, iterations: per, planSamples: planSamples, riverSolver: false, preflopSolver: false,
           turnSolver: turn && i < TURN_SOLVERS, turnTimeMs: tMs, turnIterations: 20000, flopSolver: false,
           seed: ((input.seed >>> 0) + i * 2654435761) >>> 0
-        })
+        }, share ? { policyShare: { k: i, of: K } } : {})
       }, req);
     })).then(function (parts) {
       if (req.cancelled) return Object.assign({}, SUPERSEDED);
@@ -13076,7 +14066,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        }, turn ? { turnRedoMs: tMs } : {})
+        }, turn ? { turnRedoMs: tMs } : {}, share ? { policyParts: parts.map(function (p) { return p.policy; }).filter(Boolean) } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {
@@ -13091,7 +14081,7 @@ function slim(r) {
 
   // ---------- state ----------
   var narrow = Math.min(W.innerWidth, W.screen ? W.screen.width : 9999) < 640;
-  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow }, load(UI_KEY) || {});
+  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow, picks: 'new' }, load(UI_KEY) || {});
   ui.showLog = false; ui.showReads = false;
   var tracker = null;
   var linkNote = '', readsNote = '', logNote = '', busy = '';
@@ -13311,6 +14301,10 @@ function slim(r) {
       var res = tracker.link(e.target.getAttribute('data-id'), e.target.value);
       linkNote = res.ok ? 'Reads joined: ' + res.info.names.join(' / ') + ', ' + handsTxt(res.info.hands) + '.' : res.error;
       afterLink();
+    } else if (e.target.matches('select[data-a="picks"]')) {
+      // The friend policy (engine.js FRIEND_POLICY) off and on again: 'old' is the advice as it was before v1.9.0.
+      ui.picks = e.target.value; saveUi();
+      if (advice && !advice.stale) requestAdvice(); else render();
     } else if (e.target.matches('select')) {
       ui.tableStyle = e.target.value; saveUi();
       if (advice && !advice.stale) requestAdvice(); else render();
@@ -13519,7 +14513,7 @@ function slim(r) {
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve' }[r.solver.kind] || 'Solve', r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (advice.ms != null) kv.push(['Thinking', (advice.ms / 1000).toFixed(1) + ' s ' + (advice.workers ? 'on ' + advice.workers + ' workers' : 'on the page')]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += '<div class="kv">' + kv.map(function (p) { return '<span>' + p[0] + '</span><span>' + p[1] + '</span>'; }).join('') + '</div>';
@@ -13549,7 +14543,7 @@ function slim(r) {
     var n = tracker.readGroups().length;
     html += '<div class="ft"><select>' + ['tight', 'typical', 'loose'].map(function (s) {
       return '<option value="' + s + '"' + (ui.tableStyle === s ? ' selected' : '') + '>' + s[0].toUpperCase() + s.slice(1) + ' table</option>';
-    }).join('') + '</select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
+    }).join('') + '</select> <select data-a="picks"><option value="new">Friend model</option><option value="old"' + (ui.picks === 'old' ? ' selected' : '') + '>Old picks</option></select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
     if (ui.showLog) html += logSectionHtml();
     if (ui.showReads) html += readsSectionHtml();
     html += '<div class="muted">Tracking ' + n + ' player' + (n === 1 ? '' : 's') + '. Reads sharpen as hands pile up.</div>';
@@ -13615,12 +14609,13 @@ function slim(r) {
     sizing.note = null;
     if (advice) advice.stale = true;
     render();
-    var input = timeLeftMs > 0 ? Object.assign({}, built.input, { timeLeftMs: timeLeftMs }) : built.input;
+    var old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs: timeLeftMs } : {}, old ? { policy: false } : {});
     analyze(input).then(function (res) {
       if (id !== reqId) return;
       thinking = false;
       if (res && res.superseded) { render(); return; }
       if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
+      if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
       advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
       note(advice);
       render();
@@ -13949,6 +14944,8 @@ function slim(r) {
     t.scorer = function (show, tally) { return PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally()); };
     t.predictor = PokerEngine.makePredictor(function () { return ui.tableStyle; }, function () { return t.poolTally(); });
     t.fitVersion = PokerEngine.FIT_VERSION;
+    // Each friend's decisions as the friend policy sees them (engine.js FP_OWN; tally.fpFold and the others).
+    t.policy = PokerEngine.makePolicyRecorder(function () { return ui.tableStyle; }, function () { return t.poolTally(); });
   }
   function wire() {
     var t = tracker;
@@ -14005,6 +15002,20 @@ function slim(r) {
       saveDb(true);
     });
   }
+  // The friend policy's lists (tally.fpFold and the others) from every stored hand, once: a replay of the whole log, a hand
+  // at a time so the page keeps running. A page closed before it is done starts over next time.
+  function fillPolicy() {
+    var t = tracker, d = t.db;
+    if (d.fpTagged) return;
+    (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
+      if (tracker !== t || t.db !== d) return null;
+      return PatioTracker.fillPolicy(t, hands, { setup: setupTracker, heroAuth: t.snap && t.snap.heroAuthId, yieldEvery: 1 });
+    }).then(function (r) {
+      if (!r || tracker !== t || t.db !== d) return;
+      d.fpTagged = 1;
+      saveDb(true);
+    }).catch(function () { /* the lists fill from new hands */ });
+  }
   function startTracker(db, error) {
     tracker = new PatioTracker(db);
     if (legacy) tracker.rawKeep = 60; // page storage is shared with the game
@@ -14015,6 +15026,7 @@ function slim(r) {
     tracker.learnSeats(tracker.db.history || []);
     wire();
     retag();
+    fillPolicy();
     render();
   }
   // The reads and the hand log as stored now (each time this panel takes over: another tab may have saved since).

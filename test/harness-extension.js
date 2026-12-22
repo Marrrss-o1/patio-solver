@@ -268,6 +268,35 @@ const fs = require('fs');
     const offBadge = await page.evaluate(() => [...document.getElementById('patio-solver-host').shadowRoot.querySelectorAll('.opp .badge')].some((b) => /Mark mode/.test(b.textContent)));
     console.log(/Mark mode off:/.test(off) && !offBadge ? 'MARK OFF' : 'MARK NOT OFF\n' + off);
   }
+  // PICKS=1 (v1.9.0): the friend model's decisions are logged with both models' EVs and its own likely hands, and the
+  // panel shows them; "Old picks" in the footer gives the advice without it, is logged as such and is kept over a reload.
+  if (process.env.PICKS) {
+    const sr = (body, arg) => page.evaluate(([b, a]) => new Function('r', 'a', b)(document.getElementById('patio-solver-host').shadowRoot, a), [body, arg]);
+    const check = (ok, what, extra) => { console.log((ok ? 'OK   ' : 'FAIL ') + what); if (!ok) { errs.push('picks: ' + what); if (extra) console.log(extra); } };
+    const worker = async () => ctx.serviceWorkers()[0] || ctx.waitForEvent('serviceworker');
+    const hands = async () => (await worker()).evaluate(() => new Promise((res) => chrome.storage.local.get(null, (all) => res(Object.keys(all).filter((k) => k.startsWith('patioSolverHand:')).map((k) => all[k]).sort((a, b) => a.t - b.t)))));
+    const near = (x, y) => Math.abs(x - y) < 0.02;
+    await page.waitForTimeout(1200);
+    const first = await hands(), now = first[first.length - 1].advice.filter((a) => a.street >= 3), on = now.filter((a) => a.solve === 'policy');
+    console.log('--- friend model ---\n' + now.map((a) => `${a.street} ${a.text} ${a.ev} ${a.solve} ${JSON.stringify(a.policy)}`).join('\n'));
+    check(on.length > 0, 'the friend model decided a street after the flop', JSON.stringify(now));
+    check(on.every((a) => a.policy.acts.length > 1 && a.policy.acts.every((q) => q.length === 5) && a.policy.acts.some((q) => q[0] === a.kind && near(q[1], a.amount) && near(q[0] === 'fold' ? 0 : a.policy.w * q[2] + (1 - a.policy.w) * q[3], a.ev))), 'the logged EV is the two models\' EVs mixed', JSON.stringify(on));
+    check(await sr("return r.querySelector('select[data-a=\"picks\"]').value") === 'new', 'the panel starts on the friend model');
+    await sr("const s = r.querySelector('select[data-a=\"picks\"]'); s.value = 'old'; s.dispatchEvent(new Event('change', { bubbles: true }))");
+    for (const m of msgs) {
+      await page.evaluate((x) => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, x), location.origin), m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? +(process.env.WAIT || 3500) : 40);
+    }
+    await page.waitForTimeout(1200);
+    const all = await hands(), old = all[all.length - 1].advice.filter((a) => a.street >= 3);
+    check(all.length === first.length + 1 && old.length === now.length && old.every((a) => a.solve !== 'policy' && a.policy && a.policy.off === 'old picks'), 'Old picks: the same decisions without it, logged as such', JSON.stringify(old));
+    await page.screenshot({ path: path.join(out, 'ext_oldpicks.png') });
+    await page.reload(); await page.waitForTimeout(2500);
+    await page.evaluate((m) => window.postMessage(Object.assign({ source: 'patio-solver-hook' }, m), location.origin), msgs[0]);
+    await page.waitForTimeout(300);
+    check(await sr("return r.querySelector('select[data-a=\"picks\"]').value") === 'old', 'the choice is kept over a reload');
+    await sr("const s = r.querySelector('select[data-a=\"picks\"]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true }))");
+  }
   // EXPORT=1: "Hand log" opens the export list; "New hands" downloads the hands since the last
   // export (here every replayed hand), one per line; a session's button downloads that session.
   if (process.env.EXPORT) {

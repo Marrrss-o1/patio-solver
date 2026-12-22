@@ -32,7 +32,7 @@ self.onmessage = async (e) => {
   try {
     if (mode === 'partial') {
       const out = PokerEngine.analyzeSync(Object.assign({}, input, { partial: true }));
-      self.postMessage({ id, ok: true, partial: out.partial, solved: out.solved, kernels: PokerEngine.kernelsActive() });
+      self.postMessage({ id, ok: true, partial: out.partial, solved: out.solved, policy: out.policy, kernels: PokerEngine.kernelsActive() });
     } else {
       if (input.blueprint !== false) await loadBlueprints();
       self.postMessage({ id, ok: true, result: slim(PokerEngine.analyzeSync(input)), kernels: PokerEngine.kernelsActive() });

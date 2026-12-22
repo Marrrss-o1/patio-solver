@@ -26,7 +26,7 @@ function loadOffscreen(cores) {
     navigator: { hardwareConcurrency: cores },
     Worker: FakeWorker,
     chrome: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
-    PokerEngine: { solvableSpot: (input) => input.spot || null },
+    PokerEngine: { solvableSpot: (input) => input.spot || null, policyRuns: (input) => !!input.policy },
     setTimeout: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
     clearTimeout: (t) => { if (t) t.on = false; },
   });
@@ -55,6 +55,29 @@ test('pool: the final worker loads the blueprints when it starts, the others do 
   const o = loadOffscreen(6);
   assert.strictEqual(o.workers.length, o.CORES + 1);
   o.workers.forEach((w, i) => assert.deepStrictEqual(w.inbox.map((m) => m.mode), i >= o.CORES ? ['warm'] : []));
+});
+
+test('pool: the friend policy\'s flops are shared out over the workers, and the final pass gets their parts', async () => {
+  const o = loadOffscreen(6);
+  const out = o.send({ input: { board: [1, 2, 3], seed: 7, policy: true } });
+  await settle();
+  const sent = o.workers.slice(0, o.CORES).map((w) => w.inbox[w.inbox.length - 1]);
+  assert.deepStrictEqual(sent.map((m) => Object.assign({}, m.input.policyShare)), sent.map((m, i) => ({ k: i, of: o.CORES })));
+  o.workers.slice(0, o.CORES).forEach((w, i) => { const m = sent[i]; m.answered = true; w.onmessage({ data: { id: m.id, ok: true, partial: {}, policy: { k: i, of: o.CORES, out: [i] }, kernels: true } }); });
+  await settle();
+  const fin = o.workers[o.CORES].inbox.find((m) => m.mode === 'final');
+  assert.deepStrictEqual(Array.from(fin.input.policyParts, (p) => p.k), sent.map((m, i) => i));
+  assert.strictEqual(fin.input.policyShare, undefined);
+  o.answer(o.workers[o.CORES]);
+  await settle();
+  assert.ok(out.done && out.value.ok);
+  // Turns, rivers and spots the policy doesn't take: nothing to share.
+  for (const input of [{ board: [1, 2, 3, 4], policy: true }, { board: [1, 2, 3] }]) {
+    const q = loadOffscreen(6);
+    q.send({ input: Object.assign({ seed: 7 }, input) });
+    await settle();
+    assert.ok(q.workers.slice(0, q.CORES).every((w) => w.inbox[w.inbox.length - 1].input.policyShare === undefined));
+  }
 });
 
 test('pool: a full solve uses every pool worker, then the final worker', async () => {

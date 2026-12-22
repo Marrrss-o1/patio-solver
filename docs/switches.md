@@ -2,7 +2,7 @@
 
 One line per behavioural switch in `createAnalysis`'s input (src/engine.js), so a review can see what is on, what each
 was decided on, and what would change the decision. Budget and size knobs (iterations, samples, time limits, bet menus)
-are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57; markMode.checkedTo in v1.8.58; its guard and markMode.riverBets in v1.8.59; both on in v1.8.61; allinTieRisk in v1.8.62; mwBetSlope.chip in v1.8.64, off; callWidth (off) and raiseLink in v1.8.65; sidePotHU, mcMadeCall and mcRiverCap in v1.8.66; riverValue and turnLines, off, in v1.8.67; markMode.riverAnswer off in v1.8.68; riverLine, off, in v1.8.69; raiseMix in v1.8.74; afterCallTree, riverCheckLine, riverLine.oop, eqFold, turnRaise, turnLines.band and afterCallPlan, off, in v1.8.75; markMode.riverBets off in v1.8.76; pfRecent by session, off, in v1.8.77). Update a row
+are left out. CLAUDE.md has the full story for each (search its name). Written 11 Nov 2026 (v1.8.41; mwBetFold off in v1.8.42; coldRaise and raisedRR in v1.8.44; betRecent in v1.8.45; shortRaise and pfRecent in v1.8.48; pfReraiserRead and allinTieLeft in v1.8.49; pfReraiserTree off in v1.8.50; mwBetSlope in v1.8.52; tiltFit in v1.8.54; riverAllinRaise in v1.8.55; markMode in v1.8.56; markMode.riverAnswer in v1.8.57; markMode.checkedTo in v1.8.58; its guard and markMode.riverBets in v1.8.59; both on in v1.8.61; allinTieRisk in v1.8.62; mwBetSlope.chip in v1.8.64, off; callWidth (off) and raiseLink in v1.8.65; sidePotHU, mcMadeCall and mcRiverCap in v1.8.66; riverValue and turnLines, off, in v1.8.67; markMode.riverAnswer off in v1.8.68; riverLine, off, in v1.8.69; raiseMix in v1.8.74; afterCallTree, riverCheckLine, riverLine.oop, eqFold, turnRaise, turnLines.band and afterCallPlan, off, in v1.8.75; markMode.riverBets off in v1.8.76; pfRecent by session, off, in v1.8.77; policy in v1.9.0). Update a row
 when its switch changes.
 
 Columns:
@@ -43,6 +43,17 @@ Merge bar (5 Nov): a sim win, or clear log evidence with no real loss in the sim
 | `allinTieLeft` (for `allinTie`, a call or raise leaving under a quarter of the pot behind counts as all-in) | 0.25 | v1.8.49 | logs: 27 Nov #66 (a 4-bet leaving 28 into 302) and #68 (a call leaving 4 into 72); 3 of 2,095 preflop and 8 of 2,575 postflop picks change, all toward the all-in; sim (no-loss rule): +0.7 ± 8.3 (sims/2026-11-27-rrread) | |
 | `pfCommit` | off | v1.8.10 | sim -24.5 ± 14.2 and -18.8 ± 18.0 | |
 | `pfImplied` | unset | sim only | 0.5: -55.3 ± 18.0 | |
+
+## The friend policy (heads-up flops, turns and rivers against one or two)
+
+Where it plays (`policyRuns`), the pick is w x its EV + (1 - w) x the EV of everything below, w 0.7 heads-up and 0.85
+against two, so the switches below count there only through the rest. `{"policy":false}` in both arms tests them alone.
+
+| switch | default | since | decided on | would change it |
+| --- | --- | --- | --- | --- |
+| `policy` (one fitted model of what a friend does with each hand reads his range and predicts his answers, hero's best reply worked out exactly; per player from his read and his newest 150 decisions; no new or bigger bet with under half the pot; `false` is the v1.8.81 advice, an object replaces `FRIEND_POLICY`'s fields) | on | v1.9.0 | logs, from earlier hands only: +975 ± 60 nats over the reads; Marwin's own decisions priced against players learned from the friends' hands: turns and rivers +0.271 ± 0.049bb a decision (2,641), heads-up flops +0.208 ± 0.049 (1,668), strict judge +0.454 ± 0.134 (1,359) and +0.380 ± 0.104 (938). Sim (rule set before the runs), same reads: v19r +34.9 ± 6.2, v16r +19.4 ± 5.5; classic on fresh seeds: v19r +21.8 ± 7.5, v16r +25.8 ± 8.0; 0 forbidden bets | later hands where its EVs and the old ones disagree (both are in the hand log, `advice.policy.acts`); flop all-ins it folds to coming back weak; strong turn checks (EV still 3.3bb high) |
+| `policy.w` | [0.7, 0.85] | v1.9.0 | 36,962 priced simulator decisions: +0.21 ± 0.04bb a decision against +0.14 for the policy alone; Marwin's results ask for 0.35 to 0.64 heads-up | the two EVs scored on new hands |
+| `policy.guard`, `policy.tree` | 0.5 on every street, 0.5 on later turns and rivers inside the walk | v1.9.0 | Marwin, 3 Dec: no more bluffs, on the river most of all. By the strict prices the rule leaves +0.48 ± 0.16bb a decision behind, nearly all heads-up river bets with under half the pot | Marwin's word only |
 
 ## After the flop: reads of ranges
 

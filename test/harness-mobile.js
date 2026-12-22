@@ -299,6 +299,46 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     console.log(ok ? 'ONE PANEL AT A TIME' : 'TWO PANELS STILL BOTH PLAY');
     if (!ok) errs.push('one panel at a time failed');
   }
+  // PICKS=1 (v1.9.0): the friend model's decisions are logged with both models' EVs; "Old picks" in the footer gives the
+  // advice without it, is logged as such and is kept over a reload.
+  if (process.env.PICKS) {
+    const sr = (fn, arg) => page.evaluate(([f, a]) => { const r = document.getElementById('patio-solver-host').shadowRoot; return new Function('r', 'a', f)(r, a); }, [fn, arg]);
+    const check = (ok, what, extra) => { console.log((ok ? 'OK   ' : 'FAIL ') + what); if (!ok) { errs.push('picks: ' + what); if (extra) console.log(extra); } };
+    const open = async () => { if (await sr("return r.querySelector('.bd').style.display === 'none'")) await sr("r.querySelector('[data-a=\"toggle\"]').click()"); await page.waitForTimeout(200); };
+    const pick = (v) => sr("const s = r.querySelector('select[data-a=\"picks\"]'); s.value = a; s.dispatchEvent(new Event('change', { bubbles: true }))", v);
+    const chosen = () => sr("return r.querySelector('select[data-a=\"picks\"]').value");
+    const hands = () => page.evaluate(() => new Promise((res) => {
+      const q = indexedDB.open('patio-solver-phone', 1);
+      q.onerror = () => res([]);
+      q.onsuccess = () => { const kv = q.result.transaction('kv').objectStore('kv'), k = kv.getAllKeys(), v = kv.getAll(); v.onsuccess = () => res(k.result.map((id, i) => [String(id), v.result[i]]).filter((e) => e[0].startsWith('patioSolverHand:')).map((e) => e[1]).sort((a, b) => a.t - b.t)); };
+    }));
+    const near = (x, y) => Math.abs(x - y) < 0.02;
+    await page.waitForTimeout(2000);
+    const first = await hands(), now = first[first.length - 1].advice.filter((a) => a.street >= 3), on = now.filter((a) => a.solve === 'policy');
+    console.log('--- friend model ---\n' + now.map((a) => `${a.street} ${a.text} ${a.ev} ${a.solve} ${JSON.stringify(a.policy)}`).join('\n'));
+    check(on.length > 0, 'the friend model decided a street after the flop', JSON.stringify(now));
+    check(on.every((a) => a.policy.acts.length > 1 && a.policy.acts.some((q) => q[0] === a.kind && near(q[1], a.amount) && near(q[0] === 'fold' ? 0 : a.policy.w * q[2] + (1 - a.policy.w) * q[3], a.ev))), 'the logged EV is the two models\' EVs mixed', JSON.stringify(on));
+    await open();
+    check(await chosen() === 'new', 'the panel starts on the friend model');
+    check(await sr("const f = r.querySelector('.ft').getBoundingClientRect(); return [...r.querySelectorAll('.ft select, .ft button')].every((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.left >= f.left - 1 && b.right <= f.right + 1; })"), 'the footer fits the screen');
+    await page.screenshot({ path: path.join(out, 'mobile_picks.png'), fullPage: false });
+    await pick('old');
+    for (const m of msgs) {
+      if (m.ev === 'hook:attached') continue;
+      await page.evaluate((m) => { GameManager.state.players = m.snap.players; __L.forEach((f) => f(m.ev, m.data)); }, m);
+      await page.waitForTimeout(m.ev === 'game:player_turn_started' ? 300 : 30);
+      if (m.ev === 'game:player_turn_started') { const t0 = Date.now(); while (Date.now() - t0 < 25000 && await sr("return /Thinking/.test(r.querySelector('.bar').innerText)")) await page.waitForTimeout(100); }
+    }
+    await page.waitForTimeout(2000);
+    const all = await hands(), old = all[all.length - 1].advice.filter((a) => a.street >= 3);
+    check(all.length === first.length + 1 && old.length === now.length && old.every((a) => a.solve !== 'policy' && a.policy && a.policy.off === 'old picks'), 'Old picks: the same decisions without it, logged as such', JSON.stringify(old));
+    await page.reload();
+    await page.addScriptTag({ content: us });
+    await page.waitForTimeout(1200);
+    await open();
+    check(await chosen() === 'old', 'the choice is kept over a reload');
+    await pick('new');
+  }
   // FILES=1 (v1.8.51): Export reads and the hand log as files, Import a reads file from "the computer" (Replace), the
   // reads and log kept in IndexedDB over a reload, and an older version's reads moved over from localStorage.
   if (process.env.FILES) {
