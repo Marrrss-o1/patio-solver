@@ -51,6 +51,26 @@ for (const n of [2, 4]) {
   }
 }
 
+// 1c. Blinds are announced before the chips move, as at the table: a poster is all-in only when the blind takes the
+//     whole stack. (Announced after, the tracker saw any poster with two blinds or less as all-in, and the solver had a
+//     player who never acts; found on logged hands played back with their real, tiny stacks.)
+for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, false]]) {
+  for (const n of [2, 3]) {
+    const tr = new T({ players: {} });
+    const bbSeat = n === 2 ? 1 : 2, stacks = new Array(n).fill(200); stacks[bbSeat] = stack;
+    const deck = shuffled(31 + n), hands = []; for (let i = 0; i < n; i++) hands.push([deck[2 * i], deck[2 * i + 1]]);
+    let got = null;
+    playHand({ n, btn: 0, hands, boardAll: deck.slice(2 * n, 2 * n + 5), stacks, sb: 1, bb: 2, hero: 0, seed: 1, names: ['Hero', 'A', 'B'],
+      seats: Array.from({ length: n }, () => bots.baseline()),
+      emit: (ev, data, snapFn) => {
+        tr.handle(ev, data, snapFn());
+        if (ev === 'game:big_blind_paid') { const p = tr.hand.players[data.playerId]; got = { allin: !!p.blindAllin, bb: tr.hand.bigBlind, total: p.total }; }
+      } });
+    ok(got && got.allin === allin && got.bb === 2 && got.total === Math.min(stack, 2),
+      `a big blind posted from ${stack} chips reads wrong (n=${n}): ${JSON.stringify(got)}`);
+  }
+}
+
 // 2. Side pots: a short all-in can only win the main pot.
 {
   const out = new Float64Array(3);

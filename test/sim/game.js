@@ -213,11 +213,16 @@ function playHand(cfg) {
 
   ev('game:stage_began', { stageType: 'set_blinds' });
   ev('game:dealer_updated', { dealerSeatPos: 's' + (g.btn + 1) });
-  const pay = (p, a) => { a = Math.min(a, g.stack[p]); g.stack[p] -= a; g.bet[p] += a; g.put[p] += a; return a; };
-  const sbAmt = pay(sbP, sb); ev('game:small_blind_paid', { amount: sbAmt, playerId: sbP + 1 });
-  if (log) log.push({ st: 'pre', who: names[sbP], hero: sbP === hero, act: 'sb', amt: sbAmt });
-  const bbAmt = pay(bbP, bb); ev('game:big_blind_paid', { amount: bbAmt, playerId: bbP + 1 });
-  if (log) log.push({ st: 'pre', who: names[bbP], hero: bbP === hero, act: 'bb', amt: bbAmt });
+  // Blinds, announced before the chips move, as at the table and as every other action here: the tracker calls a poster
+  // all-in when the stack it sees at the announcement is no more than the blind.
+  const post = (p, blind, event, act) => {
+    const a = Math.min(blind, g.stack[p]);
+    ev(event, { amount: a, playerId: p + 1 });
+    g.stack[p] -= a; g.bet[p] += a; g.put[p] += a;
+    if (log) log.push({ st: 'pre', who: names[p], hero: p === hero, act, amt: a });
+  };
+  post(sbP, sb, 'game:small_blind_paid', 'sb');
+  post(bbP, bb, 'game:big_blind_paid', 'bb');
   g.cur = bb;
   const uidBase = cfg.uidBase || 0;
   const uids = g.hands.map((_, i) => [uidBase + 2 * i + 1, uidBase + 2 * i + 2]);

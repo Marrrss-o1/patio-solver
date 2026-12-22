@@ -3046,6 +3046,46 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     flop EVs by 0.2bb nearly flat (strong bets 0.3) and changes 67 of 1,867 flop picks. Friends fold to hero's flop bets
     by how his hand hit (+1.8 ± 0.5 in log-odds per unit of hero's equity beyond the read; the v18r bots +1.1), but the
     weak bets a fix for that would make look worse are on target as a whole.
+- Logged-hand prices (22 Dec; Marwin, 22 Dec: "do whatever you want with development", with no new hands to go on):
+  what each option of Marwin's logged decisions was worth against every hand the friends could hold there, instead of
+  what the one dealt hand paid. A second yardstick for anything after the flop, next to the simulator. Private: the
+  files hold accounts. /mnt/project-files/patio-solver/sims/2026-12-22-logprice/ (README.md, run-lp.sh, run-sp.sh,
+  run-p.sh).
+  - How: the hand is played again as logged with the reads as they stood; at each of his decisions the friends' ranges
+    follow from everything they did, and every option is played out against the whole range: friends by small nets
+    fitted on their logged hands (hidden cards summed over, per player, each hand priced by nets that never saw it),
+    Marwin by the solver's fresh advice at every later decision, all-ins exact.
+  - Checked against what came back (luck-corrected, minus the price of what he did): turns and rivers -0.40 ± 0.65bb
+    over 2,889, slope 1.03 ± 0.05. Main's own EVs run about 2bb high there.
+  - The strict judge (`out3/`): the nets fitted only on hands since #2500 (30 Nov), for versions that learned from the
+    friends' earlier hands, so version and judge share no hand. Turns and rivers -0.31 ± 0.91bb (1,333), flops -0.18 ±
+    0.91 (1,257; the slope on heads-up flops facing a bet is low, 0.23 ± 0.32).
+  - Why it matters: v19r's bots fold 0.410 of Marwin's heads-up turn bets where the friends fold 0.283 (like for like
+    in size, pot and place, z -4.3; pot-size bets 0.597 against 0.422). A simulator win on turn bets alone says little.
+  - Simulator players made of the same nets (fb1 to fb3, sims/2026-12-22-friendbots/): none passed its own rule. fb3
+    has 54 of 455 table-check rows off by 2 SE against v19r's 74, and folds too much to Marwin's heads-up flop bets of
+    1.2 pots and more (0.63 against 0.44 at the table), so v19r stays the main check.
+- Tried and dropped (22 Dec): a learned correction of the turn EVs (`input.evFix`; code at 01e5385 on
+  claude/project-thread-v7ehf9, taken out again). Boosted trees on 41,000 simulator decisions whose options had been
+  played out learned how far each turn option's EV is off with nothing to call, one way (no new bet under 0.45 equity).
+  - It won everything on bots: same reads v19r +28.3 ± 2.8 bb/100, v16r +13.5 ± 2.9, classic +24.1 ± 6.0 and +13.0 ±
+    6.4, no weak bet added. On Marwin's 1,200 logged turns, by a rule written before the look, its picks are worth
+    0.058 ± 0.054bb a decision less than main's (heads-up -0.099 ± 0.067, strong hands in 25bb+ pots worst): it had
+    learned to earn from folds the bots give and the friends don't. Files: sims/2026-12-22-evfix/
+    (RULE-LOGGED-TURNS.md, ab2/RESULTS.md).
+  - Playing each option out against friend nets fitted on hands before #2500 and taking the best (a player that can't
+    run on the panel yet), judged by the strict judge on 1,359 turns and rivers since: +0.404 ± 0.142bb a decision over
+    main (+2.85 SE, its bar was +3). The audit thread's friend policy scores +0.454 ± 0.134 on the same decisions, and
+    on top of it play-out adds -0.032 ± 0.090. Files: sims/2026-12-22-logprice/RULE-ROLLOUT.md.
+  - The heads-up flop edge at 0.10 (`{"pfFlopEdge":0.10}`) once more, same reads on fresh seeds: +0.82 ± 0.84 bb/100 by
+    the fixed table weights (5,888 deals; bar +1 SE), so it stays at 0.06. Weak hands gained (0.3-0.45 equity +0.66bb a
+    forked hand), good ones lost (0.6-0.8 -1.03): one number for every hand is the wrong shape. Files:
+    sims/2026-12-22-ehu/confirm/.
+- The simulator announces blinds before the chips move (22 Dec, test/sim/game.js), as the table does. It used to take
+  the chips first, and the tracker calls a poster all-in when the stack it sees is no more than the blind, so a player
+  with two blinds or less read as all-in while still able to act: found on two logged hands played back at their real
+  stacks, where the solver errored. The panel never had it, `--stack-mix real` deals no stack under 5bb, and 12 blocks
+  at 2 to 5 players come out identical. test/sim/selftest.js checks stacks of half a blind to 2.5 blinds.
 - Simulator caveat (4 Nov audit): the v7 bots continue by absolute hand strength, so where their range is weak they fold
   far more than any read of their average rate. Hero's heads-up bets of 0.85 pot or more: bots fold 81% (predicted 57%,
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
