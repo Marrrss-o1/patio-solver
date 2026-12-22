@@ -192,10 +192,10 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(blockKey(buildConfig(Object.assign({ 'fork-rollouts': '3', 'fork-hands': true, 'b-opts': bOpts }, base))) !== blockKey(buildConfig(Object.assign({ 'fork-rollouts': '3', 'b-opts': bOpts }, base))), '--fork-hands not in the block key');
   // --fork-skip: a switch that can only act where a mode's part did gives the same block, asked there alone.
   const was = process.env.BOTPROFILES; process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
-  const mk = Object.assign({}, base, { hands: '5', block: '5', players: '2', bots: 'home:f1', mark: 'f1', warm: '80', 'fork-rollouts': '2', 'fork-hands': true, 'b-opts': '{"policy":{"modes":{"mark":true}}}' });
+  const mk = Object.assign({}, base, { hands: '5', block: '5', players: '2', bots: 'home:f1', mark: 'f1', warm: '80', seed: '6', 'fork-rollouts': '2', 'fork-hands': true, 'b-opts': '{"policy":{"modes":{"mark":true}}}' });
   const all = playBlock(buildConfig(mk), 0), few = playBlock(buildConfig(Object.assign({ 'fork-skip': 'mark' }, mk)), 0);
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
-  ok(few.fork.skipped > 0 && !all.fork.skipped, 'nothing skipped');
+  ok(few.fork.skipped > 0 && !all.fork.skipped && all.fork.forked > 0, 'nothing skipped, or nothing forked');
   ok(JSON.stringify(all.deals) === JSON.stringify(few.deals), '--fork-skip changed the block');
   console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out (${oh.fork.rolled} with other hands), ${all.fork.forked} of ${all.fork.hands} forked on Mark's part, ${few.fork.skipped} decisions skipped`);
 }
