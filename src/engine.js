@@ -3141,6 +3141,7 @@
   // every such all-in was given up. All logs to 10 Dec: 9 times, 1.86bb in all (10 Dec #62: calling the last chip was
   // +0.45bb, the advice folded; #57 checked a 2-chip shove worth 0.31bb more). At risk = the chips the all-in adds, up to
   // what the deepest player still in can match.
+
   // Learned EV correction on the turn (EV_FIX; input.evFix: true turns it on, a number sets lam, an object replaces fields).
   // A gradient-boosted model, trained on simulated decisions whose every option was priced against the bots' real cards and
   // answers, says how far each bet's EV is off next to the check's; its error, in pots, times lam is added to the bet's EV
@@ -9046,7 +9047,26 @@
     function finish(ranked, best, runnerUp, margin, close, mix) {
       const bpOut = blueprintBlend(ranked, best);
       if (bpOut && bpOut.used) ({ ranked, best, runnerUp, margin, close, mix } = bpOut);
-      // Learned EV correction (EV_FIX): the turn with nothing to call.
+      // Near-tie all-ins (input.allinTie, on since v1.8.25: ALLIN_TIE_BB; false turns it off, a number = that many big
+      // blinds): when the pick is all-in and an option that isn't comes within the margin, play that one.
+      let allinTie = null, allinTieKept = null;
+      const tieBB = input.allinTie === false ? 0 : typeof input.allinTie === 'number' ? input.allinTie : ALLIN_TIE_BB;
+      const tieLeft = input.allinTieLeft === false ? 0 : typeof input.allinTieLeft === 'number' ? +input.allinTieLeft : ALLIN_TIE_LEFT;
+      const nearTie = () => {
+        if (!(tieBB > 0 && best && isAllInOption(best))) return;
+        const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
+          .sort((a, b) => b.ev - a.ev);
+        const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
+        const safe = small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
+        if (safe) {
+          allinTie = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - safe.ev };
+          runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
+        } else if (near.length) allinTieKept = Object.assign({ kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev }, small ? { small: true } : {});
+      };
+      nearTie();
+      // Learned EV correction (EV_FIX): the turn with nothing to call. It starts from the pick above, near-tie all-ins
+      // already swapped, so what it may add is measured against what hero would have been told; an all-in it ends on goes
+      // through the near-tie rule again, on the corrected EVs.
       const EF = street === 4 && toCall <= 0 ? evFixOf(input) : null;
       let evFix = null;
       if (EF && best) {
@@ -9066,26 +9086,13 @@
           const ru = ranked.indexOf(runnerUp);
           ranked = fixed; best = fixed[top];
           if (top !== at) {
-            runnerUp = fixed[at]; close = false; mix = null;
-            evFix.from = { kind: runnerUp.kind, amount: runnerUp.amount, label: runnerUp.label };
+            runnerUp = fixed[at]; close = false; mix = null; allinTie = null;
           } else runnerUp = ru >= 0 ? fixed[ru] : runnerUp;
           margin = runnerUp ? best.ev - runnerUp.ev : Infinity;
+          allinTieKept = null;
+          nearTie();
+          if (best !== fixed[at]) evFix.from = { kind: fixed[at].kind, amount: fixed[at].amount, label: fixed[at].label };
         }
-      }
-      // Near-tie all-ins (input.allinTie, on since v1.8.25: ALLIN_TIE_BB; false turns it off, a number = that many big
-      // blinds): when the pick is all-in and an option that isn't comes within the margin, play that one.
-      let allinTie = null, allinTieKept = null;
-      const tieBB = input.allinTie === false ? 0 : typeof input.allinTie === 'number' ? input.allinTie : ALLIN_TIE_BB;
-      const tieLeft = input.allinTieLeft === false ? 0 : typeof input.allinTieLeft === 'number' ? +input.allinTieLeft : ALLIN_TIE_LEFT;
-      if (tieBB > 0 && best && isAllInOption(best)) {
-        const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
-          .sort((a, b) => b.ev - a.ev);
-        const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
-        const safe = small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
-        if (safe) {
-          allinTie = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - safe.ev };
-          runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
-        } else if (near.length) allinTieKept = Object.assign({ kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev }, small ? { small: true } : {});
       }
       const passive = scenarios.find((s) => s.kind === 'check' || s.kind === 'call');
       const base = scenarios.find((s) => s.kind !== 'fold');
