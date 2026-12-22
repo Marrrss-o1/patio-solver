@@ -90,6 +90,14 @@ function solverAgent(opts = {}) {
   const fallback = bots.baseline();
   const stats = { decisions: 0, errors: 0, ms: 0, solved: {} };
   const extra = Object.assign({}, opts.solver || {});
+  // The friend policy (input.policy, FRIEND_POLICY): { file } reads its coefficients from a JSON file { KN, KP, Q, Sp, sub }.
+  // The tracker keeps each player's newest decisions for it (tally.fpFold and the others, FP_OWN) when the variant plays it,
+  // or with _policyLists (measurement only: the lists fill in, the advice stays main's).
+  if (extra.policy && extra.policy.file) {
+    const raw = JSON.parse(fs.readFileSync(extra.policy.file, 'utf8'));
+    extra.policy = Object.assign({}, extra.policy, { params: { KN: raw.KN, KP: raw.KP, Q: raw.Q, Sp: raw.Sp, sub: raw.sub || raw.final } });
+  }
+  if ((extra.policy || extra._policyLists) && typeof E.makePolicyRecorder === 'function') tracker.policy = E.makePolicyRecorder(() => style, pool, extra.policy && extra.policy.params);
   // Measurement only: _decay sets the tracker's per-hand decay of counts (0.997); _forget { id, every } drops the read of
   // one player every `every` measured hands, as if they came back on a new account nobody linked.
   if (extra._decay) tracker.decay = +extra._decay;

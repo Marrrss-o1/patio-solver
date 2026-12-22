@@ -47,10 +47,14 @@
   const MAX_ANS_HERO = 240;
   const MAX_LINE_SHOWS = 240;
   const MAX_PF2 = 240;
+  const MAX_FP = 150; // FP_OWN's window (engine.js): the friend policy's newest decisions of each kind
   // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
   const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
     pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
-    open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2 };
+    open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2,
+    fpFold: MAX_FP, fpRaise: MAX_FP, fpBet: MAX_FP, fpPfold: MAX_FP, fpPraise: MAX_FP };
+  // The friend policy's steps (engine.js FP_OWN, makePolicyRecorder) and the list each one's decisions go on.
+  const FP_LISTS = { fold: 'fpFold', raise: 'fpRaise', bet: 'fpBet', pfold: 'fpPfold', praise: 'fpPraise' };
   const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
@@ -180,6 +184,11 @@
       // in, pos, pfa: 1 preflop raiser, f: 1 shown after folding, tl / nl / top: scoreShow's tilt and noise
       // log-likelihoods and place in the read then (when scored), t: time }. Newest MAX_LINE_SHOWS.
       lineShows: [],
+      // The friend policy's view of each decision (engine.js FP_OWN, the player's own recent offsets): folding, raising
+      // when continuing and opening the betting after the flop, folding and raising before it. { l: the log-odds the policy
+      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start }. A hand's decisions go on
+      // the lists when it ends. Newest MAX_FP of each.
+      fpFold: [], fpRaise: [], fpBet: [], fpPfold: [], fpPraise: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -279,7 +288,7 @@
     for (const t of list) for (const a of t.showWin || []) sw.push(a);
     sw.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
     out.showWin = sw.slice(-MAX_SHOW_WIN);
-    for (const k of ['open', 'ans', 'ansHero', 'lineShows', 'pf2']) {
+    for (const k of ['open', 'ans', 'ansHero', 'lineShows', 'pf2'].concat(Object.values(FP_LISTS))) {
       const l = [];
       for (const t of list) for (const a of t[k] || []) l.push(a);
       l.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0));
@@ -1052,6 +1061,8 @@
 
       const isHero = p.id === this.heroId();
       const r = isHero ? null : this.record(p.auth, p.name);
+      // Before the action counts: the friend policy's view of it (tracker.policy).
+      if (r && this.policy) this.notePolicy(p, r);
       if (r && street > 0) {
         const d = facing > 0
           ? (kind === 'fold' || kind === 'call' || kind === 'raise') && { kind: 'face', n: street, out: kind, frac: facing / Math.max(1, potBefore - facing), aggLine: p.agg.length > 0, mw: multiway, reraised: /^\dbet$/.test(PatioTracker.preAction(p)),
@@ -1229,10 +1240,35 @@
       this.emit('action', { player: p, kind, added });
     }
 
+    // A friend's decision as the friend policy saw it (engine.js makePolicyRecorder), from the read as it stood before it.
+    // Kept on the hand and put on his lists when it ends (finishHand), so a hand counts only for the ones after it.
+    notePolicy(p, r) {
+      const h = this.hand, hero = h.players[this.heroId()], order = this.seatOrder();
+      let got = null;
+      try {
+        got = this.policy(h.fp || (h.fp = {}), {
+          seats: order.map((x) => x.name), seatStacks: order.map((x) => x.start), heroName: hero ? hero.name : null,
+          hero: h.heroUids.map((u) => h.heroCards[u]).filter(Boolean).map(cardId), board: h.board.map(cardId),
+          bigBlind: h.bigBlind, history: h.log, who: p.name, tally: this.readTally(p.auth) || r.tally, position: this.posGroup(p.id),
+        });
+      } catch (e) { h.fp = { bad: true }; }
+      for (const [k, l, y] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y]);
+    }
+    // One decision on its list (tally.fpFold and the others).
+    static addPolicy(t, step, l, y, time) {
+      const k = FP_LISTS[step];
+      if (!k || !isFinite(l)) return;
+      if (!t[k]) t[k] = [];
+      t[k].push({ l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 });
+      if (t[k].length > MAX_FP) t[k].splice(0, t[k].length - MAX_FP);
+    }
+
     finishHand() {
       const h = this.hand;
       if (!h || h.finished) return;
       h.finished = true;
+      if (h.started) for (const [id, k, l, y] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now()); }
+      h.fp = h.fpActs = null;
       if (h.started) {
         const heroId = this.heroId();
         const live = Object.values(h.players).filter((p) => !p.folded).length;
@@ -2789,6 +2825,8 @@
           // Every action so far and the effective stack at the start of the hand (blueprint lookup).
           history: h.log.map((e) => ({ st: e.st, who: e.who, hero: !!e.hero, act: e.act, amt: e.amt, to: e.to, pot: e.pot, facing: e.facing, allin: !!e.allin })),
           seats: afterDealer.map((p) => p.name), heroName: hero.name,
+          // Every seat's stack at the start of the hand (folded players too), for the friend policy's view of it.
+          seatStacks: afterDealer.map((p) => p.start),
           startStack: heroStack != null ? Math.min(heroStack + hero.total, Math.max(...opps.map((o) => { const s = snapOf(o.id); return s ? s.stack + o.total : 0; }))) : null,
           // Every known opponent's counts added up, for the engine's table prior.
           pool: this.poolTally(),
@@ -2884,7 +2922,8 @@
       t.rawKeep = 0; t.linkReads = false; t.markSeed = false; t.tadaSeed = false; t.rescoreLimit = 0;
       if (scored && o.setup) o.setup(t);
       // From zero: a flat predictor, so the lists that keep the read's chances (betRecent) get their entries.
-      else if (!scored) { const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
+      // The friend policy's recorder is the real one: how many entries a decision has depends on the spot alone.
+      else if (!scored) { if (o.setup) o.setup(t); t.scorer = t.fitVersion = undefined; const one = { fold: 1, call: 1, raise: 1, check: 1, bet: 1 }; t.predictor = () => [one, one]; }
       return t;
     };
     const zeroed = (t) => {
@@ -3041,6 +3080,26 @@
     for (const k of ['same', 'notSame', 'seen', 'linkLog']) if (t.db[k]) db[k] = t.db[k];
     return { db, replayed: list.length, skipped: entries.length - all.length, leftOut: all.length - list.length };
   }
+  // The friend policy's lists (tally.fpFold and the others; engine.js FP_OWN) from hands stored before there were any, once:
+  // the stored hands are replayed from nothing as rebuildReads does, a few at a time (yieldEvery), so each decision is seen
+  // with the read of its day, and every account's lists come from that replay, followed by what the panel has counted since.
+  // t: the panel's tracker; policy(tracker): sets the recorder up on the replay's tracker. Returns the entries added.
+  async function fillPolicy(t, entries, opts) {
+    const o = opts || {}, known = {}, seen = {};
+    for (const [id, r] of Object.entries(t.db.players)) if (r && r.name && id.slice(0, 5) !== 'name:') known[r.name] = t.canon ? t.canon(id) : id;
+    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; q.policy = o.policy(q); } });
+    let n = 0;
+    for (const [id, r] of Object.entries(res.db.players)) {
+      const cur = t.db.players[id]; if (!cur || !r) continue;
+      if (!cur.tally) cur.tally = blankTally();
+      for (const k of Object.values(FP_LISTS)) {
+        const live = cur.tally[k] || [], from = live.length ? live[0].t : Infinity, old = (r.tally[k] || []).filter((x) => x.t < from);
+        if (!old.length) continue;
+        cur.tally[k] = old.concat(live).slice(-MAX_FP); n += old.length; seen[id] = 1;
+      }
+    }
+    return { added: n, players: Object.keys(seen).length, hands: res.replayed };
+  }
   // Reads files (v1.8.51): the reads alone (every part of the db but the hand log: counts, shows, links, "not the same
   // player" answers, left-out ranges), so the computer's panel and the phone's can hand them to each other ("Export
   // reads", then "Import" on the other side). Each side keeps its own reads otherwise.
@@ -3075,6 +3134,8 @@
   PatioTracker.readsFileName = readsFileName;
   PatioTracker.rebuildReads = rebuildReads;
   PatioTracker.dropHands = dropHands;
+  PatioTracker.fillPolicy = fillPolicy;
+  PatioTracker.FP_LISTS = FP_LISTS;
   PatioTracker.leftOutTest = leftOutTest;
   PatioTracker.predSummary = predSummary;
   PatioTracker.blankTally = blankTally;
