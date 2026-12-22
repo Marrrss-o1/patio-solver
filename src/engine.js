@@ -9969,10 +9969,11 @@
   // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
   // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
   // 'main': the ranges start from the usual preflop read instead of the policy's.
-  const FRIEND_POLICY = { streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const FRIEND_POLICY = { on: false, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
   const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
+  // input.policy: true / false, or an object that turns it on and replaces fields; nothing: `on`.
   function policyOf(input) {
-    const q = input && input.policy;
+    const p = input && input.policy, q = p === undefined || p === null ? FRIEND_POLICY.on : p;
     return q === true ? FRIEND_POLICY : q && typeof q === 'object' ? Object.assign({}, FRIEND_POLICY, q) : null;
   }
   // Whether the policy will be used for a decision, from the input alone: the workers share out a flop only then.

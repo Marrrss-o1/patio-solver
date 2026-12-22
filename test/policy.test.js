@@ -191,6 +191,24 @@ function session(seeds, opt) {
 }
 const LISTS = Object.values(T.FP_LISTS);
 
+test('hand log: both models\' EVs of every option are kept, through both panels\' slim', () => {
+  const fs = require('fs'), path = require('path'), vm = require('vm');
+  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
+  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8'), i0 = us.indexOf('function slim(r) {');
+  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
+  const log = (x, res) => { const t = new T({ players: {} }); t.hand = { board: x.board, finished: false }; t.noteAdvice('Bet', 1, res, (sc) => sc.kind); return JSON.parse(JSON.stringify(t.hand.advice[0])); };
+  for (const x of [at(5, 1)[1], at(4, 2)[0], at(3, 2)[0]]) {
+    const r = E.analyzeSync(Object.assign({}, x, small, { policy: true })), a = log(x, r);
+    if (x.board.length === 3) assert.deepStrictEqual(a.policy, { off: 'players' });
+    else {
+      assert.strictEqual(a.policy.w, x.opponents.length > 1 ? 0.85 : 0.7); assert.strictEqual(a.solve, 'policy');
+      assert.ok(a.policy.acts.length >= 2 && a.policy.acts.every((q) => q.length === 5 && typeof q[2] === 'number' && typeof q[3] === 'number'), JSON.stringify(a.policy));
+      assert.ok(a.policy.was.length === 4 && a.policy.acts.some((q) => q[0] === a.policy.was[0] && q[1] === a.policy.was[1] && q[3] === a.policy.was[3]), JSON.stringify(a.policy));
+    }
+    assert.deepStrictEqual(log(x, extSlim(r)), a, 'extension'); assert.deepStrictEqual(log(x, usSlim(r)), a, 'userscript');
+  }
+});
+
 test('tracker: each decision of a friend goes on his lists with the prediction before it, once the hand is over', () => {
   const seen = []; let during = 0;
   const t = session([1, 2, 3, 4, 5, 6, 7, 8].map((x) => 400 + x), { after: (q) => seen.push(Object.values(q.db.players).reduce((a, r) => a + LISTS.reduce((b, k) => b + (r.tally[k] || []).length, 0), 0)) });

@@ -470,12 +470,7 @@
       for (const [id, r] of Object.entries(tracker.db.players)) if (r && r.name && id.slice(0, 5) !== 'name:') known[r.name] = tracker.canon(id);
       const res = await PatioTracker.rebuildReads(stored.concat(fresh), {
         known, heroAuth: tracker.snap && tracker.snap.heroAuthId, yieldEvery: 10, leftOut: tracker.db.leftOut,
-        same: tracker.db.same, notSame: tracker.db.notSame, linkLog: tracker.db.linkLog,
-        setup: (t) => {
-          t.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally());
-          t.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => t.poolTally());
-          t.fitVersion = PokerEngine.FIT_VERSION;
-        },
+        same: tracker.db.same, notSame: tracker.db.notSame, linkLog: tracker.db.linkLog, setup: setupTracker,
         onProgress: (i, n) => { importNote = `Rebuilding reads: ${i} of ${n} hands…`; render(); },
       });
       // A read built from more hands than the log still holds (the log keeps the newest 1,000) stays.
@@ -594,12 +589,7 @@
       for (let tries = 0; tries < 3; tries++) {
         const before = JSON.stringify(tracker.db.players);
         res = await PatioTracker.dropHands(tracker.db, stored, PatioTracker.leftOutTest(next), {
-          was: PatioTracker.leftOutTest(was), known, heroAuth: tracker.snap && tracker.snap.heroAuthId, yieldEvery: 10,
-          setup: (t) => {
-            t.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally());
-            t.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => t.poolTally());
-            t.fitVersion = PokerEngine.FIT_VERSION;
-          },
+          was: PatioTracker.leftOutTest(was), known, heroAuth: tracker.snap && tracker.snap.heroAuthId, yieldEvery: 10, setup: setupTracker,
           onProgress: (i, n) => { logNote = `Replaying hands: ${i} of ${n}…`; render(); },
         });
         if (JSON.stringify(tracker.db.players) === before) break;
@@ -867,7 +857,7 @@
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position (you act last)' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve' }[r.solver.kind] || 'Solve', r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (r.blueprint && r.blueprint.actions) {
         const top = r.blueprint.actions.slice().sort((a, b) => b.p - a.p).filter((a) => a.p >= 0.1).map((a) => ({ fold: 'Fold', check: 'Check', call: 'Call', bet: 'Bet', raise: 'Raise', allin: 'All-in' }[a.kind] + ' ' + pct(a.p)));
         kv.push(['Blueprint (self-play)', esc(top.join(' · ') || '—')]);
@@ -939,6 +929,14 @@
   }
 
   // ---------- wiring ----------
+  // What every tracker here gets from the engine: the scorer of shown hands, the read's P(action) before each action, and
+  // each friend's decisions as the friend policy sees them (engine.js FP_OWN; tally.fpFold and the others).
+  function setupTracker(t) {
+    t.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally());
+    t.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => t.poolTally());
+    t.fitVersion = PokerEngine.FIT_VERSION;
+    t.policy = PokerEngine.makePolicyRecorder(() => ui.tableStyle, () => t.poolTally());
+  }
   // Loads the reads and the hand log and starts a tracker on them: when this panel starts owning the reads (at once with
   // one tab open, or when it takes over from another tab).
   async function boot() {
@@ -969,9 +967,7 @@
     if (lastSnap) t.snap = lastSnap;
     // Reads saved before v1.8.8 don't know who played together: learned from the stored hands.
     t.learnSeats(loaded.db.history || []);
-    t.scorer = (show, tally) => PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally());
-    t.predictor = PokerEngine.makePredictor(() => ui.tableStyle, () => t.poolTally());
-    t.fitVersion = PokerEngine.FIT_VERSION;
+    setupTracker(t);
     if (restored) saveDb();
     if (ui.showLog) refreshLog();
     // Shows saved before v1.8.9 don't say whether hero was in the pot, which the learned hero-pot tilt needs: they
@@ -1033,6 +1029,13 @@
         if (!t.db.p2Tagged) { t.tagPfRecent(hands, 'pf2'); t.db.p2Tagged = 1; }
         saveDb();
       });
+    }
+    // The friend policy's lists (tally.fpFold and the others, FP_OWN) from every stored hand, once: a replay of the whole
+    // log, a few hands at a time so the table keeps running. A page closed before it is done starts over next time.
+    if (!t.db.fpTagged) {
+      handLog.exportAll(t.db).catch(() => t.db.history || [])
+        .then((hands) => (tracker === t ? PatioTracker.fillPolicy(t, hands, { setup: setupTracker, heroAuth: t.snap && t.snap.heroAuthId }) : null))
+        .then((r) => { if (r && tracker === t) { t.db.fpTagged = 1; saveDb(); } }).catch(() => { /* the lists fill from new hands */ });
     }
     t.on((type) => {
       if (tracker !== t) return;

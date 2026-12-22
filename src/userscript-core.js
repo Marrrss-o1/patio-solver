@@ -13,7 +13,7 @@ function slim(r) {
     street: r.street, pot: r.pot, toCall: r.toCall, stack: isFinite(r.stack) ? r.stack : null,
     bigBlind: r.bigBlind, inPosition: r.inPosition, lookahead: !!r.lookahead,
     best: sc(r.best), runnerUp: sc(r.runnerUp), ranked: r.ranked.map(sc),
-    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, tadaMode: r.tadaMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null,
+    margin: isFinite(r.margin) ? r.margin : null, close: r.close, mix: r.mix, solver: r.solver, allinTie: r.allinTie || null, markMode: r.markMode || null, tadaMode: r.tadaMode || null, riverValue: r.riverValue || null, riverLine: r.riverLine || null, checkLine: r.checkLine || null, policy: r.policy || null, heroPot: r.heroPot || null,
     sidePot: r.sidePot || null, mcRiverFloor: !!r.mcRiverFloor,
     equity: r.equity, potOdds: r.potOdds, hero: r.hero, impliedOddsNeeded: r.impliedOddsNeeded,
     opponents: r.opponents.map(function (o) {
@@ -221,7 +221,7 @@ function slim(r) {
             f = a.step(5000);
             if (f >= 1 || (Date.now() > stop && f * a.target >= floor)) break;
           }
-          self.postMessage({ id: d.id, ok: true, partial: a.partial(), solved: a.solvedOut(), n: Math.round(Math.min(1, f || 0) * a.target), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
+          self.postMessage({ id: d.id, ok: true, partial: a.partial(), solved: a.solvedOut(), policy: a.policyPart(), n: Math.round(Math.min(1, f || 0) * a.target), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
         } else {
           var r = PokerEngine.analyzeSync(d.input);
           self.postMessage({ id: d.id, ok: true, result: slim(r), ms: Date.now() - t0, kernels: PokerEngine.kernelsActive() });
@@ -323,6 +323,9 @@ function slim(r) {
     var per = solver ? 3000 : Math.ceil(total / K), floor = solver ? 3000 : Math.ceil(base / K);
     var planSamples = 500 * POWER.plan, turn = solver === 'turn';
     var shareMs = mcMs(input), tMs = turnMs(input);
+    // The friend policy's flops: each worker takes a share of the turn cards, as on the computer (extension/offscreen.js).
+    var share = false;
+    try { share = (input.board || []).length === 3 && PokerEngine.policyRuns(input); } catch (e) { share = false; }
     var finish = function (r) { if (running === req) running = null; return r; };
     return Promise.all(pool.map(function (slot, i) {
       return run(slot, {
@@ -331,7 +334,7 @@ function slim(r) {
           partial: true, iterations: per, planSamples: planSamples, riverSolver: false, preflopSolver: false,
           turnSolver: turn && i < TURN_SOLVERS, turnTimeMs: tMs, turnIterations: 20000, flopSolver: false,
           seed: ((input.seed >>> 0) + i * 2654435761) >>> 0
-        })
+        }, share ? { policyShare: { k: i, of: K } } : {})
       }, req);
     })).then(function (parts) {
       if (req.cancelled) return Object.assign({}, SUPERSEDED);
@@ -344,7 +347,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        }, turn ? { turnRedoMs: tMs } : {})
+        }, turn ? { turnRedoMs: tMs } : {}, share ? { policyParts: parts.map(function (p) { return p.policy; }).filter(Boolean) } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {
@@ -787,7 +790,7 @@ function slim(r) {
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve' }[r.solver.kind] || 'Solve', r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (advice.ms != null) kv.push(['Thinking', (advice.ms / 1000).toFixed(1) + ' s ' + (advice.workers ? 'on ' + advice.workers + ' workers' : 'on the page')]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += '<div class="kv">' + kv.map(function (p) { return '<span>' + p[0] + '</span><span>' + p[1] + '</span>'; }).join('') + '</div>';
@@ -1217,6 +1220,8 @@ function slim(r) {
     t.scorer = function (show, tally) { return PokerEngine.scoreShow(show, tally, ui.tableStyle, t.poolTally()); };
     t.predictor = PokerEngine.makePredictor(function () { return ui.tableStyle; }, function () { return t.poolTally(); });
     t.fitVersion = PokerEngine.FIT_VERSION;
+    // Each friend's decisions as the friend policy sees them (engine.js FP_OWN; tally.fpFold and the others).
+    t.policy = PokerEngine.makePolicyRecorder(function () { return ui.tableStyle; }, function () { return t.poolTally(); });
   }
   function wire() {
     var t = tracker;
@@ -1273,6 +1278,20 @@ function slim(r) {
       saveDb(true);
     });
   }
+  // The friend policy's lists (tally.fpFold and the others) from every stored hand, once: a replay of the whole log, a hand
+  // at a time so the page keeps running. A page closed before it is done starts over next time.
+  function fillPolicy() {
+    var t = tracker, d = t.db;
+    if (d.fpTagged) return;
+    (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
+      if (tracker !== t || t.db !== d) return null;
+      return PatioTracker.fillPolicy(t, hands, { setup: setupTracker, heroAuth: t.snap && t.snap.heroAuthId, yieldEvery: 1 });
+    }).then(function (r) {
+      if (!r || tracker !== t || t.db !== d) return;
+      d.fpTagged = 1;
+      saveDb(true);
+    }).catch(function () { /* the lists fill from new hands */ });
+  }
   function startTracker(db, error) {
     tracker = new PatioTracker(db);
     if (legacy) tracker.rawKeep = 60; // page storage is shared with the game
@@ -1283,6 +1302,7 @@ function slim(r) {
     tracker.learnSeats(tracker.db.history || []);
     wire();
     retag();
+    fillPolicy();
     render();
   }
   // The reads and the hand log as stored now (each time this panel takes over: another tab may have saved since).

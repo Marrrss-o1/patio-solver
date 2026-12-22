@@ -2350,6 +2350,11 @@
         // Side pot (v1.8.66): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
         if (r.sidePot) a.sidePot = { allin: r.sidePot.allin, able: r.sidePot.able };
         if (r.mcRiverFloor) a.mcFloor = true;
+        // The friend policy (engine.js FRIEND_POLICY): its weight in the EVs, the usual advice with its EV by either model
+        // and the usual equity, what the no-bluff guard took away, and every option as [kind, amount, policy EV, usual EV,
+        // everyone folds]. Where it could not be used: why.
+        if (r.policy) a.policy = !r.policy.used ? { off: r.policy.why } : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
+          acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {});
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
@@ -3083,12 +3088,13 @@
   // The friend policy's lists (tally.fpFold and the others; engine.js FP_OWN) from hands stored before there were any, once:
   // the stored hands are replayed from nothing as rebuildReads does, a few at a time (yieldEvery), so each decision is seen
   // with the read of its day, and every account's lists come from that replay, followed by what the panel has counted since.
-  // t: the panel's tracker; policy(tracker): the recorder for the replay's tracker; setup(tracker): its show scorer, as for
-  // Import (the shows' fits move the folds a player is read with a little). Returns the entries added.
+  // t: the panel's tracker; setup(tracker): what the panel gives every tracker (setupTracker, as for Import): the recorder
+  // (tracker.policy) and the show scorer (the shows' fits move the folds a player is read with a little). Returns the
+  // entries added.
   async function fillPolicy(t, entries, opts) {
     const o = opts || {}, known = {}, seen = {};
     for (const [id, r] of Object.entries(t.db.players)) if (r && r.name && id.slice(0, 5) !== 'name:') known[r.name] = t.canon ? t.canon(id) : id;
-    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; if (o.setup) o.setup(q); q.policy = o.policy(q); } });
+    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; if (o.setup) o.setup(q); if (o.policy) q.policy = o.policy(q); } });
     let n = 0;
     for (const [id, r] of Object.entries(res.db.players)) {
       const cur = t.db.players[id]; if (!cur || !r) continue;
