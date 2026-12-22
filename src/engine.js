@@ -9281,7 +9281,9 @@
   function fpModel(raw) {
     const m = { KN: raw.KN, KP: raw.KP, Q: raw.Q, sub: {} };
     for (const k of Object.keys(raw.sub)) m.sub[k] = { keys: raw.sub[k].f.map((x) => x.split('*')), t: raw.sub[k].t };
-    m.hat = []; for (let i = 0; i < FP_KS; i++) m.hat.push(fpHats((i + 0.5) / FP_KS, raw.KN));
+    // Each strength bin's place between two knots: the lower one and the weights of both.
+    m.hj = new Uint8Array(FP_KS); m.hw = new Float64Array(FP_KS * 2);
+    for (let i = 0; i < FP_KS; i++) { const h = fpHats((i + 0.5) / FP_KS, raw.KN), j = Math.min(raw.KN.length - 2, h.findIndex((x) => x > 0)); m.hj[i] = j; m.hw[i * 2] = h[j]; m.hw[i * 2 + 1] = h[j + 1]; }
     // The 16 hand columns of each of the 169 starting hands (by COMBO_CLASS).
     m.pre = [];
     for (let cl = 0; cl < 169; cl++) {
@@ -9302,13 +9304,14 @@
     return o;
   }
   // Probability of "yes" by table bin: 480 before the river ((strength * 6 + chance) * 2 + pair), 80 on it.
+  const FP_EQ = new Float64Array(6);
   function fpPost(m, name, c, n) {
-    const t = fpCoef(m.sub[name], c), river = n === 5, o = new Float64Array(river ? FP_KR : FP_K);
+    const t = fpCoef(m.sub[name], c), river = n === 5, o = new Float64Array(river ? FP_KR : FP_K), np = Math.exp(-t[11]);
+    if (!river) for (let q = 0; q < 6; q++) FP_EQ[q] = Math.exp(-10 * m.Q[q] * t[9]);
     for (let s = 0; s < FP_KS; s++) {
-      const h = m.hat[s]; let z = t[0] + t[10] * ((s + 0.5) / FP_KS - 0.5);
-      for (let j = 0; j < 8; j++) if (h[j]) z += h[j] * t[1 + j];
-      if (river) { o[s * 2] = fpSig(z + t[11]); o[s * 2 + 1] = fpSig(z); continue; }
-      for (let q = 0; q < 6; q++) { const y = z + 10 * m.Q[q] * t[9], b = (s * 6 + q) * 2; o[b] = fpSig(y + t[11]); o[b + 1] = fpSig(y); }
+      const j = m.hj[s], e = Math.exp(-(t[0] + t[10] * ((s + 0.5) / FP_KS - 0.5) + m.hw[s * 2] * t[1 + j] + m.hw[s * 2 + 1] * t[2 + j]));
+      if (river) { o[s * 2] = 1 / (1 + e * np); o[s * 2 + 1] = 1 / (1 + e); continue; }
+      for (let q = 0; q < 6; q++) { const y = e * FP_EQ[q], b = (s * 6 + q) * 2; o[b] = 1 / (1 + y * np); o[b + 1] = 1 / (1 + y); }
     }
     return o;
   }
@@ -9342,11 +9345,12 @@
     const put = new Array(P).fill(0); for (const e of hist) { const i = names.indexOf(e.who); if (i >= 0) put[i] += +e.amt || 0; }
     for (let i = 0; i < P; i++) if (start[i] == null) start[i] = Math.max(put[i], 1e-9);
     const z = () => new Array(P).fill(0);
-    const S = { n: 0, bb, pot: 0, cur: 0, beh: start.slice(), stg: z(), tot: z(), out: z(), ai: z(), fst: z(), act: z(), agg: -1, rs: 0, stay: 0, nag: 0, prev: -1, pfr: -1, fbet: 0, csn: z(),
+    const S = { n: 0, bb, pot: 0, cur: 0, beh: start.slice(), stg: z(), tot: z(), out: z(), ai: z(), fst: z(), act: z(), agg: -1, rs: 0, stay: 0, nag: 0, prev: -1, pfr: -1, fbet: 0, csn: z(), // (fpCopy lists them all)
       pre: { raises: 0, limps: 0, callers: 0, seq: names.map(() => []), top: z(), blind: names.map(() => '') } };
     return { S, P, names, hero, opp, start };
   }
-  const fpCopy = (S) => Object.assign({}, S, { beh: S.beh.slice(), stg: S.stg.slice(), tot: S.tot.slice(), out: S.out.slice(), ai: S.ai.slice(), fst: S.fst.slice(), act: S.act.slice(), csn: S.csn.slice() });
+  const fpCopy = (S) => ({ n: S.n, bb: S.bb, pot: S.pot, cur: S.cur, beh: S.beh.slice(), stg: S.stg.slice(), tot: S.tot.slice(), out: S.out.slice(), ai: S.ai.slice(), fst: S.fst.slice(), act: S.act.slice(),
+    agg: S.agg, rs: S.rs, stay: S.stay, nag: S.nag, prev: S.prev, pfr: S.pfr, fbet: S.fbet, csn: S.csn.slice(), pre: S.pre });
   function fpStreet(S, n) {
     const P = S.beh.length;
     S.prev = S.agg; S.n = n; S.cur = 0; S.agg = -1; S.rs = 0; S.stay = 0; S.nag = 0;
@@ -9577,7 +9581,12 @@
   // the weight in all unchanged; b for a first bet on the river of 0.65 pot or more.
   const FP_TILT = { c: 0.3, b: 0.5 };
   const fpTiltOf = (X, x) => (X.tilt ? X.tilt.c + (x > 0.65 ? X.tilt.b * Math.log(Math.min(5, x) / 0.65) : 0) : 0);
-  function fpTiltCells(t) { const o = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) o[k] = Math.exp(t * (((k >> 1) + 0.5) / FP_KS - 0.5)); return o; }
+  const FP_TC = new Map();
+  function fpTiltCells(t) {
+    let o = FP_TC.get(t); if (o) return o;
+    o = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) o[k] = Math.exp(t * (((k >> 1) + 0.5) / FP_KS - 0.5));
+    if (FP_TC.size > 200) FP_TC.clear(); FP_TC.set(t, o); return o;
+  }
   function fpNextActor(S, from) {
     const P = S.beh.length;
     let can = 0; for (let j = 0; j < P; j++) if (!S.out[j] && !S.ai[j]) can++;
@@ -9623,21 +9632,27 @@
     let can = 0; for (let q = 0; q < P; q++) if (!S.out[q] && !S.ai[q]) can++;
     if (S.n === 5 || can < 2) { const L = fpPots(S, X.hero); return { k: FP_SHOW, n: S.n, pots: L.pots, ret: L.ret, live: S.out.map((x, q) => (x || q === X.hero ? -1 : q)).filter((q) => q >= 0) }; }
     const D = fpCopy(S); fpStreet(D, S.n === 0 ? 3 : S.n + 1);
-    return { k: FP_DEAL, n: S.n, live: live - 1, to: fpAfter(X, D, P - 1) };
+    return { k: FP_DEAL, n: S.n, live: live - 1, pot: S.pot, to: fpAfter(X, D, P - 1) };
   }
   function fpDo(X, S, i, kind, amt) { const D = fpCopy(S); fpAct(D, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return fpAfter(X, D, i); }
+  // One action at a node: `add` chips, `up` a bet or raise, L a friend's likelihood of it by hand bin; `to` is the node it
+  // leads to, built when it is first asked for (most lines are too rare to be walked).
+  class FpStep {
+    constructor(X, S, i, kind, add, L) { this.kind = kind; this.add = add; this.up = fpAggr(kind); this.L = L || null; this.f = 0; this.P = this.PT = null; this.X = X; this.S = S; this.i = i; this.at = null; }
+    get to() { return this.at || (this.at = fpDo(this.X, this.S, this.i, this.kind, this.add)); }
+  }
   function fpHeroNode(X, S) {
     const h = X.hero, fc = Math.max(0, S.cur - S.stg[h]), room = fpRoom(S, h), T = X.menu, o = []; X.n++;
-    const put = (kind, amt) => { if (!o.some((q) => q.kind === kind && Math.abs(q.add - amt) < 1e-6)) o.push({ kind, add: amt, up: fpAggr(kind), to: fpDo(X, S, h, kind, amt) }); };
+    const put = (kind, amt) => { if (!o.some((q) => q.kind === kind && Math.abs(q.add - amt) < 1e-6)) o.push(new FpStep(X, S, h, kind, amt)); };
     if (fc > 0) {
-      o.push({ kind: 'fold', add: 0, to: { k: FP_LOST } });
+      put('fold', 0);
       put('call', Math.min(fc, S.beh[h]));
       if (room > fc + 1e-6 && S.nag < X.cap(S)) for (const f of T.raise) { let a = Math.max(2 * fc, fc + f * (S.pot + fc)); if (a >= T.jam * room) a = room; put('raise', a); }
     } else {
       put('check', 0);
       if (room > 1e-6) for (const f of T.bets[S.n]) { let a = Math.max(S.bb, f * S.pot); if (a >= T.jam * room) a = room; put('bet', a); }
     }
-    return { k: FP_HERO, o, g: (X.guard && X.guard[S.n]) || 0 };
+    return { k: FP_HERO, o, g: (X.guard && X.guard[S.n]) || 0, s: S.pot };
   }
   // The hand checked down from here for one chip: its value over the ranges' weight is hero's share of the pot.
   const fpDown = (n, live) => ({ k: FP_SHOW, n, pots: [{ amt: 1, el: live }], ret: 0, live });
@@ -9645,31 +9660,24 @@
   function fpOppNode(X, S, i) {
     const m = X.m, rd = X.rd[i], n = S.n, c = fpFacePost(S, i, rd), K = n === 5 ? FP_KR : FP_K, fc = Math.max(0, S.cur - S.stg[i]), room = fpRoom(S, i), e = [], fine = n === X.n0; X.n++;
     const Z = fine ? X.menu.fine : X.menu.coarse, B = (nm) => fpPost(m, nm, c, n);
-    const edge = (kind, amt, L) => { const q = e.find((x) => x.kind === kind && Math.abs(x.add - amt) < 1e-6); if (q) { for (let k = 0; k < K; k++) q.L[k] += L[k]; return; } e.push({ kind, add: amt, L }); };
-    const mix = (f) => { const L = new Float64Array(K); for (let k = 0; k < K; k++) L[k] = f(k); return L; };
+    const edge = (kind, amt, L) => { const q = e.find((x) => x.kind === kind && Math.abs(x.add - amt) < 1e-6); if (q) { for (let k = 0; k < K; k++) q.L[k] += L[k]; return; } e.push(new FpStep(X, S, i, kind, amt, L)); };
+    // Takes the share q of what is left in L away from it: the hands that take one way, and those that don't stay in L.
+    const part = (L, q) => { const o = new Float64Array(K); for (let k = 0; k < K; k++) { const y = L[k] * q[k]; o[k] = y; L[k] -= y; } return o; };
     if (fc > 0) {
-      const pc = B('cont'), can = room > fc + 1e-6 && S.nag < X.cap(S), pr = can ? B('raise') : null;
-      edge('fold', 0, mix((k) => 1 - pc[k]));
-      edge('call', Math.min(fc, S.beh[i]), mix((k) => pc[k] * (pr ? 1 - pr[k] : 1)));
-      if (pr) {
-        const g = B('bigR'), v = fine ? B('overR') : null, at = (x) => { let a = Math.max(2 * fc, fc + x * (S.pot + fc)); if (a >= X.menu.jam * room) a = room; return a; };
-        if (fine) { edge('raise', at(Z.rs), mix((k) => pc[k] * pr[k] * (1 - g[k]))); edge('raise', at(Z.rb), mix((k) => pc[k] * pr[k] * g[k] * (1 - v[k]))); edge('raise', at(Z.ro), mix((k) => pc[k] * pr[k] * g[k] * v[k])); }
-        else { edge('raise', at(Z.rs), mix((k) => pc[k] * pr[k] * (1 - g[k]))); edge('raise', at(Z.rl), mix((k) => pc[k] * pr[k] * g[k])); }
+      const pc = B('cont'), can = room > fc + 1e-6 && S.nag < X.cap(S), no = new Float64Array(K); for (let k = 0; k < K; k++) no[k] = 1 - pc[k];
+      const up = can ? part(pc, B('raise')) : null;
+      edge('fold', 0, no); edge('call', Math.min(fc, S.beh[i]), pc);
+      if (up) {
+        const at = (x) => { let a = Math.max(2 * fc, fc + x * (S.pot + fc)); if (a >= X.menu.jam * room) a = room; return a; }, big = part(up, B('bigR')), over = fine ? part(big, B('overR')) : null;
+        edge('raise', at(Z.rs), up); edge('raise', at(fine ? Z.rb : Z.rl), big); if (over) edge('raise', at(Z.ro), over);
       }
-    } else {
-      const pb = room > 1e-6 ? B('bet') : new Float64Array(K);
-      edge('check', 0, mix((k) => 1 - pb[k]));
-      if (room > 1e-6) {
-        const g = B('big'), at = (x) => { let a = Math.max(S.bb, x * S.pot); if (a >= X.menu.jam * room) a = room; return a; };
-        if (fine) {
-          const v = B('over'), t = B('tiny');
-          edge('bet', at(Z.tiny), mix((k) => pb[k] * (1 - g[k]) * t[k])); edge('bet', at(Z.mid), mix((k) => pb[k] * (1 - g[k]) * (1 - t[k])));
-          edge('bet', at(Z.big), mix((k) => pb[k] * g[k] * (1 - v[k]))); edge('bet', at(Z.over), mix((k) => pb[k] * g[k] * v[k]));
-        } else { edge('bet', at(Z.small), mix((k) => pb[k] * (1 - g[k]))); edge('bet', at(Z.large), mix((k) => pb[k] * g[k])); }
-      }
-    }
-    for (const x of e) { x.to = fpDo(X, S, i, x.kind, x.add); x.f = n === 5 && x.kind === 'bet' ? x.add / Math.max(1e-9, S.pot) : 0; }
-    return { k: FP_OPP, i, e };
+    } else if (room > 1e-6) {
+      const bet = B('bet'), no = new Float64Array(K), at = (x) => { let a = Math.max(S.bb, x * S.pot); if (a >= X.menu.jam * room) a = room; return a; }; for (let k = 0; k < K; k++) no[k] = 1 - bet[k];
+      const big = part(bet, B('big')); edge('check', 0, no);
+      if (fine) { const over = part(big, B('over')), tiny = part(bet, B('tiny')); edge('bet', at(Z.tiny), tiny); edge('bet', at(Z.mid), bet); edge('bet', at(Z.big), big); edge('bet', at(Z.over), over); } else { edge('bet', at(Z.small), bet); edge('bet', at(Z.large), big); }
+    } else edge('check', 0, new Float64Array(K).fill(1));
+    if (n === 5) for (const x of e) if (x.kind === 'bet') x.f = x.add / Math.max(1e-9, S.pot);
+    return { k: FP_OPP, i, e, s: S.pot };
   }
 
   // Plain evaluation, hand by hand and card by card: the reference the fast one is tested against.
@@ -9953,6 +9961,273 @@
     return v;
   }
 
+  // ---- Card by card, against a clock ----
+  // The same values as fpEval's, made to fit a time limit, for flops with two or more friends (and turns and rivers with
+  // three or more).
+  // - Hands with the same weights and the same bin act alike on a street, so they go as groups (about 200, not 1,081).
+  // - The flop's betting is walked once; every line of it that reaches the turn is kept with its ranges. Then the lines are
+  //   worked out turn card by turn card, on the same cards for all of hero's options, so the work can stop after any card.
+  // - Of the turn cards and of the rivers after each a spread is taken: in the order of hero's strength with them, evenly.
+  //   What the taken cards do to each friend's share of the pot against hero's hand is known exactly for all cards, and the
+  //   difference is taken out of the line's value (cvT, cvR).
+  // - An answer that is too rare to matter (its chance times the pot it makes under \`eps\` of the pot now) counts with the
+  //   nearest answer, and where a whole line is that rare hero only checks, calls or folds.
+  // turns / rivers: how many cards (as many as there are: all). min: fewer turn cards than this are no answer. until: a time
+  // to stop (Date.now()). fixed: the plain divisor for the cards the live friends hold, as fpEval has it (for the tests).
+  const FP_WALK = { turns: 16, rivers: 12, eps: 0.002, thin: 0.004, min: 6, cvT: 1, cvR: 1, fixed: false };
+  function fpGroups(B, W, seats) {
+    const NL = B.NL, of = new Int16Array(NL).fill(-1), ids = new Map(), at = [], cnt = [];
+    for (let x = 0; x < NL; x++) {
+      let on = false, key = '' + B.base[x]; for (const i of seats) { const v = W[i][x]; if (v > 0) on = true; key += '|' + v; }
+      if (!on) continue;
+      let g = ids.get(key); if (g === undefined) { ids.set(key, g = at.length); at.push(x); cnt.push(0); }
+      of[x] = g; cnt[g]++;
+    }
+    return { n: at.length, of, bin: Uint16Array.from(at, (x) => B.base[x]), cnt: Float64Array.from(cnt), w: W.map((w) => (w ? Float64Array.from(at, (x) => w[x]) : null)) };
+  }
+  // The order cards are taken in: k = 0, 1, 2, ... spread over [0, 1) (van der Corput), so any beginning of it is even.
+  function fpSpread(n, shift) {
+    const o = [], on = new Uint8Array(n);
+    for (let k = 0; o.length < n && k < 4096; k++) { let x = 0, f = 0.5; for (let q = k; q; q >>= 1) { if (q & 1) x += f; f /= 2; } const j = Math.min(n - 1, Math.floor(((x + shift) % 1) * n)); if (!on[j]) { on[j] = 1; o.push(j); } }
+    for (let j = 0; j < n; j++) if (!on[j]) o.push(j);
+    return o;
+  }
+  // roots: the nodes after each of hero's options (null: none). W: weights by seat over B's live hands. O: FP_WALK's fields,
+  // pot (now), share { k, of }: only these turn cards, returned as { part }; parts: what the others did. Returns { v: each
+  // root's value (as fpEval's), cards: turn cards done } or null when the clock ran out first.
+  function fpWalk(X, roots, W, B, opt) {
+    const O = Object.assign({}, FP_WALK, opt), n0 = B.n0, NL = B.NL, P = W.length, seats = []; for (let i = 0; i < P; i++) if (W[i]) seats.push(i);
+    const G = n0 < 5 ? fpGroups(B, W, seats) : null, eps = O.eps * O.pot, thin = O.thin * O.pot, nR = Math.min(O.rivers, n0 === 5 ? 1 : 46), cap = NL;
+    const RT = W.map((w, i) => (w ? fpRootTilt(X, i) : null)), up = (o) => o.up, none = W.map(() => null);
+    // A friend's range at one point: weights by group, their sum z, and once it meets a river his cells on the rivers taken.
+    const free = [], take = () => free.pop() || { w: new Float64Array(cap), z: 0, ok: false, C: null, S: null, ex: -1, sa: 0 };
+    const st = new Float64Array(4096), ob = new Array(4096); let sp = 0;
+    // The table in use: groups on the turn card taken (par: the flop's group, bin, cnt) and the rivers taken after it.
+    const T = { id: -2, n: 0, par: new Int16Array(NL), bin: new Uint16Array(NL), cnt: new Float64Array(NL), nr: 0, all: 46, h: new Uint8Array(nR), at: new Int32Array(nR + 1), s: new Uint16Array(nR * NL), c: new Uint8Array(nR * NL), k: new Float64Array(nR * NL), a: new Float64Array(NL), g: new Float64Array(NL), e: new Float64Array(NL) };
+    const sub = new Int16Array(NL), tmp = new Int32Array(NL * 84), me = COMBO_INDEX[B.H[0] * 52 + B.H[1]];
+    const sums = (q, to, of, n) => { to.fill(0, 0, n); for (let x = 0; x < NL; x++) { const s = of[x]; if (s >= 0) to[s] += q[x]; } };
+    const table = (t) => {
+      const bins = t < 0 ? B.base : B.four(t), ids = new Map(); let n = 0; T.id = t;
+      for (let x = 0; x < NL; x++) {
+        const g = G.of[x], b = bins[x]; if (g < 0 || b >= FP_K) { sub[x] = -1; continue; }
+        const key = g * FP_K + b; let s = ids.get(key); if (s === undefined) { ids.set(key, s = n++); T.par[s] = g; T.bin[s] = b; T.cnt[s] = 0; }
+        sub[x] = s; T.cnt[s]++;
+      }
+      T.n = n;
+      const five = (r) => (t < 0 ? B.five(r, -1) : B.five(t, r)); let R = B.cards.filter((c) => c !== t); T.all = R.length;
+      if (nR < R.length) { R = R.map((r) => [five(r).p[me], r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]); const o = []; for (let k = 0; k < nR; k++) o.push(R[Math.floor((k + 0.5) * R.length / nR)][1]); R = o; }
+      T.nr = R.length; let m = 0;
+      for (let j = 0; j < T.nr; j++) {
+        const f = five(R[j]), cell = f.cell, m0 = m; T.at[j] = m; T.h[j] = f.h;
+        for (let x = 0; x < NL; x++) { const s = sub[x], q = cell[x]; if (s < 0 || q === 84) continue; const id = s * 84 + q; let y = tmp[id]; if (y === 0) { T.s[m] = s; T.c[m] = q; T.k[m] = 0; tmp[id] = y = ++m; } T.k[y - 1]++; }
+        for (let y = m0; y < m; y++) tmp[T.s[y] * 84 + T.c[y]] = 0;
+      }
+      T.at[T.nr] = m;
+      sums(B.eq(t), T.e, sub, n); if (X.tilt) { sums(B.eq(t, X.tilt.c), T.a, sub, n); sums(B.eqz.get(t), T.g, sub, n); }
+    };
+    // His weight by river cell on each river taken, with the weight hero beats and ties at a showdown (S: weight, beaten,
+    // tied, and the plain share for cvR).
+    const cells = (o, i) => {
+      if (o.ok) return o; o.ok = true; if (!o.C) { o.C = new Float64Array(nR * 84); o.S = new Float64Array(nR * 3); }
+      const C = o.C, S = o.S, w = o.w, nr = T.nr; C.fill(0, 0, nr * 84); let y = 0, z = 0;
+      for (let j = 0; j < nr; j++) {
+        const off = j * 84, h2 = T.h[j] * 2; for (let e = T.at[j], e1 = T.at[j + 1]; e < e1; e++) C[off + T.c[e]] += T.k[e] * w[T.s[e]];
+        fpScan(C, off, null, T.h[j], RT[i]); S[j * 3] = FP_S[0]; S[j * 3 + 1] = FP_S[1]; S[j * 3 + 2] = FP_S[2]; z += FP_S[0];
+        if (cvR) { for (let k = 0; k < h2; k++) y += C[off + k]; y += C[off + 80] + C[off + 81] + (C[off + 82] + C[off + 83]) / 2; }
+      }
+      o.sa = z > 0 ? y / z : 0; return o;
+    };
+    // His plain share of a pot against hero's hand over all the cards to come (e: by group).
+    const exact = (o, e, n) => { if (o.ex >= 0) return o.ex; let a = 0; for (let s = 0; s < n; s++) a += o.w[s] * e[s]; return (o.ex = o.z > 0 ? a / o.z : 0); };
+    const cvR = O.cvR && nR < 46 && n0 < 5 ? O.cvR : 0, cvT = O.cvT && n0 === 3 ? O.cvT : 0;
+    // Which answers at a friend's node are walked (bits), from their weights st[b..] and the chance q of getting here with
+    // everyone else's; and the walked one that stands in for one that isn't.
+    const kept = (nd, b, q) => { const e = nd.e, n = e.length; let k = 0, x = 0; for (let j = 0; j < n; j++) { const m = st[b + j]; if (m > st[b + x]) x = j; if (m > 0 && q * m * (nd.s + 2 * e[j].add) >= eps) k |= 1 << j; } return k || (st[b + x] > 0 ? 1 << x : 0); };
+    const forIt = (nd, b, j, k) => {
+      const e = nd.e, n = e.length; let x = -1; const most = (from) => { for (let y = from; y < n; y++) if (k >> y & 1 && (x < 0 || st[b + y] > st[b + x])) x = y; return x; };
+      const first = e[0].kind === 'fold' ? 2 : 1;
+      if (j >= first) { if (most(first) >= 0) return x; if (k >> (first - 1) & 1) return first - 1; } else if (first === 2 && j === 0 && k & 2) return 1;
+      return most(0);
+    };
+    const likely = (e, p) => { const L = e.L; if (p) { const q = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) q[k] = p[k] * L[k]; e.P = q; } else e.P = L; if (X.tilt) { const f = fpTiltCells(fpTiltOf(X, e.f)), r = new Float64Array(FP_KR); for (let k = 0; k < FP_KR; k++) r[k] = e.P[k] * f[k]; e.PT = r; } };
+    // One river, one friend left: his cells from off, hero in strength bin h, m his weight, w the part hero beats (ties
+    // half), p his likelihoods on this street so far, F the chance of the folds before.
+    const riv1 = (nd, C, off, h, m, w, p, F) => {
+      switch (nd.k) {
+        case FP_LOST: return 0;
+        case FP_WON: return nd.pot * m;
+        case FP_SHOW: return (nd.pots.length ? nd.pots[0].amt : 0) * w + nd.ret * m;
+        case FP_HERO: {
+          let v = -Infinity; const o = nd.o, few = (nd.g > 0 && w < nd.g * m) || F * m * nd.s < thin;
+          for (let j = 0; j < o.length; j++) { if (few && o[j].up) continue; const q = riv1(o[j].to, C, off, h, m, w, p, F) - o[j].add * m; if (q > v) v = q; }
+          return v;
+        }
+        default: {
+          const e = nd.e, n = e.length, b = sp; sp += 2 * n;
+          for (let j = 0; j < n; j++) { if (!e[j].P) likely(e[j], p); fpScan(C, off, e[j].P, h, e[j].PT); st[b + j] = FP_S[0]; st[b + n + j] = FP_S[1] + FP_S[2] / 2; }
+          const k = kept(nd, b, F), all = (1 << n) - 1; let v = 0;
+          if (k === all) for (let j = 0; j < n; j++) v += riv1(e[j].to, C, off, h, st[b + j], st[b + n + j], e[j].P, F);
+          else if (k) {
+            const f = [0, 0, 0, 0, 0, 0]; for (let j = 0; j < n; j++) if (!(k >> j & 1) && st[b + j] > 0) f[forIt(nd, b, j, k)] += st[b + j];
+            for (let j = 0; j < n; j++) if (k >> j & 1) v += riv1(e[j].to, C, off, h, st[b + j], st[b + n + j], e[j].P, F) * (1 + f[j] / st[b + j]);
+          }
+          sp = b; return v;
+        }
+      }
+    };
+    // The same with several: M / A / Ti by seat their weight, beaten and tied part along the path, C their cells, Pa their
+    // likelihoods on this street, on who is still in.
+    const M = new Float64Array(P), A = new Float64Array(P), Ti = new Float64Array(P), Ce = W.map(() => null), Pa = W.map(() => null), on = new Uint8Array(P);
+    const rivN = (nd, off, h, J, F) => {
+      switch (nd.k) {
+        case FP_LOST: return 0;
+        case FP_WON: return nd.pot;
+        case FP_SHOW: return fpShareN(nd, M, A, Ti);
+        case FP_HERO: {
+          let z = 1; for (let i = 0; i < P; i++) if (on[i]) z *= M[i];
+          let v = -Infinity; const o = nd.o, few = F * z * nd.s < thin || (nd.g > 0 && fpShareN(nd.dn || (nd.dn = fpDown(5, seats.filter((i) => on[i]))), M, A, Ti) < nd.g * z);
+          for (let j = 0; j < o.length; j++) { if (few && o[j].up) continue; const q = rivN(o[j].to, off, h, J, F) - o[j].add * z; if (q > v) v = q; }
+          return v;
+        }
+        default: {
+          const i = nd.i, e = nd.e, n = e.length, b = sp, m0 = M[i], a0 = A[i], t0 = Ti[i], p0 = Pa[i], C = Ce[i]; sp += 3 * n; let q = F;
+          for (let j = 0; j < P; j++) if (on[j] && j !== i) q *= M[j];
+          for (let j = 0; j < n; j++) { if (!e[j].P) likely(e[j], p0); fpScan(C, off, e[j].P, h, e[j].PT); st[b + j] = FP_S[0]; st[b + n + j] = FP_S[1]; st[b + 2 * n + j] = FP_S[2]; }
+          const k = kept(nd, b, q); let v = 0, f = null;
+          if (k !== (1 << n) - 1) { f = [0, 0, 0, 0, 0, 0]; if (k) for (let j = 0; j < n; j++) if (!(k >> j & 1) && st[b + j] > 0) f[forIt(nd, b, j, k)] += st[b + j]; }
+          for (let j = 0; j < n; j++) {
+            if (!(k >> j & 1) || !(st[b + j] > 0)) continue; const z = st[b + j], x = f ? 1 + f[j] / z : 1;
+            if (e[j].kind === 'fold') {
+              on[i] = 0;
+              if (J === 2) { let y = 0; while (!on[y]) y++; v += x * z * riv1(e[j].to, Ce[y], off, h, M[y], A[y] + Ti[y] / 2, Pa[y], F * z); } else v += x * z * rivN(e[j].to, off, h, J - 1, F * z);
+              on[i] = 1;
+            } else { M[i] = z; A[i] = st[b + n + j]; Ti[i] = st[b + 2 * n + j]; Pa[i] = e[j].P; v += x * rivN(e[j].to, off, h, J, F); }
+          }
+          M[i] = m0; A[i] = a0; Ti[i] = t0; Pa[i] = p0; sp = b; return v;
+        }
+      }
+    };
+    // A turn line's value over the rivers taken. pot: what is in the middle (cvR).
+    const river = (nx, V, J, F, pot) => {
+      const nr = T.nr; let sum = 0, mass = 0, z = 1, c = 0;
+      for (let i = 0; i < P; i++) if (V[i]) { cells(V[i], i); z *= V[i].z; }
+      if (J === 1) { let i = 0; while (!V[i]) i++; const o = V[i], S = o.S; for (let j = 0; j < nr; j++) { const m = S[j * 3]; if (!(m > 0)) continue; mass += m; sum += riv1(nx, o.C, j * 84, T.h[j], m, S[j * 3 + 1] + S[j * 3 + 2] / 2, null, F); } } else {
+        for (let i = 0; i < P; i++) { on[i] = V[i] ? 1 : 0; if (V[i]) { Ce[i] = V[i].C; Pa[i] = null; } }
+        for (let j = 0; j < nr; j++) { let m = 1; for (let i = 0; i < P; i++) if (on[i]) { const S = V[i].S; M[i] = S[j * 3]; A[i] = S[j * 3 + 1]; Ti[i] = S[j * 3 + 2]; m *= M[i]; } if (!(m > 0)) continue; mass += m; sum += rivN(nx, j * 84, T.h[j], J, F); }
+      }
+      if (O.fixed) return sum * T.all / nr / (T.all - 2 * J);
+      if (!(mass > 0)) return 0;
+      if (cvR) for (let i = 0; i < P; i++) if (V[i]) { let k = 1; for (let j = 0; j < P; j++) if (V[j] && j !== i) k *= exact(V[j], T.e, T.n); c += k * (exact(V[i], T.e, T.n) - V[i].sa); }
+      return z * (sum / mass + cvR * pot * c);
+    };
+    const potOf = (nd) => { let a = 0; for (const p of nd.pots) a += p.amt; return a; };
+    // All-in against one friend with cards to come: his groups' equity (a: beaten part, g: its weight, by group).
+    const allIn = (nd, o, a, g, e, n) => { let x = 0, y = 0; if (X.tilt) { for (let s = 0; s < n; s++) { x += o.w[s] * a[s]; y += o.w[s] * g[s]; } x = y > 0 ? x / y * o.z : 0; } else for (let s = 0; s < n; s++) x += o.w[s] * e[s]; return (nd.pots.length ? nd.pots[0].amt : 0) * x + nd.ret * o.z; };
+    // The turn, on the table's card.
+    const turn = (nd, V, J, F) => {
+      switch (nd.k) {
+        case FP_LOST: return 0;
+        case FP_WON: return nd.pot;
+        case FP_DEAL: return river(nd.to, V, J, F, nd.pot);
+        case FP_SHOW: if (J === 1) { let i = 0; while (!V[i]) i++; return allIn(nd, V[i], T.a, T.g, T.e, T.n); } return river(nd, V, J, F, potOf(nd));
+        case FP_HERO: {
+          let z = 1; for (let i = 0; i < P; i++) if (V[i]) z *= V[i].z;
+          if (!(z > 0)) return 0;
+          let v = -Infinity; const o = nd.o, few = F * z * nd.s < thin || (nd.g > 0 && o.some(up) && turn(nd.dn || (nd.dn = fpDown(4, seats.filter((i) => V[i]))), V, J, F) < nd.g * z);
+          for (let j = 0; j < o.length; j++) { if (few && o[j].up) continue; const q = turn(o[j].to, V, J, F) - o[j].add * z; if (q > v) v = q; }
+          return v;
+        }
+        default: {
+          const i = nd.i, o = V[i], b = answers(nd, V, F, T.n, T.bin, T.cnt), e = nd.e, n = e.length; let v = 0;
+          for (let j = 0; j < n; j++) { const x = ob[b + j]; if (!x || !(x.z > 0)) continue; if (e[j].kind === 'fold') { V[i] = null; v += x.z * turn(e[j].to, V, J - 1, F * x.z); } else { V[i] = x; v += turn(e[j].to, V, J, F); } }
+          V[i] = o; done(b, n); return v;
+        }
+      }
+    };
+    // A friend's range split over his answers (ob[b..], a rare one's hands with the answer that stands in for it).
+    const answers = (nd, V, F, ng, bin, cnt) => {
+      const i = nd.i, w0 = V[i].w, e = nd.e, n = e.length, b = sp; sp += n; let q = F; for (let j = 0; j < P; j++) if (V[j] && j !== i) q *= V[j].z;
+      for (let j = 0; j < n; j++) { const x = take(), w = x.w, L = e[j].L; let z = 0; for (let s = 0; s < ng; s++) { const y = w0[s] * L[bin[s]]; w[s] = y; z += y * cnt[s]; } x.z = z; x.ok = false; x.ex = -1; ob[b + j] = x; st[b + j] = z; }
+      const k = kept(nd, b, q);
+      if (k !== (1 << n) - 1) for (let j = 0; j < n; j++) {
+        if (k >> j & 1) continue; const x = ob[b + j]; ob[b + j] = null;
+        if (k && x.z > 0) { const y = ob[b + forIt(nd, b, j, k)]; for (let s = 0; s < ng; s++) y.w[s] += x.w[s]; y.z += x.z; }
+        free.push(x);
+      }
+      return b;
+    };
+    const done = (b, n) => { for (let j = 0; j < n; j++) if (ob[b + j]) { free.push(ob[b + j]); ob[b + j] = null; } sp = b; };
+    const range = (w, n, cnt) => { const x = take(); let z = 0; for (let s = 0; s < n; s++) { x.w[s] = w[s]; z += w[s] * cnt[s]; } x.z = z; x.ok = false; x.ex = -1; x.on = null; x.tab = -3; return x; };
+    if (n0 === 5) {
+      const f = B.five(-1, -1), h = f.h; let one = -1;
+      for (const i of seats) { const C = Ce[i] = new Float64Array(84), w = W[i]; for (let x = 0; x < NL; x++) if (f.cell[x] !== 84) C[f.cell[x]] += w[x]; fpScan(C, 0, null, h, RT[i]); M[i] = FP_S[0]; A[i] = FP_S[1]; Ti[i] = FP_S[2]; on[i] = 1; one = i; }
+      return { v: roots.map((r) => (!r ? null : seats.length === 1 ? riv1(r, Ce[one], 0, h, M[one], A[one] + Ti[one] / 2, null, 1) : rivN(r, 0, h, seats.length, 1))), cards: 1 };
+    }
+    const V0 = G.w.map((w) => (w ? range(w, G.n, G.cnt) : null));
+    // The turn: one table, the board as it is (its groups are the ones above, in the same order).
+    if (n0 === 4) { table(-1); return { v: roots.map((r) => (r ? turn(r, V0.slice(), seats.length, 1) : null)), cards: 1 }; }
+    // The flop: every line as a sum over answers (s), the best of hero's options (o, their chips c), a number (v), or a line
+    // to the turn (l), with all-ins against one friend known exactly.
+    const E3 = new Float64Array(G.n), A3 = new Float64Array(G.n), G3 = new Float64Array(G.n);
+    sums(B.eq(-1), E3, G.of, G.n); if (X.tilt) { sums(B.eq(-1, X.tilt.c), A3, G.of, G.n); sums(B.eqz.get(-1), G3, G.of, G.n); }
+    const lines = [];
+    const flop = (nd, V, J, F) => {
+      if (nd.k === FP_LOST) return { v: 0 };
+      if (nd.k === FP_WON) return { v: nd.pot };
+      let z = 1; for (let i = 0; i < P; i++) if (V[i]) z *= V[i].z;
+      if (!(z > 0)) return { v: 0 };
+      if (nd.k === FP_HERO) { const few = F * z * nd.s < thin; return { o: nd.o.filter((o) => !(few && o.up)).map((o) => ({ x: flop(o.to, V, J, F), c: o.add * z })) }; }
+      if (nd.k === FP_OPP) {
+        const i = nd.i, o = V[i], b = answers(nd, V, F, G.n, G.bin, G.cnt), e = nd.e, n = e.length, s = [];
+        for (let j = 0; j < n; j++) { const x = ob[b + j]; if (!x || !(x.z > 0)) continue; x.tab = -3; x.on = null; if (e[j].kind === 'fold') { V[i] = null; s.push({ f: x.z, x: flop(e[j].to, V, J - 1, F * x.z) }); } else { V[i] = x; s.push({ f: 1, x: flop(e[j].to, V, J, F) }); } }
+        V[i] = o; sp = b; for (let j = 0; j < n; j++) ob[b + j] = null;   // the ranges stay with their lines
+        return { s };
+      }
+      if (nd.k === FP_SHOW && J === 1) { let i = 0; while (!V[i]) i++; return { v: allIn(nd, V[i], A3, G3, E3, G.n) }; }
+      const l = { nd: nd.k === FP_DEAL ? nd.to : nd, V: V.slice(), J, F, z, pot: nd.k === FP_DEAL ? nd.pot : potOf(nd), sv: 0, sm: 0, sc: null }; if (cvT) l.sc = V.map((o) => (o ? [0, 0] : null)); lines.push(l); return { l };
+    };
+    const tops = roots.map((r) => (r ? flop(r, V0.slice(), seats.length, 1) : null));
+    // The turn cards, in the order they are taken: by hero's share against the ranges with each, spread.
+    const by = B.cards.map((c) => { const q = B.eq(c); let a = 0, z = 0; for (const i of seats) { const w = W[i]; for (let x = 0; x < NL; x++) if (B.hiL[x] !== c && B.loL[x] !== c) { a += w[x] * q[x]; z += w[x]; } } return [z > 0 ? a / z : 0, c]; }).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((q) => q[1]);
+    const nT = Math.min(O.turns, by.length), order = nT < by.length ? fpSpread(by.length, 0.5 / nT).map((j) => by[j]) : fpSpread(by.length, 0).map((j) => by[j]), S = O.share; let cards = 0;
+    // A line's range on this turn card.
+    const lift = (o) => { if (o.tab === T.id) return o.on; const x = o.on || (o.on = take()), w = o.w; let z = 0; for (let s = 0; s < T.n; s++) { const y = w[T.par[s]]; x.w[s] = y; z += y * T.cnt[s]; } x.z = z; x.ok = false; x.ex = -1; o.tab = T.id; return x; };
+    for (let q = S ? S.k : 0; q < nT; q += S ? S.of : 1) {
+      if (O.until && cards >= (S ? 1 : O.min) && Date.now() > O.until) break;
+      table(order[q]); cards++;
+      for (const l of lines) {
+        const V = l.V.map((o) => (o ? lift(o) : null)); let m = 1; for (let i = 0; i < P; i++) if (V[i]) { m *= V[i].z; if (cvT) { l.sc[i][0] += exact(V[i], T.e, T.n) * V[i].z; l.sc[i][1] += V[i].z; } }
+        if (!(m > 0)) continue;
+        const v = turn(l.nd, V, l.J, l.F); l.sv += v; l.sm += m; if (O.rec) (l.rec || (l.rec = [])).push([order[q], v, m]);
+      }
+    }
+    for (const l of lines) {
+      if (O.fixed) { l.v = l.sv * by.length / cards / (by.length - 2 * l.J); continue; }
+      let c = 0; if (cvT) for (let i = 0; i < P; i++) if (l.V[i]) { let k = 1; for (let j = 0; j < P; j++) if (l.V[j] && j !== i) k *= exact(l.V[j], E3, G.n); c += k * (exact(l.V[i], E3, G.n) - (l.sc[i][1] > 0 ? l.sc[i][0] / l.sc[i][1] : 0)); }
+      l.v = l.sm > 0 ? l.z * (l.sv / l.sm + cvT * l.pot * c) : 0;
+    }
+    const total = (x) => { if (x.l) return x.l.v; if (x.s) { let v = 0; for (const y of x.s) v += y.f * total(y.x); return v; } if (x.o) { let v = -Infinity; for (const y of x.o) v = Math.max(v, total(y.x) - y.c); return v; } return x.v; };
+    return { v: tops.map((x) => (x ? total(x) : null)), cards, lines, tops, total, G, T };
+  }
+  // fpShare without its lists.
+  const FP_E = new Float64Array(12), FP_G = new Float64Array(12);
+  function fpShareN(nd, M, A, T) {
+    const live = nd.live, L = live.length; let v = 0;
+    if (nd.ret) { v = nd.ret; for (let x = 0; x < L; x++) v *= M[live[x]]; }
+    for (let y = 0; y < nd.pots.length; y++) {
+      const p = nd.pots[y], el = p.el, n = el.length;
+      if (n === 2 && L === 2) { const i = el[0], j = el[1]; v += p.amt * (A[i] * A[j] + (A[i] * T[j] + T[i] * A[j]) / 2 + T[i] * T[j] / 3); continue; }
+      let rest = 1, d = 1; FP_E[0] = 1;
+      for (let x = 0; x < L; x++) {
+        const i = live[x]; if (n < L && !el.includes(i)) { rest *= M[i]; continue; }
+        FP_G[0] = FP_E[0] * A[i]; for (let k = 1; k < d; k++) FP_G[k] = FP_E[k] * A[i] + FP_E[k - 1] * T[i]; FP_G[d] = FP_E[d - 1] * T[i]; d++; for (let k = 0; k < d; k++) FP_E[k] = FP_G[k];
+      }
+      let s = 0; for (let k = 0; k < d; k++) s += FP_E[k] / (k + 1);
+      v += p.amt * s * rest;
+    }
+    return v;
+  }
+
   // ---- The policy's advice for a decision ----
   // FRIEND_POLICY: streets it decides, the most opponents by street, the showdown tilt (FP_TILT), whether each player's
   // own recent decisions move the model (FP_OWN), and the no-bluff guard by street: with hero's share of the pot against
@@ -10106,7 +10381,7 @@
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
     // For tests.
     _fp: { params: FP_PARAMS, model: fpModel, start: fpStart, copy: fpCopy, street: fpStreet, act: fpAct, reads: fpReads, offset: fpOffset, own: fpOwn, facePost: fpFacePost, facePre: fpFacePre,
-      post: fpPost, pre: fpPre, bins: fpBins, like: fpLike, ranges: fpRanges, boards: fpBoards, refEval: fpRefEval, eval: fpEval, act1: fpDo, down: fpDown, tree: FP_TREE, tilt: FP_TILT },
+      post: fpPost, pre: fpPre, bins: fpBins, like: fpLike, ranges: fpRanges, boards: fpBoards, refEval: fpRefEval, eval: fpEval, walk: fpWalk, act1: fpDo, down: fpDown, tree: FP_TREE, tilt: FP_TILT },
     _pf: { classMass, preflopCompat, preflopEquityTable, fieldMax, preflopMulti, classIndex: (n) => CLASS_NAMES.indexOf(n), fieldStats, foldAtSize, computeStats, sortByValue, sortByScore },
   };
 
