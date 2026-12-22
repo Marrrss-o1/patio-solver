@@ -205,6 +205,9 @@ function slim(r) {
   var POWER = { mc: 24, plan: 8, river: 16, preflop: 4 };
   var WORKERS = Math.max(2, Math.min(3, ((W.navigator && W.navigator.hardwareConcurrency) || 2) - 1));
   var MC_MS = 7000, PREFLOP_MS = 3000, TURN_SOLVERS = 1;
+  // The friend policy with several friends in: a worker's time for its share of the cards to come, and the final pass's for
+  // shares that didn't come back.
+  var POLICY_MS = 3500, POLICY_FINAL_MS = 500;
   function turnMs(input) { return input.timeLeftMs > 0 ? Math.max(2000, Math.min(5000, 0.25 * input.timeLeftMs)) : 5000; }
   function mcMs(input) { return input.timeLeftMs > 0 ? Math.max(2500, Math.min(MC_MS, 0.35 * input.timeLeftMs)) : MC_MS; }
   // A job unanswered for 30 s counts as a hung worker (its decision is long over): the worker is replaced.
@@ -323,9 +326,10 @@ function slim(r) {
     var per = solver ? 3000 : Math.ceil(total / K), floor = solver ? 3000 : Math.ceil(base / K);
     var planSamples = 500 * POWER.plan, turn = solver === 'turn';
     var shareMs = mcMs(input), tMs = turnMs(input);
-    // The friend policy's flops: each worker takes a share of the turn cards, as on the computer (extension/offscreen.js).
+    // The friend policy's flops (and turns against several friends): each worker takes a share of the cards to come, as on
+    // the computer (extension/offscreen.js).
     var share = false;
-    try { share = (input.board || []).length === 3 && PokerEngine.policyRuns(input); } catch (e) { share = false; }
+    try { share = PokerEngine.policyShared(input); } catch (e) { share = false; }
     var finish = function (r) { if (running === req) running = null; return r; };
     return Promise.all(pool.map(function (slot, i) {
       return run(slot, {
@@ -334,7 +338,7 @@ function slim(r) {
           partial: true, iterations: per, planSamples: planSamples, riverSolver: false, preflopSolver: false,
           turnSolver: turn && i < TURN_SOLVERS, turnTimeMs: tMs, turnIterations: 20000, flopSolver: false,
           seed: ((input.seed >>> 0) + i * 2654435761) >>> 0
-        }, share ? { policyShare: { k: i, of: K } } : {})
+        }, share ? { policyShare: { k: i, of: K }, policyMs: POLICY_MS } : {})
       }, req);
     })).then(function (parts) {
       if (req.cancelled) return Object.assign({}, SUPERSEDED);
@@ -347,7 +351,7 @@ function slim(r) {
           merge: parts.map(function (p) { return p.partial; }), planSamples: planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
           riverIterations: (input.riverIterations || 250) * POWER.river,
           preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true
-        }, turn ? { turnRedoMs: tMs } : {}, share ? { policyParts: parts.map(function (p) { return p.policy; }).filter(Boolean) } : {})
+        }, turn ? { turnRedoMs: tMs } : {}, share ? { policyParts: parts.map(function (p) { return p.policy; }).filter(Boolean), policyMs: POLICY_FINAL_MS } : {})
       }, req).then(function (fin) {
         if (req.cancelled) return Object.assign({}, SUPERSEDED);
         if (fin && fin.ok) {
