@@ -47,17 +47,14 @@
   const MAX_ANS_HERO = 240;
   const MAX_LINE_SHOWS = 240;
   const MAX_PF2 = 240;
-  const MAX_FP = 240; // FP_HABITS' window (engine.js; FP_OWN looks at the newest 150): the friend policy's newest decisions of each kind
-  // The friend policy's steps (engine.js FP_OWN, FP_HABITS, makePolicyRecorder) and the list each one's decisions go on.
-  const FP_LISTS = { fold: 'fpFold', raise: 'fpRaise', bet: 'fpBet', pfold: 'fpPfold', praise: 'fpPraise',
-    big: 'fpBig', over: 'fpOver', tiny: 'fpTiny', bigR: 'fpBigR', bigO: 'fpBigO', hugeO: 'fpHugeO', bigQ: 'fpBigQ', hugeQ: 'fpHugeQ' };
-  // Lists whose entries carry their situation (x), since v1.9.1: older entries are made again from the stored hands (fillPolicy).
-  const FP_SPOT = { fpFold: 1, fpBet: 1, fpPfold: 1, fpPraise: 1, fpBig: 1, fpOver: 1, fpTiny: 1, fpBigO: 1 };
+  const MAX_FP = 150; // FP_OWN's window (engine.js): the friend policy's newest decisions of each kind
   // Every per-player list (out of decay, newest kept, merged over linked ids by time): its name and how many it keeps.
-  const LIST_MAX = Object.assign({ shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
+  const LIST_MAX = { shows: MAX_SHOWS, jamShows: MAX_JAM_SHOWS, mwFolds: MAX_MW_FOLDS, vsRaise: MAX_VS_RAISE, betRecent: MAX_BET_RECENT,
     pfRecent: MAX_PF_RECENT, chkTo: MAX_CHK_TO, rvBets: MAX_RV_BETS, rvAns: MAX_RV_ANS, tnAns: MAX_TN_ANS, acRiv: MAX_AC_RIV, showWin: MAX_SHOW_WIN,
     open: MAX_OPEN, ans: MAX_ANS, ansHero: MAX_ANS_HERO, lineShows: MAX_LINE_SHOWS, pf2: MAX_PF2,
-  }, Object.fromEntries(Object.values(FP_LISTS).map((k) => [k, MAX_FP])));
+    fpFold: MAX_FP, fpRaise: MAX_FP, fpBet: MAX_FP, fpPfold: MAX_FP, fpPraise: MAX_FP };
+  // The friend policy's steps (engine.js FP_OWN, makePolicyRecorder) and the list each one's decisions go on.
+  const FP_LISTS = { fold: 'fpFold', raise: 'fpRaise', bet: 'fpBet', pfold: 'fpPfold', praise: 'fpPraise' };
   const isList = (k) => Object.prototype.hasOwnProperty.call(LIST_MAX, k);
   const MAX_HISTORY = 150;
   // Raw events: kept for the newest RAW_KEEP hands only (about 17 KB a hand in Marwin's logs).
@@ -189,11 +186,9 @@
       lineShows: [],
       // The friend policy's view of each decision (engine.js FP_OWN, the player's own recent offsets): folding, raising
       // when continuing and opening the betting after the flop, folding and raising before it. { l: the log-odds the policy
-      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start, x: the situation in short
-      // numbers (engine.js fpHabSpot) }. The last eight: how big their bets and raises were. A hand's decisions go on the
-      // lists when it ends. Newest MAX_FP of each.
+      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start }. A hand's decisions go on
+      // the lists when it ends. Newest MAX_FP of each.
       fpFold: [], fpRaise: [], fpBet: [], fpPfold: [], fpPraise: [],
-      fpBig: [], fpOver: [], fpTiny: [], fpBigR: [], fpBigO: [], fpHugeO: [], fpBigQ: [], fpHugeQ: [],
     };
   }
   // Fills in fields added after a read was first saved.
@@ -1257,16 +1252,14 @@
           bigBlind: h.bigBlind, history: h.log, who: p.name, tally: this.readTally(p.auth) || r.tally, position: this.posGroup(p.id),
         });
       } catch (e) { h.fp = { bad: true }; }
-      for (const [k, l, y, x] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y, x]);
+      for (const [k, l, y] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y]);
     }
     // One decision on its list (tally.fpFold and the others).
-    static addPolicy(t, step, l, y, time, x) {
+    static addPolicy(t, step, l, y, time) {
       const k = FP_LISTS[step];
       if (!k || !isFinite(l)) return;
       if (!t[k]) t[k] = [];
-      const e = { l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 };
-      if (x) e.x = x;
-      t[k].push(e);
+      t[k].push({ l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 });
       if (t[k].length > MAX_FP) t[k].splice(0, t[k].length - MAX_FP);
     }
 
@@ -1274,7 +1267,7 @@
       const h = this.hand;
       if (!h || h.finished) return;
       h.finished = true;
-      if (h.started) for (const [id, k, l, y, x] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now(), x); }
+      if (h.started) for (const [id, k, l, y] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now()); }
       h.fp = h.fpActs = null;
       if (h.started) {
         const heroId = this.heroId();
@@ -3107,8 +3100,7 @@
       const cur = t.db.players[id]; if (!cur || !r) continue;
       if (!cur.tally) cur.tally = blankTally();
       for (const k of Object.values(FP_LISTS)) {
-        // Entries from before v1.9.1 have no situation: the replayed ones take their place.
-        const live = (cur.tally[k] || []).filter((x) => x.x || !FP_SPOT[k]), from = live.length ? live[0].t : Infinity, old = (r.tally[k] || []).filter((x) => x.t < from - 3000); // a replayed hand can start a little off the live one's time
+        const live = cur.tally[k] || [], from = live.length ? live[0].t : Infinity, old = (r.tally[k] || []).filter((x) => x.t < from);
         if (!old.length) continue;
         cur.tally[k] = old.concat(live).slice(-MAX_FP); n += old.length; seen[id] = 1;
       }

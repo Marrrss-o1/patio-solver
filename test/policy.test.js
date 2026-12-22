@@ -231,25 +231,18 @@ test('tracker: each decision of a friend goes on his lists with the prediction b
   const seen = []; let during = 0;
   const t = session([1, 2, 3, 4, 5, 6, 7, 8].map((x) => 400 + x), { after: (q) => seen.push(Object.values(q.db.players).reduce((a, r) => a + LISTS.reduce((b, k) => b + (r.tally[k] || []).length, 0), 0)) });
   assert.ok(seen.every((v, i) => !i || v >= seen[i - 1]) && seen[seen.length - 1] > 40, seen.join(' '));
-  for (const r of Object.values(t.db.players)) for (const k of LISTS) for (const e of r.tally[k] || []) {
-    assert.ok(isFinite(e.l) && (e.y === 0 || e.y === 1) && e.t >= 1.76e12); during++;
-    // The situation goes along where a habit looks at it (FP_HABITS), and it is one the habit can read.
-    const step = Object.keys(T.FP_LISTS).find((q) => T.FP_LISTS[q] === k), H = E.FP_HABITS.steps[step === 'pfold' ? 'pcont' : step];
-    assert.deepStrictEqual(Object.keys(e).sort(), e.x ? ['l', 't', 'x', 'y'] : ['l', 't', 'y'], k);
-    assert.strictEqual(!!e.x, !['fpRaise', 'fpBigR', 'fpHugeO', 'fpBigQ', 'fpHugeQ'].includes(k), k);
-    if (H) { const c = F.habCols(step === 'pfold' ? 'pcont' : step, e.x); assert.ok(c.length === H.sd.length && c[0] === 1 && c.every(isFinite), k + ' ' + c); }
-  }
+  for (const r of Object.values(t.db.players)) for (const k of LISTS) for (const e of r.tally[k] || []) { assert.ok(isFinite(e.l) && (e.y === 0 || e.y === 1) && e.t >= 1.76e12); assert.deepStrictEqual(Object.keys(e).sort(), ['l', 't', 'y']); during++; }
   assert.strictEqual(during, seen[seen.length - 1]);
   assert.ok(!Object.values(t.db.players).some((r) => r.name === 'Hero' && LISTS.some((k) => (r.tally[k] || []).length)), 'not hero');
   const off = session([401, 402], { record: false });
   assert.ok(Object.values(off.db.players).every((r) => LISTS.every((k) => !(r.tally[k] || []).length)), 'no recorder, no lists');
 });
 
-test('tracker: two accounts of one player read as one list by time, the newest 240', () => {
+test('tracker: two accounts of one player read as one list by time, the newest 150', () => {
   const L = (t0, n) => Array.from({ length: n }, (_, i) => ({ l: 0.1, y: i % 2, t: t0 + 2 * i }));
-  const m = T.mergeTallies([{ hands: 9, fpFold: L(0, 150) }, { hands: 9, fpFold: L(1, 150) }]);
-  assert.strictEqual(m.fpFold.length, 240);
-  assert.ok(m.fpFold.every((e, i) => !i || e.t >= m.fpFold[i - 1].t) && m.fpFold[239].t === 299);
+  const m = T.mergeTallies([{ hands: 9, fpFold: L(0, 100) }, { hands: 9, fpFold: L(1, 100) }]);
+  assert.strictEqual(m.fpFold.length, 150);
+  assert.ok(m.fpFold.every((e, i) => !i || e.t >= m.fpFold[i - 1].t) && m.fpFold[149].t === 199);
 });
 
 test('tracker: hands stored before the lists existed fill them in once, the same as live', async () => {
@@ -260,65 +253,8 @@ test('tracker: hands stored before the lists existed fill them in once, the same
   assert.ok(r.added > 60, JSON.stringify(r));
   for (const [id, p] of Object.entries(live.db.players)) for (const k of LISTS) {
     const a = p.tally[k] || [], b = (bare.db.players[id] || { tally: {} }).tally[k] || [];
-    assert.strictEqual(b.length, a.length, `${id} ${k}`); a.forEach((e, i) => { assert.strictEqual(b[i].y, e.y); assert.deepStrictEqual(b[i].x, e.x); close(b[i].l, e.l, 1e-6, `${id} ${k} ${i}`); });
+    assert.strictEqual(b.length, a.length, `${id} ${k}`); a.forEach((e, i) => { assert.strictEqual(b[i].y, e.y); close(b[i].l, e.l, 1e-6, `${id} ${k} ${i}`); });
   }
-  // Lists from v1.9.0 (no situations, no sizes): the replayed entries take their place, and what the panel has counted
-  // with situations since stays.
-  const old = session(seeds), cut = hands[9].t;
-  for (const p of Object.values(old.db.players)) for (const k of LISTS) p.tally[k] = ['fpFold', 'fpRaise', 'fpBet', 'fpPfold', 'fpPraise'].includes(k) ? p.tally[k].map((e) => (e.t < cut ? { l: 9, y: e.y, t: e.t } : e)) : p.tally[k].filter((e) => e.t >= cut);
-  await T.fillPolicy(old, hands, { policy: rec, heroAuth: 'H', setup: (q) => { q.scorer = (sh, tl) => E.scoreShow(sh, tl, 'typical'); } });
-  for (const [id, p] of Object.entries(live.db.players)) for (const k of LISTS) if (k !== 'fpRaise') {
-    const a = p.tally[k] || [], b = old.db.players[id].tally[k] || []; assert.strictEqual(b.length, a.length, `${id} ${k}, over v1.9.0's`);
-    a.forEach((e, i) => { assert.deepStrictEqual([b[i].y, b[i].x], [e.y, e.x]); close(b[i].l, e.l, 1e-6); close(b[i].t, e.t, 1000); });
-  }
-});
-
-// ---- A player's own habits (FP_HABITS, input.policy: { habits: true }) ----
-const bets = (n, x, y, o) => Array.from({ length: n }, (_, i) => ({ l: 0, y: typeof y === 'function' ? y(i) : y, t: 1.7e12 + i * 6e4, x: typeof x === 'function' ? x(i) : x }));
-const shift = (list, step, x, now) => { const b = F.habFit(list, now == null ? 1.7e12 + 1e9 : now, step, F.habitsOf(true)), c = F.habCols(step, x); return b ? c.reduce((s, v, k) => s + v * b[k], now == null ? 0 : b[b.length - 1]) : 0; };
-
-test('habits: off by default, and a player with no decisions of his own is the policy\'s player', () => {
-  assert.strictEqual(E.FRIEND_POLICY.habits, false); assert.strictEqual(F.habitsOf(false), null); assert.strictEqual(F.habitsOf(true), E.FP_HABITS);
-  for (const x of [at(5, 1)[2], at(4, 1)[2], at(4, 2)[1], at(3, 1)[1]]) {
-    const o = x.opponents.map((q) => { const t = Object.assign({}, q.tally); for (const k of LISTS) t[k] = []; return Object.assign({}, q, { tally: t }); }), y = Object.assign({}, x, { opponents: o });
-    const a = run(y, { habits: false }), b = run(y, { habits: true });
-    a.acts.forEach((q, i) => assert.strictEqual(b.acts[i].ev, q.ev)); assert.strictEqual(a.eq, b.eq);
-  }
-});
-
-test('habits: what he does after hero\'s check says little about when he is first to act', () => {
-  // [street, who bet last street, 1 after hero's check / 2 first against hero, several in, the pot]: never bets after
-  // hero's check, always when he is first.
-  const L = bets(80, (i) => [4, 0, 1 + (i % 2), 0, 1], (i) => i % 2), after = shift(L, 'bet', [4, 0, 1, 0, 1]), first = shift(L, 'bet', [4, 0, 2, 0, 1]);
-  assert.ok(after < -1 && first > 1, `${after} ${first}`);
-  // One level for both would have been about none; a few decisions move him little, and no decisions not at all.
-  const few = shift(L.slice(0, 4), 'bet', [4, 0, 1, 0, 1]); assert.ok(few < -0.05 && few > -0.9, String(few)); assert.strictEqual(shift([], 'bet', [4, 0, 1, 0, 1]), 0);
-  // Folding before the flop: the shift is on continuing, so a player who always folds to raises gets a negative one.
-  assert.ok(shift(bets(60, [1, 0.5, 0, 0, 0.3], 1), 'pcont', [1, 0.5, 0, 0, 0.3]) < -1 && shift(bets(60, [1, 0.5, 0, 0, 0.3], 0), 'pcont', [1, 0.5, 0, 0, 0.3]) > 0.7);
-});
-
-test('habits: old decisions fade, and tonight\'s count most', () => {
-  const x = [3, 0, 0, 0, 0.5], old = bets(200, x, 0), now = bets(40, x, 1).map((e, i) => Object.assign({}, e, { t: 1.7e12 + 3 * 864e5 + i * 6e4 })), at1 = 1.7e12 + 3 * 864e5 + 41 * 6e4;
-  const a = shift(old, 'bet', x, 1.7e12 + 201 * 6e4), b = shift(old.concat(now), 'bet', x, at1), c = shift(old.concat(now).slice(-60), 'bet', x, at1);
-  assert.ok(a < -1.5 && b > a + 0.5 && c > b, `${a} ${b} ${c}`);
-  // The session's own level doesn't carry over a break.
-  const H = F.habitsOf(true), tonight = F.habFit(now, at1, 'bet', H), later = F.habFit(now, at1 + 864e5, 'bet', H);
-  assert.ok(tonight[tonight.length - 1] > 0.05 && Math.abs(later[later.length - 1]) < 1e-9);
-});
-
-test('habits: a friend who seldom bets after hero\'s check makes hero\'s check worth less with a strong hand', () => {
-  let n = 0;
-  for (const x0 of at(4, 1, (q) => q.toCall === 0 && !q.inPosition).concat(at(5, 1, (q) => q.toCall === 0 && !q.inPosition))) {
-    // Hero with a set of the board's highest card.
-    const top = Math.max(...x0.board.map((c) => c >> 2)), own = [0, 1, 2, 3].map((k) => top * 4 + k).filter((c) => !x0.board.includes(c)).slice(0, 2);
-    if (own.length < 2) continue;
-    const x = Object.assign({}, x0, { hero: own }), with_ = (y) => Object.assign({}, x, { handT: 1.7e12 + 200 * 6e4, opponents: x.opponents.map((o) => Object.assign({}, o, { tally: Object.assign({}, o.tally, { fpBet: bets(200, [x.board.length, 0, 1, 0, 1], y) }) })) });
-    const opts = [{ kind: 'check', amount: 0 }], lo = run(with_(0), { habits: true }, opts), hi = run(with_(1), { habits: true }, opts), un = run(with_(0), { habits: false }, opts);
-    if (lo.why || lo.eq < 0.7) continue;
-    n++; assert.ok(lo.acts[0].ev < hi.acts[0].ev, `${lo.acts[0].ev} ${hi.acts[0].ev}`); assert.ok(isFinite(un.acts[0].ev));
-    if (n >= 12) break;
-  }
-  assert.ok(n >= 5, 'spots ' + n);
 });
 
 (async () => {

@@ -1041,11 +1041,10 @@
     }
     // The friend policy's lists (tally.fpFold and the others, FP_OWN) from every stored hand, once: a replay of the whole
     // log, a few hands at a time so the table keeps running. A page closed before it is done starts over next time.
-    // Again in v1.9.1 (fpTagged 2): its lists keep each decision's situation and the sizes too.
-    if (t.db.fpTagged !== 2) {
+    if (!t.db.fpTagged) {
       handLog.exportAll(t.db).catch(() => t.db.history || [])
         .then((hands) => (tracker === t ? PatioTracker.fillPolicy(t, hands, { setup: setupTracker, heroAuth: t.snap && t.snap.heroAuthId }) : null))
-        .then((r) => { if (r && tracker === t) { t.db.fpTagged = 2; saveDb(); } }).catch(() => { /* the lists fill from new hands */ });
+        .then((r) => { if (r && tracker === t) { t.db.fpTagged = 1; saveDb(); } }).catch(() => { /* the lists fill from new hands */ });
     }
     t.on((type) => {
       if (tracker !== t) return;
