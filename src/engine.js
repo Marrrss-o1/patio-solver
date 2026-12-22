@@ -8822,17 +8822,20 @@
     }
 
     // The friend policy (FRIEND_POLICY; input.policy, off by default). The usual advice is worked out exactly as without it
-    // (usualResult); then the policy's EVs rank the options and policyPick takes one. The usual pick stays in the result
-    // (policy.main, with the policy's EV for it), so later hands can judge the two against each other. Where the policy
-    // can't be used (policy.why) the usual advice stands.
+    // (usualResult); then each option's EV is the policy's and the usual one mixed (cfg.w) and policyPick takes one. The
+    // usual pick stays in the result (policy.main, with the policy's EV for it) and so do both EVs of every option
+    // (policy.acts), so later hands can judge the two against each other. Where the policy can't be used (policy.why) the
+    // usual advice stands.
     const PLC = policyOf(input);
     const policyRun = (options, extra) => policySolve(input, PLC, options, Object.assign({ strengths,
       pre: PLC.pre === 'main' ? input.opponents.map((oi, i) => buildRange(opps[i].stats, { pre: opps[i].actions.pre }, strengths, [], oi.sizes, oi.pfAggressor, oi.position)) : null }, extra));
-    // The options in one fixed order, so the workers' parts of a flop (input.policyShare) and the final pass
-    // (input.policyParts) walk the same lines; the usual pick goes last when it isn't one of them.
-    const policyMenu = (also) => {
-      const m = scenarios.map((x) => ({ kind: x.kind, amount: x.amount, label: x.label, sizeLabel: x.sizeLabel || '' }));
-      if (also && !m.some((x) => x.kind === also.kind && Math.abs(x.amount - also.amount) < 1e-6)) m.push({ kind: also.kind, amount: also.amount, label: also.label, sizeLabel: also.sizeLabel || '' });
+    // The options: the ones the usual advice has an EV for. Where the Monte Carlo decides they are its scenarios, in one
+    // fixed order, so the workers' parts of a flop (input.policyShare) and the final pass (input.policyParts) walk the same
+    // lines.
+    const policyMenu = (r) => {
+      const m = [], add = (x) => { if (x && isFinite(x.amount) && !m.some((y) => y.kind === x.kind && Math.abs(y.amount - x.amount) < 1e-6)) m.push({ kind: x.kind, amount: x.amount, label: x.label, sizeLabel: x.sizeLabel || '' }); };
+      if (!r || r.scenarios.every((x) => r.ranked.includes(x))) scenarios.forEach(add); else r.ranked.forEach(add);
+      if (r) add(r.best);
       return m;
     };
     const policyPart = () => (PLC && input.policyShare ? policyRun(policyMenu(null), { share: input.policyShare }).part || null : null);
@@ -8840,14 +8843,17 @@
     function result() {
       const r = usualResult();
       if (!PLC) return r;
-      const was = r.best, menu = policyMenu(was), q = policyDone || (policyDone = policyRun(menu, { parts: input.policyParts }));
+      const was = r.best, menu = policyMenu(r), q = policyDone || (policyDone = policyRun(menu, { parts: input.policyParts }));
       if (q.why) return Object.assign(r, { policy: { used: false, why: q.why } });
-      const acts = q.acts.map((a) => {
-        const x = menu.find((y) => y.kind === a.kind && y.amount === a.amount);
-        return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, ev: a.ev, se: 0, foldP: a.foldP, foldPct: a.foldP || 0 };
-      });
-      const pick = policyPick(acts, was, q.eq, street, PLC, toCall), best = pick.best, ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
-      const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = acts.find((a) => a.kind === was.kind && Math.abs(a.amount - was.amount) < 1e-6);
+      const w = policyWeight(PLC, opps.length), like = (a) => (y) => y.kind === a.kind && Math.abs(y.amount - a.amount) < 1e-6;
+      const all = q.acts.map((a) => {
+        const x = menu.find(like(a)), u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
+        return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, ev: ue == null ? (w >= 1 ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
+      }), acts = all.filter((a) => a.ev != null);
+      const eqUsual = r.equity ? r.equity.share : null, pick = policyPick(acts, was, eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), street, PLC, toCall);
+      if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
+      const best = pick.best, ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
+      const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
       const call = acts.find((a) => a.kind === 'call' || a.kind === 'check'), need = toCall > 0 && street < 5 && call && call.ev < 0 && q.eq > 0 ? toCall / q.eq - potWin - toCall : 0;
       return Object.assign(out, {
@@ -8855,8 +8861,9 @@
         solver: { kind: 'policy', field: opps.length > 1 ? opps.length : 0, ms: q.ms, nodes: q.nodes },
         opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs }); }),
         policy: {
-          used: true, guard: pick.guard ? { kind: pick.guard.kind, amount: pick.guard.amount, ev: pick.guard.ev } : null,
-          main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.ev : null, was: was.ev, eq: r.equity ? r.equity.share : null },
+          used: true, w, guard: pick.guard ? { kind: pick.guard.kind, amount: pick.guard.amount, ev: pick.guard.ev } : null,
+          main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
+          acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
         },
       });
     }
@@ -9949,12 +9956,21 @@
   // ---- The policy's advice for a decision ----
   // FRIEND_POLICY: streets it decides, the most opponents by street, the showdown tilt (FP_TILT), whether each player's
   // own recent decisions move the model (FP_OWN), and the no-bluff guard by street: with hero's share of the pot against
-  // their ranges under it, a bet or raise is advised only where the usual advice makes one (Marwin, 3 Dec: no more bluffs,
-  // on the river most of all; on the logs his weak turn bets came back 5.4 +- 2.7bb under the policy's EV too).
+  // their ranges under it (by the policy's ranges or by the usual ones), a bet or raise is advised only where the usual
+  // advice makes one, and no bigger (Marwin, 3 Dec: no more bluffs, on the river most of all; on the logs his weak turn
+  // bets came back 5.4 +- 2.7bb under the policy's EV too).
+  // `w`: the policy's weight in each option's EV, against one opponent and against more; the rest is the usual EV (1: the
+  // policy alone). Choosing the option with the best EV favours the ones a model over-rates, and the two models err on
+  // different ones. 36,962 simulator decisions with every option priced against the bots' real cards and play (v19r, a
+  // model family the policy was not fitted on): the priced differences between options follow the policy's EVs with weight
+  // 0.64 to 1.19 and the usual ones with 0.21 to 0.41 heads-up, 0.85 to 1.14 and about 0 against two; the picks gained
+  // +0.21 +- 0.04bb a decision at 0.7 / 0.85, +0.14 +- 0.04 with the policy alone. On Marwin's hands (3,558 heads-up
+  // decisions) what came back asks for 0.35 to 0.64.
   // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
   // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
   // 'main': the ranges start from the usual preflop read instead of the policy's.
-  const FRIEND_POLICY = { streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const FRIEND_POLICY = { streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   function policyOf(input) {
     const q = input && input.policy;
     return q === true ? FRIEND_POLICY : q && typeof q === 'object' ? Object.assign({}, FRIEND_POLICY, q) : null;
@@ -10031,12 +10047,13 @@
     if (A.share) return { part: { k: A.share.k, of: A.share.of, out: split.out } };
     return { acts, eq, R, nodes: X.n, ms: Date.now() - t0 };
   }
-  // The policy's pick: its best option by EV; with hero's share under the street's guard a bet or raise only where the
-  // usual advice (main: { kind, amount }) makes one. Returns { best, guard: the option the guard took away }.
+  // The pick: the best option by EV; with hero's share (the lower of the two models') under the street's guard, a bet or
+  // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Returns { best,
+  // guard: the option the guard took away }.
   function policyPick(acts, main, eq, n, cfg, toCall) {
     const up = (o) => !!o && (o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (toCall || 0) + 1e-9));
-    const by = acts.slice().sort((a, b) => b.ev - a.ev), top = by[0], g = cfg.guard && cfg.guard[n];
-    if (g > 0 && up(top) && eq < g && !up(main)) { const q = by.find((o) => !up(o)); if (q) return { best: q, guard: top }; }
+    const by = acts.slice().sort((a, b) => b.ev - a.ev), top = by[0] || null, g = cfg.guard && cfg.guard[n], most = up(main) ? main.amount + 1e-6 : 0;
+    if (g > 0 && eq < g && up(top) && top.amount > most) { const q = by.find((o) => !up(o) || o.amount <= most); if (q) return { best: q, guard: top }; }
     return { best: top, guard: null };
   }
   // For the tracker (tracker.policy): one friend's action as the policy sees it, for his own recent offsets (FP_OWN). style
@@ -10082,7 +10099,7 @@
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policySolve, policyPick, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyWeight, policySolve, policyPick, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

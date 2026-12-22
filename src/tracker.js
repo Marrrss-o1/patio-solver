@@ -3083,11 +3083,12 @@
   // The friend policy's lists (tally.fpFold and the others; engine.js FP_OWN) from hands stored before there were any, once:
   // the stored hands are replayed from nothing as rebuildReads does, a few at a time (yieldEvery), so each decision is seen
   // with the read of its day, and every account's lists come from that replay, followed by what the panel has counted since.
-  // t: the panel's tracker; policy(tracker): sets the recorder up on the replay's tracker. Returns the entries added.
+  // t: the panel's tracker; policy(tracker): the recorder for the replay's tracker; setup(tracker): its show scorer, as for
+  // Import (the shows' fits move the folds a player is read with a little). Returns the entries added.
   async function fillPolicy(t, entries, opts) {
     const o = opts || {}, known = {}, seen = {};
     for (const [id, r] of Object.entries(t.db.players)) if (r && r.name && id.slice(0, 5) !== 'name:') known[r.name] = t.canon ? t.canon(id) : id;
-    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; q.policy = o.policy(q); } });
+    const res = await rebuildReads(entries || [], { known, heroAuth: o.heroAuth, yieldEvery: o.yieldEvery || 3, leftOut: t.db.leftOut, same: t.db.same, notSame: t.db.notSame, setup: (q) => { q.linkReads = false; q.rescoreLimit = 0; if (o.setup) o.setup(q); q.policy = o.policy(q); } });
     let n = 0;
     for (const [id, r] of Object.entries(res.db.players)) {
       const cur = t.db.players[id]; if (!cur || !r) continue;
