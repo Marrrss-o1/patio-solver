@@ -362,7 +362,7 @@ function slim(r) {
 
   // ---------- state ----------
   var narrow = Math.min(W.innerWidth, W.screen ? W.screen.width : 9999) < 640;
-  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow }, load(UI_KEY) || {});
+  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow, picks: 'new' }, load(UI_KEY) || {});
   ui.showLog = false; ui.showReads = false;
   var tracker = null;
   var linkNote = '', readsNote = '', logNote = '', busy = '';
@@ -582,6 +582,10 @@ function slim(r) {
       var res = tracker.link(e.target.getAttribute('data-id'), e.target.value);
       linkNote = res.ok ? 'Reads joined: ' + res.info.names.join(' / ') + ', ' + handsTxt(res.info.hands) + '.' : res.error;
       afterLink();
+    } else if (e.target.matches('select[data-a="picks"]')) {
+      // The friend policy (engine.js FRIEND_POLICY) off and on again: 'old' is the advice as it was before v1.9.0.
+      ui.picks = e.target.value; saveUi();
+      if (advice && !advice.stale) requestAdvice(); else render();
     } else if (e.target.matches('select')) {
       ui.tableStyle = e.target.value; saveUi();
       if (advice && !advice.stale) requestAdvice(); else render();
@@ -820,7 +824,7 @@ function slim(r) {
     var n = tracker.readGroups().length;
     html += '<div class="ft"><select>' + ['tight', 'typical', 'loose'].map(function (s) {
       return '<option value="' + s + '"' + (ui.tableStyle === s ? ' selected' : '') + '>' + s[0].toUpperCase() + s.slice(1) + ' table</option>';
-    }).join('') + '</select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
+    }).join('') + '</select> <select data-a="picks"><option value="new">Friend model</option><option value="old"' + (ui.picks === 'old' ? ' selected' : '') + '>Old picks</option></select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
     if (ui.showLog) html += logSectionHtml();
     if (ui.showReads) html += readsSectionHtml();
     html += '<div class="muted">Tracking ' + n + ' player' + (n === 1 ? '' : 's') + '. Reads sharpen as hands pile up.</div>';
@@ -886,12 +890,13 @@ function slim(r) {
     sizing.note = null;
     if (advice) advice.stale = true;
     render();
-    var input = timeLeftMs > 0 ? Object.assign({}, built.input, { timeLeftMs: timeLeftMs }) : built.input;
+    var old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs: timeLeftMs } : {}, old ? { policy: false } : {});
     analyze(input).then(function (res) {
       if (id !== reqId) return;
       thinking = false;
       if (res && res.superseded) { render(); return; }
       if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
+      if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
       advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
       note(advice);
       render();

@@ -1,5 +1,5 @@
-// The friend policy (FRIEND_POLICY in src/engine.js; input.policy, off by default) and the tracker's lists of each
-// player's recent decisions behind it. Run: npm test
+// The friend policy (FRIEND_POLICY in src/engine.js; on since v1.9.0, input.policy: false is the old advice) and the
+// tracker's lists of each player's recent decisions behind it. Run: npm test
 const assert = require('assert');
 const E = require('../src/engine.js');
 const T = require('../src/tracker.js');
@@ -30,28 +30,46 @@ const menuOf = (x) => (x.toCall > 0 ? [{ kind: 'fold', amount: 0 }, { kind: 'cal
   : [{ kind: 'check', amount: 0 }, { kind: 'bet', amount: Math.min(x.stack, Math.max(x.bigBlind, 0.4 * x.pot)) }, { kind: 'bet', amount: Math.min(x.stack, Math.max(x.bigBlind, x.pot)) }]);
 const run = (x, cfg, opts, aux) => E.policySolve(x, E.policyOf({ policy: cfg || true }), opts || menuOf(x), aux || {});
 
-test('policy: off by default, and off the advice is the same', () => {
-  assert.strictEqual(E.policyOf({}), null);
+test('policy: on by default, and switched off the advice is the old one', () => {
+  assert.strictEqual(E.policyOf({}), E.FRIEND_POLICY);
+  assert.strictEqual(E.policyOf({ policy: true }), E.FRIEND_POLICY);
   assert.strictEqual(E.policyOf({ policy: false }), null);
-  for (const x of [at(5, 1)[0], at(4, 1)[0], at(3, 1)[0], at(3, 2)[0]]) {
-    const a = E.analyzeSync(Object.assign({}, x, small)), b = E.analyzeSync(Object.assign({}, x, small, { policy: false }));
-    assert.ok(!('policy' in a));
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+  assert.strictEqual(E.policyOf({ policy: { w: 1 } }).w, 1);
+  for (const x of [at(5, 1)[0], at(4, 1)[0], at(3, 1)[0], at(5, 2)[0]]) {
+    const on = E.analyzeSync(Object.assign({}, x, small)), off = E.analyzeSync(Object.assign({}, x, small, { policy: false }));
+    assert.ok(on.policy && on.policy.used, JSON.stringify(on.policy));
+    assert.ok(!('policy' in off));
+    // Its own EV and the old one are logged for every option, and the EV shown is the two mixed (a fold is worth 0).
+    const w = on.policy.w, was = new Map(off.ranked.map((o) => [o.kind + '|' + o.amount.toFixed(3), o.ev]));
+    assert.strictEqual(on.ranked.length, off.ranked.length);
+    assert.strictEqual(on.policy.acts.length, off.ranked.length);
+    for (const o of on.ranked) {
+      const a = on.policy.acts.find((q) => q[0] === o.kind && Math.abs(q[1] - o.amount) < 0.01), id = o.kind + '|' + o.amount.toFixed(3);
+      assert.ok(a && was.has(id), 'the same options');
+      close(a[3], was.get(id), 1e-3 * (1 + Math.abs(a[3])), 'the old EV is kept');
+      close(o.ev, o.kind === 'fold' ? 0 : w * a[2] + (1 - w) * a[3], 2e-3 * (1 + Math.abs(o.ev)), 'the mix');
+    }
+    // The old advice's own pick, and nothing else of it, goes along.
+    assert.ok(on.policy.main.kind === off.best.kind && Math.abs(on.policy.main.amount - off.best.amount) < 0.01);
   }
 });
 
 test('policy: which spots it takes', () => {
-  const on = { policy: true };
-  assert.ok(E.policyRuns(Object.assign({}, at(5, 1)[0], on)) && E.policyRuns(Object.assign({}, at(4, 2)[0], on)) && E.policyRuns(Object.assign({}, at(3, 1)[0], on)));
-  assert.ok(!E.policyRuns(Object.assign({}, at(3, 2)[0], on)), 'two opponents on the flop: not yet');
-  assert.ok(!E.policyRuns(Object.assign({}, at(0, 1)[0], on)), 'preflop: not yet');
-  assert.ok(!E.policyRuns(at(5, 1)[0]), 'switched off');
-  // The usual advice stands where the policy has no answer, and says why.
-  const x = at(3, 2)[0], a = E.analyzeSync(Object.assign({}, x, small)), b = E.analyzeSync(Object.assign({}, x, small, on));
+  const off = { policy: false };
+  assert.ok(E.policyRuns(at(5, 1)[0]) && E.policyRuns(at(4, 2)[0]) && E.policyRuns(at(3, 1)[0]));
+  assert.ok(!E.policyRuns(at(3, 2)[0]), 'two opponents on the flop: not yet');
+  assert.ok(!E.policyRuns(at(0, 1)[0]), 'preflop: not yet');
+  assert.ok(!E.policyRuns(Object.assign({}, at(5, 1)[0], off)), 'switched off');
+  // The old advice stands where the policy has no answer, and says why.
+  const x = at(3, 2)[0], a = E.analyzeSync(Object.assign({}, x, small, off)), b = E.analyzeSync(Object.assign({}, x, small));
   assert.deepStrictEqual(b.policy, { used: false, why: 'players' });
   delete b.policy; assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+  // Before the flop nothing changes and nothing is said.
+  const p = at(0, 1)[0], p0 = E.analyzeSync(Object.assign({}, p, small, off)), p1 = E.analyzeSync(Object.assign({}, p, small));
+  if (p1.policy) { assert.strictEqual(p1.policy.used, false); delete p1.policy; }
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p0)), JSON.parse(JSON.stringify(p1)));
   // No history, no policy.
-  const y = Object.assign({}, at(5, 1)[0], small, on); delete y.history;
+  const y = Object.assign({}, at(5, 1)[0], small); delete y.history;
   assert.strictEqual(E.analyzeSync(y).policy.why, 'history');
 });
 

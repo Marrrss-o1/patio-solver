@@ -94,7 +94,7 @@
   }
 
   let tracker = null;
-  let ui = { tableStyle: 'typical', x: null, y: 80, collapsed: false, showOptions: true, showLinks: false, showLog: false };
+  let ui = { tableStyle: 'typical', x: null, y: 80, collapsed: false, showOptions: true, showLinks: false, showLog: false, picks: 'new' };
   let status = 'Connecting to the table…';
   let importNote = '', importing = false;
   let pendingReads = null; // a reads file picked in Import, waiting for a click on "Replace these reads"
@@ -232,6 +232,7 @@
     <div class="ft">
       <span class="muted">Table</span>
       <select data-a="style"><option value="tight">Tight</option><option value="typical">Typical</option><option value="loose">Loose</option></select>
+      <select data-a="picks" title="Friend model: your best play against how your friends really play each hand. Old picks: the advice as it was before it."><option value="new">Friend model</option><option value="old">Old picks</option></select>
       <span class="sp" style="flex:1"></span>
       <button class="btn" data-a="log" title="Download the hands since your last export, one session, or every stored hand">Hand log</button>
       <button class="btn" data-a="links" title="Join the reads of a friend who came back on a new account, or split them again">Link reads</button>
@@ -245,7 +246,8 @@
   const body = root.querySelector('.bd');
   const dot = root.querySelector('.dot');
   const foot = root.querySelector('.ft');
-  const styleSel = root.querySelector('select');
+  const styleSel = root.querySelector('select[data-a="style"]');
+  const picksSel = root.querySelector('select[data-a="picks"]');
   const fileIn = root.querySelector('input[type=file]');
 
   function place() {
@@ -617,6 +619,11 @@
     ui.tableStyle = styleSel.value; store.set(UI_KEY, ui);
     if (advice && !advice.stale) requestAdvice();
   });
+  // The friend policy (engine.js FRIEND_POLICY) off and on again: 'old' is the advice as it was before v1.9.0.
+  picksSel.addEventListener('change', () => {
+    ui.picks = picksSel.value; store.set(UI_KEY, ui);
+    if (advice && !advice.stale) requestAdvice();
+  });
 
   // ---------- rendering ----------
   // Linked reads (tracker.js): a friend who came back on a new account id. Same-name matches are
@@ -809,6 +816,7 @@
   };
   function render() {
     styleSel.value = ui.tableStyle;
+    picksSel.value = ui.picks === 'old' ? 'old' : 'new';
     dot.className = 'dot' + (blocked || standbyWhy ? '' : hookProblem ? ' bad' : advice && !advice.stale || thinking ? ' turn' : tracker && tracker.snap ? ' live' : '');
     root.querySelector('[data-a="collapse"]').textContent = ui.collapsed ? '+' : '–';
     body.style.display = ui.collapsed ? 'none' : '';
@@ -918,11 +926,12 @@
     sizing.note = null;
     if (advice) advice.stale = true;
     render();
-    const input = timeLeftMs > 0 ? Object.assign({}, built.input, { timeLeftMs }) : built.input;
+    const old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs } : {}, old ? { policy: false } : {});
     const res = await analyze(input);
     if (id !== reqId) return;
     thinking = false;
     if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
+    if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
     advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
     note(advice);
     render();

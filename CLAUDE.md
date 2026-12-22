@@ -64,8 +64,9 @@ docs/switches.md         One table of the engine's input switches: default, what
 src/blueprint.js         Blueprint lookup (history, seats, heroName, startStack from solverInput).
 blueprint/               trainer.c (MCCFR self-play trainer), run.sh (chunked training that resumes), publish.sh,
                          coverage.js, README.md (training runs and numbers).
-test/                    replay.test.js and blueprint.test.js (node), fuzz.js (random spots and random socket hands
-                         for property tests), Playwright harnesses, recorded + synthetic fixtures
+test/                    replay.test.js, policy.test.js (the friend policy) and blueprint.test.js (node), fuzz.js (random
+                         spots and random socket hands for property tests), Playwright harnesses (PICKS=1: the friend
+                         model and "Old picks" on the panel and in the hand log), recorded + synthetic fixtures
                          (synth-showdown.json: heads-up hand that ends with the opponent's cards shown;
                          real-multiway-flops.json: three real 3-4 way flop inputs, names removed).
                          sim/exploit.js: friend bots with one tendency pushed hard (river bluffs, light 3-bets,
@@ -215,6 +216,59 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   every read, fix and exploit is built per player, with the group's number only as the starting point a player moves away
   from as their own hands come in (shrunk by how much data there is: deepShoveTrust, heroPotLearned, mwBetOdds,
   checkBetLearned). A flat group rule is only for what can't be counted per player.
+- Friend policy (v1.9.0, `FRIEND_POLICY`; `input.policy: false` is the v1.8.81 advice, bit for bit, an object replaces
+  fields; the footer's "Friend model / Old picks" on both panels): one model of how a friend plays each hand he can hold
+  picks hero's play on heads-up flops and on turns and rivers against one or two opponents (`policyRuns`). Preflop,
+  multiway flops and three or more opponents are the older solvers, unchanged. From the 22 Dec audit (Marwin: "audit our
+  whole thing ... do whatever you want with development"); private files in audit-2026-12-22/ and sims/2026-12-22-policy/.
+  - The fault it mends: the reads and the answers were two models. A friend's past calls were read with 45% noise
+    (rangeNoise), his answers to hero's next bet by a sharp cut at the read's fold rate, so the predicted callers were
+    always the top of the range: 28% of 560 shown river callers sat below the bottom tenth of the callers it predicted.
+    RAISED_FOLD, RIVER_VALUE, RIVER_LINE and RIVER_ANSWER each moved one side and lost; folds, the callers' strength and
+    the play after a check have to move together.
+  - Model (`FP_PARAMS`, the block after analyzeSync): P(action | his two cards, the public situation, his own read) as
+    logistic steps (continue, raise, bet, size class; before and after the flop) whose strength slope moves with the
+    price in big blinds, the street, who bet the street before and how many are in. Fitted by maximum likelihood on every
+    hand of the logs from the deal (4,425 hands to 15 Dec, hidden cards summed out, showdowns used as seen). The same
+    model leaves his range after what he did and says what every hand in it does next. Predicted from earlier hands only
+    it beats the engine's reads by 975 ± 60 nats (answers after the flop +263, bets +110, preflop +388, shown hands +214);
+    shown hands sit at 0.530 ± 0.007 of the range it leaves them (0.5 is right).
+  - Per player: every step takes the engine's own read of that player (computeStats: his counts, shrunk to the table's)
+    at about full weight, and his newest 150 decisions move each step by a log-odds offset (`FP_OWN`: weight 0.99^age,
+    x0.3 before the last 45-minute break, normal priors; +309 ± 24 nats in time order). The tracker keeps the lists for
+    everyone (tally `fpFold`, `fpRaise`, `fpBet`, `fpPfold`, `fpPraise`, each decision with the policy's prediction before
+    it; stored hands fill them in once, both panels). A player without hands gets the group's.
+  - Best play (`policySolve`, `fpEval`): a friend's play depends on his cards and the public state only, so hero's EV is an
+    exact walk over the public tree with each friend's range carried as weights, no equilibrium needed. Shown big bets
+    get stronger with the chips in (`FP_TILT`).
+  - The pick (`policyPick`): each option's EV is w x the policy's + (1 - w) x the old solver's, w 0.7 heads-up, 0.85 against
+    two. A best reply picks whatever its model over-rates, and the two models err on different options (0.7 / 0.85 gained
+    +0.21 ± 0.04bb a decision on priced simulator decisions, the policy alone +0.14). No mixing of close spots there.
+  - No-bluff rule (Marwin, 3 Dec), stricter than before: with under half the pot by either model, no bet or raise the old
+    advice didn't have and none bigger, on every street; `tree` applies it to hero's later turns and rivers inside the
+    walk. Its cost by the strict prices below: +0.48 ± 0.16bb a decision left behind, nearly all heads-up river bets with
+    under half the pot (59 bets, +6.9 ± 2.0bb each). Marwin's to lift, not ours.
+  - Panel and log: "Friend model" with the mixed EVs, their likely hands and "Bluffing here about" from its ranges, "They
+    fold to this" its own fold. The hand log keeps both EVs of every option and the old pick (`advice.policy` { w, was, eq,
+    acts: [kind, amount, policy EV, old EV, fold], guard }, or { off: why }), so later hands can judge the two.
+  - Marwin's own hands (clause 4 of the rule; prices of his logged decisions against players learned from the friends'
+    hands, sims/2026-12-22-logprice/; the policy fitted on earlier hands only; its pick minus main's): turns and rivers
+    +0.271 ± 0.049bb a decision (2,641, 420 picks change), heads-up flops +0.208 ± 0.049 (1,668, 316 change). A strict
+    judge whose prices and policy share no hand: +0.454 ± 0.134 (1,359).
+  - Simulator (22 Dec, rule set before the runs: same reads v19r above +2 SE and v16r above +1 SE, no forbidden bet, no
+    cell below -2 SE; then classic on fresh seeds, each bot set not below -1 SE, together above +1 SE). Same reads
+    (`--fork`, 8 rollouts, the table's stacks, live budget, weighted by Marwin's table sizes): v19r +34.9 ± 6.2 (+5.6 SE),
+    v16r +19.4 ± 5.5 (+3.5 SE), 7,264 deals, 0 forbidden bets; bets and raises with under 0.45 equity 5,961 -> 4,889.
+    Classic: playing (120 pieces), numbers to come.
+  - Speed: the computer's full solve is 0.2 s later on flops (0.7 s at worst; the workers share a flop's turn cards,
+    `policyShare`), 0.2 s on turns against two (0.6 s at worst), nothing on heads-up turns and rivers; the phone about
+    0.3 s, 1.3 s at worst.
+  - For later work: both simulator arms play the policy now, so an older switch that only moves the old solver's EVs in
+    the spots it covers counts for 0.15-0.3 of what it did; `{"policy":false}` in both arms tests it alone. A change to a
+    read reaches the policy through computeStats. Bots built from the policy decide nothing about it. Refit when the logs
+    have grown by about a third: audit-2026-12-22/policy/README.md (spec u0, `export10.py`).
+  - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
+    flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 3.3bb high.
 - Log captures (6 Nov): `solverInput()` copies each opponent's tally one level deep (Object.assign onto blankTally), so
   nested parts (st, vs, betSize, shows, jamShows, mwFolds) stay live. A script that keeps the inputs while replaying a
   log and writes them at the end gives every decision the counts of later hands. Copy with JSON at capture time

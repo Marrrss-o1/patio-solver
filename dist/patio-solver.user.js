@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.8.81
+// @version      1.9.0
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -8837,7 +8837,7 @@ function ENGINE() {
       };
     }
 
-    // The friend policy (FRIEND_POLICY; input.policy, off by default). The usual advice is worked out exactly as without it
+    // The friend policy (FRIEND_POLICY, on since v1.9.0; input.policy: false is the old advice). The usual advice is worked out exactly as without it
     // (usualResult); then each option's EV is the policy's and the usual one mixed (cfg.w) and policyPick takes one. The
     // usual pick stays in the result (policy.main, with the policy's EV for it) and so do both EVs of every option
     // (policy.acts), so later hands can judge the two against each other. Where the policy can't be used (policy.why) the
@@ -8871,11 +8871,13 @@ function ENGINE() {
       const best = pick.best, ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
       const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
+      const bins = fpBins(board, strengths[street]), bare = (w) => { let a = 0, z = 0; for (let k = 0; k < NUM_COMBOS; k++) if (w[k] > 0 && bins[k] !== 65535) { z += w[k]; if (!(bins[k] & 1)) a += w[k]; } return z > 0 ? a / z : null; };
       const call = acts.find((a) => a.kind === 'call' || a.kind === 'check'), need = toCall > 0 && street < 5 && call && call.ev < 0 && q.eq > 0 ? toCall / q.eq - potWin - toCall : 0;
       return Object.assign(out, {
         equity: { share: q.eq, win: q.eq, tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
         solver: { kind: 'policy', field: opps.length > 1 ? opps.length : 0, ms: q.ms, nodes: q.nodes },
-        opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs }); }),
+        // Their likely hands, and how often a bettor has no pair of his own or better, from the policy's ranges.
+        opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs, bluffChance: o.bluffChance == null ? null : bare(g.w) }); }),
         policy: {
           used: true, w, guard: pick.guard ? { kind: pick.guard.kind, amount: pick.guard.amount, ev: pick.guard.ev } : null,
           main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
@@ -9243,7 +9245,7 @@ function ENGINE() {
   }
 
   /*
-   * ---- Friend policy (FRIEND_POLICY; off: input.policy true turns it on, an object turns it on and replaces fields) ----
+   * ---- Friend policy (FRIEND_POLICY, on since v1.9.0; input.policy: false is the old advice, an object replaces fields) ----
    *
    * One model of how a friend plays each hand he can hold: P(action | his two cards, the public situation, his own read).
    * The same model leaves his range after what he has done and says what every hand in it does next. Before, the two were
@@ -9985,7 +9987,7 @@ function ENGINE() {
   // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
   // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
   // 'main': the ranges start from the usual preflop read instead of the policy's.
-  const FRIEND_POLICY = { on: false, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
   const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   // input.policy: true / false, or an object that turns it on and replaces fields; nothing: `on`.
   function policyOf(input) {
@@ -13713,7 +13715,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.8.81";
+var PATIO_VERSION = "1.9.0";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -14079,7 +14081,7 @@ function slim(r) {
 
   // ---------- state ----------
   var narrow = Math.min(W.innerWidth, W.screen ? W.screen.width : 9999) < 640;
-  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow }, load(UI_KEY) || {});
+  var ui = Object.assign({ tableStyle: 'typical', x: null, y: null, expanded: !narrow, showOptions: !narrow, picks: 'new' }, load(UI_KEY) || {});
   ui.showLog = false; ui.showReads = false;
   var tracker = null;
   var linkNote = '', readsNote = '', logNote = '', busy = '';
@@ -14299,6 +14301,10 @@ function slim(r) {
       var res = tracker.link(e.target.getAttribute('data-id'), e.target.value);
       linkNote = res.ok ? 'Reads joined: ' + res.info.names.join(' / ') + ', ' + handsTxt(res.info.hands) + '.' : res.error;
       afterLink();
+    } else if (e.target.matches('select[data-a="picks"]')) {
+      // The friend policy (engine.js FRIEND_POLICY) off and on again: 'old' is the advice as it was before v1.9.0.
+      ui.picks = e.target.value; saveUi();
+      if (advice && !advice.stale) requestAdvice(); else render();
     } else if (e.target.matches('select')) {
       ui.tableStyle = e.target.value; saveUi();
       if (advice && !advice.stale) requestAdvice(); else render();
@@ -14537,7 +14543,7 @@ function slim(r) {
     var n = tracker.readGroups().length;
     html += '<div class="ft"><select>' + ['tight', 'typical', 'loose'].map(function (s) {
       return '<option value="' + s + '"' + (ui.tableStyle === s ? ' selected' : '') + '>' + s[0].toUpperCase() + s.slice(1) + ' table</option>';
-    }).join('') + '</select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
+    }).join('') + '</select> <select data-a="picks"><option value="new">Friend model</option><option value="old"' + (ui.picks === 'old' ? ' selected' : '') + '>Old picks</option></select><span style="flex:1"></span><button class="btn" data-a="links">Link reads</button> <button class="btn" data-a="log">Hand log</button> <button class="btn" data-a="reads">Reads file</button></div>';
     if (ui.showLog) html += logSectionHtml();
     if (ui.showReads) html += readsSectionHtml();
     html += '<div class="muted">Tracking ' + n + ' player' + (n === 1 ? '' : 's') + '. Reads sharpen as hands pile up.</div>';
@@ -14603,12 +14609,13 @@ function slim(r) {
     sizing.note = null;
     if (advice) advice.stale = true;
     render();
-    var input = timeLeftMs > 0 ? Object.assign({}, built.input, { timeLeftMs: timeLeftMs }) : built.input;
+    var old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs: timeLeftMs } : {}, old ? { policy: false } : {});
     analyze(input).then(function (res) {
       if (id !== reqId) return;
       thinking = false;
       if (res && res.superseded) { render(); return; }
       if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
+      if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
       advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
       note(advice);
       render();
