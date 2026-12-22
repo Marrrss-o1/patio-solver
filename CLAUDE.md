@@ -254,12 +254,14 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
   - Marwin's own hands (clause 4 of the rule; prices of his logged decisions against players learned from the friends'
     hands, sims/2026-12-22-logprice/; the policy fitted on earlier hands only; its pick minus main's): turns and rivers
     +0.271 ± 0.049bb a decision (2,641, 420 picks change), heads-up flops +0.208 ± 0.049 (1,668, 316 change). A strict
-    judge whose prices and policy share no hand: +0.454 ± 0.134 (1,359).
+    judge whose prices and policy share no hand: turns and rivers +0.454 ± 0.134 (1,359), heads-up flops +0.380 ± 0.104 (938).
   - Simulator (22 Dec, rule set before the runs: same reads v19r above +2 SE and v16r above +1 SE, no forbidden bet, no
     cell below -2 SE; then classic on fresh seeds, each bot set not below -1 SE, together above +1 SE). Same reads
     (`--fork`, 8 rollouts, the table's stacks, live budget, weighted by Marwin's table sizes): v19r +34.9 ± 6.2 (+5.6 SE),
     v16r +19.4 ± 5.5 (+3.5 SE), 7,264 deals, 0 forbidden bets; bets and raises with under 0.45 equity 5,961 -> 4,889.
-    Classic: playing (120 pieces), numbers to come.
+    Classic (each arm keeps its own reads, fresh seeds): v19r +21.8 ± 7.5 (+2.9 SE; heads-up +20.7, 3-handed +20.8, 4-handed
+    +19.1, 5-handed +28.7), v16r +25.8 ± 8.0 (+3.2 SE; +36.9, +24.5, +34.6, +3.9), together +23.7 ± 5.5 (+4.3 SE), 12,448
+    deals, 0 forbidden bets, 0 solver errors.
   - Speed: the computer's full solve is 0.2 s later on flops (0.7 s at worst; the workers share a flop's turn cards,
     `policyShare`), 0.2 s on turns against two (0.6 s at worst), nothing on heads-up turns and rivers; the phone about
     0.3 s, 1.3 s at worst.
