@@ -26,9 +26,11 @@ async function ensureOffscreen() {
   return ok;
 }
 
+// The friend policy's time limit in pots with several friends, on this one core.
+const POLICY_MS = 3000;
 function runHere(input) {
   const t0 = Date.now();
-  const r = PokerEngine.analyzeSync(input);
+  const r = PokerEngine.analyzeSync(PokerEngine.policyShared(input) ? Object.assign({}, input, { policyMs: POLICY_MS }) : input);
   return { ok: true, result: slim(r), ms: Date.now() - t0, workers: 1 };
 }
 

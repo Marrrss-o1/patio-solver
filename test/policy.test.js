@@ -57,11 +57,12 @@ test('policy: on by default, and switched off the advice is the old one', () => 
 test('policy: which spots it takes', () => {
   const off = { policy: false };
   assert.ok(E.policyRuns(at(5, 1)[0]) && E.policyRuns(at(4, 2)[0]) && E.policyRuns(at(3, 1)[0]));
-  assert.ok(!E.policyRuns(at(3, 2)[0]), 'two opponents on the flop: not yet');
+  assert.ok(E.policyRuns(at(3, 2)[0]) && E.policyRuns(at(3, 4)[0]) && E.policyRuns(at(4, 3)[0]) && E.policyRuns(at(5, 3)[0]), 'several friends (v1.9.1)');
+  assert.ok(!E.policyRuns(at(3, 5)[0]), 'five opponents: not yet');
   assert.ok(!E.policyRuns(at(0, 1)[0]), 'preflop: not yet');
   assert.ok(!E.policyRuns(Object.assign({}, at(5, 1)[0], off)), 'switched off');
   // The old advice stands where the policy has no answer, and says why.
-  const x = at(3, 2)[0], a = E.analyzeSync(Object.assign({}, x, small, off)), b = E.analyzeSync(Object.assign({}, x, small));
+  const x = at(3, 5)[0], a = E.analyzeSync(Object.assign({}, x, small, off)), b = E.analyzeSync(Object.assign({}, x, small));
   assert.deepStrictEqual(b.policy, { used: false, why: 'players' });
   delete b.policy; assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
   // Before the flop nothing changes and nothing is said.
@@ -159,8 +160,8 @@ test('policy: a flop shared out over workers adds up to the whole', () => {
   fin.policy.acts.forEach((a, j) => close(a[2], one.policy.acts[j][2], 0.0021, 'the policy EV of ' + a[0]));
 });
 
-// Pots with several friends go card by card (fpWalk). SEVERAL: the policy's reach with it switched on for them.
-const SEVERAL = { opps: { 3: 4, 4: 4, 5: 4 } }, FAR = { 3: 7, 4: 7, 5: 7 };
+// Pots with several friends go card by card (fpWalk). FEW: the reach of v1.9.0, without them on the flop, two at most later.
+const FEW = { opps: { 3: 1, 4: 2, 5: 2 } }, FAR = { 3: 7, 4: 7, 5: 7 };
 const shallow = (q) => (x) => x.stack > x.toCall && x.stack < q * x.pot && x.history && x.history.length > 0;
 
 test('policy, several friends: with every card and every line taken it is the plain evaluation', () => {
@@ -176,21 +177,21 @@ test('policy, several friends: with every card and every line taken it is the pl
 
 test('policy, several friends: the shares of the cards add up to the whole, and a clock that has run out', () => {
   for (const x of [at(3, 2, shallow(4))[0], at(4, 3, shallow(4))[0]]) {
-    const opts = menuOf(x).slice(0, 2), whole = run(x, SEVERAL, opts), of = 3, past = Date.now() - 10;
+    const opts = menuOf(x).slice(0, 2), whole = run(x, true, opts), of = 3, past = Date.now() - 10;
     assert.ok(!whole.why, whole.why);
-    const parts = [0, 1, 2].map((k) => structuredClone(run(x, SEVERAL, opts, { share: { k, of } }).part));
-    const full = run(x, SEVERAL, opts, { parts, until: past });   // nothing left to do for the final pass
+    const parts = [0, 1, 2].map((k) => structuredClone(run(x, true, opts, { share: { k, of } }).part));
+    const full = run(x, true, opts, { parts, until: past });   // nothing left to do for the final pass
     assert.strictEqual(full.cards, whole.cards); close(full.eq, whole.eq, 1e-12);
     full.acts.forEach((a, j) => close(a.ev, whole.acts[j].ev, 1e-9 * x.pot, 'EV'));
-    const two = run(x, SEVERAL, opts, { parts: [parts[2], null, parts[0]] });   // a share that got lost is done again
+    const two = run(x, true, opts, { parts: [parts[2], null, parts[0]] });   // a share that got lost is done again
     two.acts.forEach((a, j) => close(a.ev, whole.acts[j].ev, 1e-9 * x.pot, 'EV'));
-    const some = run(x, SEVERAL, opts, { parts: [parts[1]], until: past });   // or left out when there is no time
+    const some = run(x, true, opts, { parts: [parts[1]], until: past });   // or left out when there is no time
     assert.ok(!some.why && some.cards < whole.cards && some.cards > 0);
     some.acts.forEach((a, j) => close(a.ev, whole.acts[j].ev, 0.25 * x.pot, 'EV from a third of the cards'));
-    assert.deepStrictEqual(run(x, SEVERAL, opts, { until: past }), { why: 'time' });
+    assert.deepStrictEqual(run(x, true, opts, { until: past }), { why: 'time' });
   }
   // The same through the advice, as the two panels ask for it: workers with a share and a clock, then the final pass.
-  const x = at(3, 2, shallow(4))[0], inp = Object.assign({}, x, small, { policy: SEVERAL }), one = E.analyzeSync(Object.assign({}, inp, { iterations: 800 }));
+  const x = at(3, 2, shallow(4))[0], inp = Object.assign({}, x, small), one = E.analyzeSync(Object.assign({}, inp, { iterations: 800 }));
   const ps = [0, 1].map((k) => structuredClone(E.analyzeSync(Object.assign({}, inp, { seed: 5 + k, partial: true, policyShare: { k, of: 2 }, policyMs: 60000 }))));
   const fin = E.analyzeSync(Object.assign({}, inp, { merge: ps.map((p) => p.partial), policyParts: ps.map((p) => p.policy), policyMs: 300 }));
   assert.ok(fin.policy.used && one.policy.used && fin.policy.cards === one.policy.cards);
@@ -204,8 +205,8 @@ test('policy, several friends: the shares of the cards add up to the whole, and 
 test('policy, several friends: which decisions the workers share', () => {
   const on = (n, k, cfg) => E.policyShared(Object.assign({}, at(n, k)[0], cfg === undefined ? {} : { policy: cfg }));
   assert.ok(on(3, 1) && !on(4, 1) && !on(4, 2) && !on(5, 1) && !on(5, 2) && !on(0, 1));
-  assert.ok(!on(3, 2) && !on(4, 3), 'not yet by default');
-  assert.ok(on(3, 2, SEVERAL) && on(4, 3, SEVERAL) && !on(4, 2, SEVERAL) && !on(5, 3, SEVERAL));
+  assert.ok(on(3, 2) && on(3, 4) && on(4, 3) && !on(5, 3) && !on(3, 5), 'several friends (v1.9.1)');
+  assert.ok(!on(3, 2, FEW) && !on(4, 3, FEW) && on(3, 1, FEW));
   assert.ok(!on(3, 2, false) && !on(3, 1, false));
 });
 
@@ -234,7 +235,7 @@ test('policy: legal advice with EVs inside what can be won or lost on random han
   for (const x of ALL) {
     const n = x.board.length, k = x.opponents.length, key = n + ':' + k, several = k > (n === 3 ? 1 : 2); if (n < 3) continue;
     cnt[key] = (cnt[key] || 0) + 1; if (cnt[key] > (several ? 6 : n === 3 ? 4 : 14)) continue;
-    const inp = Object.assign({}, x, small, { policy: several ? SEVERAL : true, turnSolver: k === 1 }), r = E.analyzeSync(inp), bad = adviceProblems(inp, r);
+    const inp = Object.assign({}, x, small, { policy: true, turnSolver: k === 1 }), r = E.analyzeSync(inp), bad = adviceProblems(inp, r);
     assert.deepStrictEqual(bad, [], `${key} pot ${x.pot} call ${x.toCall} stack ${x.stack}: ${bad.join('; ')}`);
     assert.ok(r.policy, 'the result says whether the policy was used');
     if (!r.policy.used) { assert.ok(r.policy.why === 'players' && k > 4, key + ' ' + r.policy.why); continue; }
@@ -266,9 +267,9 @@ test('hand log: both models\' EVs of every option are kept, through both panels\
   const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8'), i0 = us.indexOf('function slim(r) {');
   const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
   const log = (x, res) => { const t = new T({ players: {} }); t.hand = { board: x.board, finished: false }; t.noteAdvice('Bet', 1, res, (sc) => sc.kind); return JSON.parse(JSON.stringify(t.hand.advice[0])); };
-  for (const x of [at(5, 1)[1], at(4, 2)[0], at(3, 2)[0]]) {
+  for (const x of [at(5, 1)[1], at(4, 2)[0], at(3, 2)[0], at(3, 5)[0]]) {
     const r = E.analyzeSync(Object.assign({}, x, small, { policy: true })), a = log(x, r);
-    if (x.board.length === 3) assert.deepStrictEqual(a.policy, { off: 'players' });
+    if (x.opponents.length > 4) assert.deepStrictEqual(a.policy, { off: 'players' });
     else {
       assert.strictEqual(a.policy.w, x.opponents.length > 1 ? 0.85 : 0.7); assert.strictEqual(a.solve, 'policy');
       assert.ok(a.policy.acts.length >= 2 && a.policy.acts.every((q) => q.length === 5 && typeof q[2] === 'number' && typeof q[3] === 'number'), JSON.stringify(a.policy));

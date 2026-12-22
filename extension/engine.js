@@ -9245,6 +9245,8 @@
    *
    * Hero's best play against it needs no equilibrium: a friend's play depends on his own cards and the public state only,
    * so hero's EV is an exact walk over the public tree (policySolve), each friend's range carried as weights over hands.
+   * Against several friends that walk would take far too long: fpWalk works the same values out card by card, on a spread
+   * of cards, against a clock.
    * Notes, numbers and what it was decided on: CLAUDE.md, Friend policy.
    */
   // Coefficients (fitted on all logs to 15 Dec; scripts in audit-2026-12-22/policy/). f: features, t: a row per feature
@@ -10291,8 +10293,9 @@
   }
 
   // ---- The policy's advice for a decision ----
-  // FRIEND_POLICY: streets it decides, the most opponents by street, the showdown tilt (FP_TILT), whether each player's
-  // own recent decisions move the model (FP_OWN), and the no-bluff guard by street: with hero's share of the pot against
+  // FRIEND_POLICY: streets it decides, the most opponents by street (v1.9.0: one on the flop, two on turns and rivers; up
+  // to four everywhere since v1.9.1), from how many on fpWalk takes over (`walk`; `cards` replaces its settings), the
+  // showdown tilt (FP_TILT), whether each player's own recent decisions move the model (FP_OWN), and the no-bluff guard by street: with hero's share of the pot against
   // their ranges under it (by the policy's ranges or by the usual ones), a bet or raise is advised only where the usual
   // advice makes one, and no bigger (Marwin, 3 Dec: no more bluffs, on the river most of all; on the logs his weak turn
   // bets came back 5.4 +- 2.7bb under the policy's EV too).
@@ -10302,11 +10305,12 @@
   // model family the policy was not fitted on): the priced differences between options follow the policy's EVs with weight
   // 0.64 to 1.19 and the usual ones with 0.21 to 0.41 heads-up, 0.85 to 1.14 and about 0 against two; the picks gained
   // +0.21 +- 0.04bb a decision at 0.7 / 0.85, +0.14 +- 0.04 with the policy alone. On Marwin's hands (3,558 heads-up
-  // decisions) what came back asks for 0.35 to 0.64.
+  // decisions) what came back asks for 0.35 to 0.64. On flops against two to four every weight from 0.5 to 1 gained (3,710
+  // priced simulator decisions, 830 of Marwin's); 0.85 stays there, not tuned.
   // `tree`: the same guard at hero's later decisions inside the tree, so a call or a check isn't worth more for bluffs the
   // guard won't make. `params`: other coefficients (time cuts for replays, sets refitted without one of the parts); `pre`
   // 'main': the ranges start from the usual preflop read instead of the policy's.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 1, 4: 2, 5: 2 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, params: null, pre: 'policy', menu: FP_TREE };
   const policyWeight = (cfg, k) => { const w = Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   // input.policy: true / false, or an object that turns it on and replaces fields; nothing: `on`.
   function policyOf(input) {
@@ -10348,8 +10352,8 @@
   // The EV of each of hero's options against the policy, relative to now (fold = 0): { acts: [{ kind, amount, ev, foldP }],
   // eq: hero's share of the pot if the hand were checked down from here, R: the ranges, ms }, or { why } when it can't be
   // used here. options: [{ kind, amount }] as the advice lists them.
-  // On flops the work splits by turn card (aux.share { k, of }: this worker's cards, returned as { part }; aux.parts: all
-  // the workers' parts, for the final pass): what the friends do on the flop is summed over the cards to come, so each
+  // On flops the work splits by turn card (aux.share { k, of }: this worker's cards, or its rounds of fpWalk's, returned as
+  // { part }; aux.parts: all the workers' parts, for the final pass; aux.until: when fpWalk has to stop): what the friends do on the flop is summed over the cards to come, so each
   // line's value adds up over them, and only hero's own choices need the totals.
   function policySolve(input, cfg, options, aux) {
     const t0 = Date.now(), n = (input.board || []).length, k = (input.opponents || []).length, bb = input.bigBlind > 0 ? +input.bigBlind : 1, A = aux || {};

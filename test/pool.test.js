@@ -201,11 +201,11 @@ test('pool: a hung worker is replaced after 30 s and the next decision gets advi
 // background.js in a sandbox: a fake engine that counts solves done in the service worker.
 function loadBackground(offscreenAnswer) {
   let created = 0, contexts = 0, here = 0;
-  const sent = [];
+  const sent = [], solved = [];
   let listener = null;
   const ctx = vm.createContext({
     importScripts: () => {},
-    PokerEngine: { analyzeSync: () => { here++; return {}; } },
+    PokerEngine: { analyzeSync: (input) => { here++; solved.push(input); return {}; }, policyShared: (input) => !!input.policy },
     slim: (r) => r,
     chrome: {
       offscreen: { createDocument: async () => { created++; } },
@@ -218,7 +218,7 @@ function loadBackground(offscreenAnswer) {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8'), ctx);
   const ask = (msg, tabId) => new Promise((res) => listener(Object.assign({ type: 'analyze', input: {} }, msg), { tab: { id: tabId } }, res));
-  return { ask, sent, counts: () => ({ created, here }) };
+  return { ask, sent, solved, counts: () => ({ created, here }) };
 }
 
 test('background: after the offscreen page crashes, the next decision makes a new one', async () => {
@@ -229,6 +229,14 @@ test('background: after the offscreen page crashes, the next decision makes a ne
   assert.ok(r2.ok && r2.workers === 4, 'back on the offscreen pool');
   assert.deepStrictEqual(b.counts(), { created: 2, here: 1 });
   assert.strictEqual(b.sent[1].tab, 7, 'the tab goes along so the pool knows which table asked');
+});
+
+test('background: solved here on one core, the friend policy gets a time limit where the workers would share its work', async () => {
+  const b = loadBackground(() => { throw new Error('Could not establish connection. Receiving end does not exist.'); });
+  await b.ask({ input: { policy: true, seed: 1 } }, 7); await b.ask({ input: { seed: 2 } }, 7);
+  assert.strictEqual(b.solved.length, 2);
+  assert.ok(b.solved[0].seed === 1 && b.solved[0].policyMs > 0 && b.solved[0].policyMs <= 5000);
+  assert.deepStrictEqual(Object.assign({}, b.solved[1]), { seed: 2 });
 });
 
 test('background: a decision replaced by a newer one is not solved again here', async () => {

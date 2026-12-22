@@ -205,9 +205,10 @@ function slim(r) {
   var POWER = { mc: 24, plan: 8, river: 16, preflop: 4 };
   var WORKERS = Math.max(2, Math.min(3, ((W.navigator && W.navigator.hardwareConcurrency) || 2) - 1));
   var MC_MS = 7000, PREFLOP_MS = 3000, TURN_SOLVERS = 1;
-  // The friend policy with several friends in: a worker's time for its share of the cards to come, and the final pass's for
-  // shares that didn't come back.
+  // The friend policy with several friends in: a worker's time for its share of the cards to come (a fifth of the clock, 1 to
+  // 3.5 s), and the final pass's for shares that didn't come back.
   var POLICY_MS = 3500, POLICY_FINAL_MS = 500;
+  function policyMs(input) { return input.timeLeftMs > 0 ? Math.max(1000, Math.min(POLICY_MS, 0.2 * input.timeLeftMs)) : POLICY_MS; }
   function turnMs(input) { return input.timeLeftMs > 0 ? Math.max(2000, Math.min(5000, 0.25 * input.timeLeftMs)) : 5000; }
   function mcMs(input) { return input.timeLeftMs > 0 ? Math.max(2500, Math.min(MC_MS, 0.35 * input.timeLeftMs)) : MC_MS; }
   // A job unanswered for 30 s counts as a hung worker (its decision is long over): the worker is replaced.
@@ -338,7 +339,7 @@ function slim(r) {
           partial: true, iterations: per, planSamples: planSamples, riverSolver: false, preflopSolver: false,
           turnSolver: turn && i < TURN_SOLVERS, turnTimeMs: tMs, turnIterations: 20000, flopSolver: false,
           seed: ((input.seed >>> 0) + i * 2654435761) >>> 0
-        }, share ? { policyShare: { k: i, of: K }, policyMs: POLICY_MS } : {})
+        }, share ? { policyShare: { k: i, of: K }, policyMs: policyMs(input) } : {})
       }, req);
     })).then(function (parts) {
       if (req.cancelled) return Object.assign({}, SUPERSEDED);
