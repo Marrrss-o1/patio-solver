@@ -26,7 +26,7 @@ function loadOffscreen(cores) {
     navigator: { hardwareConcurrency: cores },
     Worker: FakeWorker,
     chrome: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } } } },
-    PokerEngine: { solvableSpot: (input) => input.spot || null, policyRuns: (input) => !!input.policy },
+    PokerEngine: { solvableSpot: (input) => input.spot || null, policyShared: (input) => !!input.policy },
     setTimeout: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; },
     clearTimeout: (t) => { if (t) t.on = false; },
   });
@@ -57,26 +57,28 @@ test('pool: the final worker loads the blueprints when it starts, the others do 
   o.workers.forEach((w, i) => assert.deepStrictEqual(w.inbox.map((m) => m.mode), i >= o.CORES ? ['warm'] : []));
 });
 
-test('pool: the friend policy\'s flops are shared out over the workers, and the final pass gets their parts', async () => {
+test('pool: the friend policy\'s cards to come are shared out over the workers against a clock, and the final pass gets their parts', async () => {
   const o = loadOffscreen(6);
   const out = o.send({ input: { board: [1, 2, 3], seed: 7, policy: true } });
   await settle();
   const sent = o.workers.slice(0, o.CORES).map((w) => w.inbox[w.inbox.length - 1]);
   assert.deepStrictEqual(sent.map((m) => Object.assign({}, m.input.policyShare)), sent.map((m, i) => ({ k: i, of: o.CORES })));
+  assert.ok(sent.every((m) => m.input.policyMs > 0 && m.input.policyMs <= 2000));
   o.workers.slice(0, o.CORES).forEach((w, i) => { const m = sent[i]; m.answered = true; w.onmessage({ data: { id: m.id, ok: true, partial: {}, policy: { k: i, of: o.CORES, out: [i] }, kernels: true } }); });
   await settle();
   const fin = o.workers[o.CORES].inbox.find((m) => m.mode === 'final');
   assert.deepStrictEqual(Array.from(fin.input.policyParts, (p) => p.k), sent.map((m, i) => i));
   assert.strictEqual(fin.input.policyShare, undefined);
+  assert.ok(fin.input.policyMs > 0 && fin.input.policyMs < sent[0].input.policyMs);
   o.answer(o.workers[o.CORES]);
   await settle();
   assert.ok(out.done && out.value.ok);
-  // Turns, rivers and spots the policy doesn't take: nothing to share.
-  for (const input of [{ board: [1, 2, 3, 4], policy: true }, { board: [1, 2, 3] }]) {
+  // Spots the engine says are not shared (PokerEngine.policyShared, tested in policy.test.js).
+  for (const input of [{ board: [1, 2, 3, 4] }, { board: [1, 2, 3] }]) {
     const q = loadOffscreen(6);
     q.send({ input: Object.assign({ seed: 7 }, input) });
     await settle();
-    assert.ok(q.workers.slice(0, q.CORES).every((w) => w.inbox[w.inbox.length - 1].input.policyShare === undefined));
+    assert.ok(q.workers.slice(0, q.CORES).every((w) => { const x = w.inbox[w.inbox.length - 1].input; return x.policyShare === undefined && x.policyMs === undefined; }));
   }
 });
 
@@ -199,11 +201,11 @@ test('pool: a hung worker is replaced after 30 s and the next decision gets advi
 // background.js in a sandbox: a fake engine that counts solves done in the service worker.
 function loadBackground(offscreenAnswer) {
   let created = 0, contexts = 0, here = 0;
-  const sent = [];
+  const sent = [], solved = [];
   let listener = null;
   const ctx = vm.createContext({
     importScripts: () => {},
-    PokerEngine: { analyzeSync: () => { here++; return {}; } },
+    PokerEngine: { analyzeSync: (input) => { here++; solved.push(input); return {}; }, policyShared: (input) => !!input.policy },
     slim: (r) => r,
     chrome: {
       offscreen: { createDocument: async () => { created++; } },
@@ -216,7 +218,7 @@ function loadBackground(offscreenAnswer) {
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../extension/background.js'), 'utf8'), ctx);
   const ask = (msg, tabId) => new Promise((res) => listener(Object.assign({ type: 'analyze', input: {} }, msg), { tab: { id: tabId } }, res));
-  return { ask, sent, counts: () => ({ created, here }) };
+  return { ask, sent, solved, counts: () => ({ created, here }) };
 }
 
 test('background: after the offscreen page crashes, the next decision makes a new one', async () => {
@@ -227,6 +229,14 @@ test('background: after the offscreen page crashes, the next decision makes a ne
   assert.ok(r2.ok && r2.workers === 4, 'back on the offscreen pool');
   assert.deepStrictEqual(b.counts(), { created: 2, here: 1 });
   assert.strictEqual(b.sent[1].tab, 7, 'the tab goes along so the pool knows which table asked');
+});
+
+test('background: solved here on one core, the friend policy gets a time limit where the workers would share its work', async () => {
+  const b = loadBackground(() => { throw new Error('Could not establish connection. Receiving end does not exist.'); });
+  await b.ask({ input: { policy: true, seed: 1 } }, 7); await b.ask({ input: { seed: 2 } }, 7);
+  assert.strictEqual(b.solved.length, 2);
+  assert.ok(b.solved[0].seed === 1 && b.solved[0].policyMs > 0 && b.solved[0].policyMs <= 5000);
+  assert.deepStrictEqual(Object.assign({}, b.solved[1]), { seed: 2 });
 });
 
 test('background: a decision replaced by a newer one is not solved again here', async () => {
