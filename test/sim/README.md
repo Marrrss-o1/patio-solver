@@ -99,6 +99,9 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
    - `--fork-skip NAMES` (22 Dec): B's solver is asked only where A's result says one of these modes' parts acted (`tada`,
      `mark`: result.tadaMode.used / markMode.used), for a switch that by its own tests answers bit for bit like A
      everywhere else. The same block to the digit, in a little over half the time (selftest.js).
+   - `--fork-skip post` with `--fork-share` (23 Dec): for a change that acts before the flop only. B is not asked after the
+     flop, and it asks A's tracker instead of watching the table itself (refused when an option changes a read). The same
+     blocks to the digit at 2, 3 and 4 players, in about 60% of the time (selftest.js).
    - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
      must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
      tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,

@@ -418,6 +418,33 @@ test('policy before the flop: with one friend left it can leave the usual advice
   assert.ok(n.lone >= 2 && n.one >= 2 && n.more >= 2, JSON.stringify(n));
 });
 
+test('policy before the flop: bigger first raises (FRIEND_POLICY.big, off) where nobody raised, on top of the usual pick or the policy\'s', () => {
+  const B = { f: [2.2, 3, 4], to: 12, over: 0.5 }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), bet = (o) => o.kind === 'bet' || o.kind === 'raise'; assert.strictEqual(E.FRIEND_POLICY.big, null);
+  const n = { none: 0, sizes: 0, grown: 0, same: 0, weak: 0, both: 0, onBoth: 0 }, first = [2, 3, 4, 5].flatMap((k) => at(0, k, (x) => !up(x)).slice(0, 9)), strong = [[50, 49], [47, 46], [51, 47], [44, 40]];
+  const spots = first.concat(first.slice(0, 12).map((x, i) => Object.assign({}, x, { hero: strong[i % 4] })), at(0, 1).slice(0, 6), at(0, 2, up).slice(0, 6), at(3, 2).slice(0, 2)), cfg = (o) => E.policyOf({ policy: Object.assign({ big: B, lone: false, w0: 0 }, PF, o) });
+  for (const x of spots) {
+    // The sizes: past the menu's, up to `to`, in the usual steps.
+    const menu = menuOf(x), got = E.policyBig(x, cfg(), menu), k = x.opponents.length, bb = x.bigBlind, ups = menu.filter(bet), step = Math.max(1, Math.round(bb / 2));
+    assert.deepStrictEqual(E.policyBig(x, cfg({ big: null }), menu), []); assert.deepStrictEqual(E.policyBig(x, cfg({ preflop: false }), menu), []);
+    if (k < 2 || up(x) || x.toCall > bb || !ups.length) { assert.deepStrictEqual(got, []); n.none++; } else {
+      n.sizes += got.length ? 1 : 0; got.forEach((o, j) => { assert.ok(o.kind === ups[0].kind && o.amount > Math.max(...ups.map((a) => a.amount)) && (x.heroBet || 0) + o.amount <= 12 * bb + 1e-9 && o.amount < 0.9 * x.stack && (!j || o.amount > got[j - 1].amount), JSON.stringify(o)); if (bb >= 1) close(o.amount / step, Math.round(o.amount / step), 1e-9, 'steps of half a big blind'); });
+    }
+    if (x.board.length) continue;
+    // The pick: today's unless it raises with a fair share and a bigger one is worth `over` big blinds more by the policy.
+    const go = (o) => E.analyzeSync(Object.assign({}, x, small, { preflopIterations: 60, mix: false, policy: Object.assign({ lone: false, w0: 0 }, PF, o) })), usual = E.analyzeSync(Object.assign({}, x, small, { preflopIterations: 60, mix: false, policy: true })).best;
+    const off = go({}), on = go({ big: B }), lot = go({ big: Object.assign({}, B, { over: 1e6 }) }), pick = (r) => [r.best.kind, r.best.amount]; assert.deepStrictEqual(pick(off), [usual.kind, usual.amount], 'w0 0: the usual pick'); assert.deepStrictEqual(pick(lot), pick(off)); assert.ok(!off.policy.big && !lot.policy.big);
+    if (!on.policy.used) { assert.ok(k < 2); continue; }
+    const eq = Math.min(on.equity.share, on.policy.main.eq), g = on.policy.big, ev = (r, o) => r.policy.acts.find((a) => a[0] === o.kind && Math.abs(a[1] - o.amount) < 2e-3)[2];
+    if (g || n.both < 4) { const p = go({ w0: 0.7 }), q = go({ w0: 0.7, big: B }); n.both++; if (q.policy.big) { n.onBoth++; assert.ok(bet(p.best) && q.best.amount > p.best.amount); assert.deepStrictEqual([q.policy.big.kind, q.policy.big.amount], pick(p)); } else assert.deepStrictEqual(pick(q), pick(p)); }
+    if (!g) { assert.deepStrictEqual(pick(on), pick(off)); if (bet(usual) && eq < 1 / (k + 1)) n.weak++; else n.same++; continue; }
+    n.grown++; assert.ok(bet(usual) && !(eq < 1 / (k + 1)) && k >= 2 && !up(x), 'only a raise with a fair share grows'); assert.deepStrictEqual([g.kind, g.amount], pick(off)); assert.strictEqual(on.best.kind, usual.kind); assert.ok(on.best.amount > 1.03 * usual.amount && (x.heroBet || 0) + on.best.amount <= 12 * bb + 1e-9);
+    const more = ev(on, on.best) - ev(on, usual); close(more, g.by, 3e-3); assert.ok(more >= 0.5 * bb - 3e-3); close(on.best.ev, off.best.ev + more, 5e-3, 'the shown EV'); assert.ok(on.ranked[0] === on.best || on.ranked[0].amount === on.best.amount);
+    assert.ok(E.policyBig(x, cfg(), menu).every((o) => ev(on, on.best) >= ev(on, o) - 2e-3), 'the best of them');
+    const t = new T({ players: {} }); t.hand = { board: [], finished: false }; t.noteAdvice('Raise', 1, on, (sc) => sc.kind); close(t.hand.advice[0].policy.big[1], usual.amount, 0.01, 'the hand log');
+  }
+  assert.ok(n.none >= 10 && n.sizes >= 15 && n.grown >= 5 && n.same >= 5 && n.weak >= 1 && n.onBoth >= 1, JSON.stringify(n)); if (process.env.SHOW) console.log(JSON.stringify(n));
+});
+
 test('policy before the flop: a friend with chips in hardly folds to a few chips more', () => {
   let n = 0, before = 0;
   for (const x of at(0, 1, (y) => y.toCall > 4 * y.bigBlind && y.opponents[0].stack > 0.2 * y.pot && y.stack > y.toCall + 0.2 * y.pot).slice(0, 12)) {
