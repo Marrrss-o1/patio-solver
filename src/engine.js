@@ -10520,9 +10520,10 @@
   // applied: his bet rate after hero's check, and his fold to hero's lead (true: both of them, false: neither). The policy
   // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's failed their simulator runs.
   // `preflop` (off): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
-  // `margin0` how many big blinds more its pick has to be worth than the usual one, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
+  // `margin0` how many big blinds more its pick has to be worth than the usual one, `lone` false: with one opponent left and
+  // nobody raised the usual advice stands, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
   // with less, and none bigger), pf: fields that replace FP_PF's.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, fair: 1, pf: null };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, fair: 1, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10573,6 +10574,7 @@
     const t0 = Date.now(), n = (input.board || []).length, k = (input.opponents || []).length, bb = input.bigBlind > 0 ? +input.bigBlind : 1, A = aux || {};
     if (!policyStreet(cfg, n)) return { why: 'street' };
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
+    if (!n && k === 1 && cfg.lone === false && !(input.history || []).some((e) => fpAggr(e.act))) return { why: 'lone' };
     const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;

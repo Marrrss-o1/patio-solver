@@ -197,6 +197,14 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
   ok(few.fork.skipped > 0 && !all.fork.skipped && all.fork.forked > 0, 'nothing skipped, or nothing forked');
   ok(JSON.stringify(all.deals) === JSON.stringify(few.deals), '--fork-skip changed the block');
+  // --fork-share and --fork-skip post: a change before the flop only, both arms on one tracker and B not asked after the flop.
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
+  const pk = Object.assign({}, base, { hands: '4', block: '4', players: '3', bots: 'friends', warm: '40', seed: '8', 'fork-rollouts': '2', 'fork-hands': true, 'b-opts': '{"policy":{"preflop":true,"w0":1}}' });
+  const two = playBlock(buildConfig(pk), 0), one = playBlock(buildConfig(Object.assign({ 'fork-skip': 'post', 'fork-share': true }, pk)), 0); let refused = false;
+  if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  ok(one.fork.skipped > 0 && two.fork.forked > 0 && JSON.stringify(two.deals) === JSON.stringify(one.deals), '--fork-share or --fork-skip post changed the block');
+  try { playBlock(buildConfig(Object.assign({}, pk, { 'fork-share': true, 'b-opts': '{"raiseMix":false}' })), 0); } catch (e) { refused = /do not read the table alike/.test(e.message); }
+  ok(refused, '--fork-share took two arms with different reads');
   console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out (${oh.fork.rolled} with other hands), ${all.fork.forked} of ${all.fork.hands} forked on Mark's part, ${few.fork.skipped} decisions skipped`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in

@@ -406,6 +406,16 @@ test('policy before the flop: off by default, and the pick and its guard before 
   assert.strictEqual(far({ kind: 'raise', amount: 8 }, 0.6, 5).amount, 12);
 });
 
+test('policy before the flop: with one friend left and nobody raised it can leave the usual advice alone', () => {
+  const cfg = { policy: Object.assign({ lone: false }, PF) }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), n = { lone: 0, one: 0, more: 0 };
+  for (const x of at(0, 1).concat(at(0, 2).slice(0, 4))) {
+    const inp = Object.assign({}, x, small, { preflopIterations: 60, mix: false }), r = E.analyzeSync(Object.assign({}, inp, cfg)), lone = x.opponents.length === 1 && !up(x); n[lone ? 'lone' : x.opponents.length === 1 ? 'one' : 'more']++;
+    assert.strictEqual(r.policy.used, !lone); if (!lone) continue;
+    assert.strictEqual(r.policy.why, 'lone'); const off = E.analyzeSync(Object.assign({}, inp, { policy: true })); assert.deepStrictEqual([r.best.kind, r.best.amount, r.best.ev], [off.best.kind, off.best.amount, off.best.ev]);
+  }
+  assert.ok(n.lone >= 2 && n.one >= 2 && n.more >= 2, JSON.stringify(n));
+});
+
 test('policy before the flop: what a flop brings, by hand', () => {
   const T0 = Object.assign({}, F.preDefaults, { flop: null }), hc = (n) => E._pf.classIndex(n), q = { s: 0.5, spr: 8, n: 1, after: 1, last: 0, raises: 0, hc: hc('K7o'), pot: 6 };
   close(F.flopEdge(T0, q), T0.edge[0], 1e-12); close(F.flopEdge(T0, Object.assign({}, q, { n: 3, spr: 2 })), T0.edge[1] / 2, 1e-12); close(F.flopEdge(T0, Object.assign({}, q, { spr: 0 })), 0, 1e-12);
