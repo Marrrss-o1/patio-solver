@@ -19,7 +19,7 @@ node test/sim/run.js --hands 400 --players 3 --bots friends --budget live --stac
      && node test/sim/oracle.js test/out/                                     # the option map: where a fixed alternative beat the pick
 node test/sim/tune.js --arms '{"base":{},"r0":{"patch":{"robust":0}}}' --set f4 --players 4 --bots friends  # tuning sweep
 node test/sim/validate.js <hand-log.json> ... --names <private file> --sizes  # do the bots play like the logs?
-node test/sim/selftest.js                                                      # checks the simulator itself (~40 s)
+node test/sim/selftest.js                                                      # checks the simulator itself (about 8 minutes)
 node test/sim/profile.js <hand-log.json> ...                                   # a player's numbers from an export
 node test/sim/calibrate.js <hand-log.json> ... --names <private file>         # refits profiles.json from logs
 node test/sim/range-test.js <hand-log.json> ...                              # do they fold by absolute or range-relative strength?

@@ -199,7 +199,7 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(JSON.stringify(all.deals) === JSON.stringify(few.deals), '--fork-skip changed the block');
   // --fork-share and --fork-skip post: a change before the flop only, both arms on one tracker and B not asked after the flop.
   process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
-  const pk = Object.assign({}, base, { hands: '4', block: '4', players: '3', bots: 'friends', warm: '40', seed: '8', 'fork-rollouts': '2', 'fork-hands': true, 'b-opts': '{"policy":{"preflop":true,"w0":1}}' });
+  const pk = Object.assign({}, base, { hands: '4', block: '4', players: '3', bots: 'friends', warm: '40', seed: '8', 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{"policy":{"preflop":false}}', 'b-opts': '{"policy":{"preflop":true,"w0":1,"lone":true,"many":true,"limp":null}}' });
   const two = playBlock(buildConfig(pk), 0), one = playBlock(buildConfig(Object.assign({ 'fork-skip': 'post', 'fork-share': true }, pk)), 0); let refused = false;
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
   ok(one.fork.skipped > 0 && two.fork.forked > 0 && JSON.stringify(two.deals) === JSON.stringify(one.deals), '--fork-share or --fork-skip post changed the block');
