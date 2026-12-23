@@ -418,6 +418,19 @@ test('policy before the flop: with one friend left it can leave the usual advice
   assert.ok(n.lone >= 2 && n.one >= 2 && n.more >= 2, JSON.stringify(n));
 });
 
+test('policy before the flop: with several friends left it can play only where a call costs more than so many big blinds', () => {
+  const n = { one: 0, cheap: 0, raised: 0 }, pick = (r) => [r.best.kind, r.best.amount, r.best.ev];
+  for (const x of at(0, 1).slice(0, 4).concat(at(0, 2).slice(0, 8), at(0, 3).slice(0, 6), at(0, 4).slice(0, 4))) {
+    const k = x.opponents.length, plays = k > 1 && x.toCall / x.bigBlind > 1.01; n[k < 2 ? 'one' : plays ? 'raised' : 'cheap']++;
+    const go = (policy) => E.analyzeSync(Object.assign({}, x, small, { preflopIterations: 60, mix: false, policy })), r = go(Object.assign({ lone: false, many: 1.01 }, PF));
+    assert.strictEqual(r.policy.used, plays);
+    if (plays) { const all = go(PF); assert.deepStrictEqual([pick(r), r.policy.acts], [pick(all), all.policy.acts]); }
+    else { const off = go(true); assert.strictEqual(r.policy.why, k < 2 ? 'lone' : 'many'); assert.deepStrictEqual([pick(r), r.ranked.map((o) => [o.kind, o.amount, o.ev])], [pick(off), off.ranked.map((o) => [o.kind, o.amount, o.ev])]); }
+    if (k > 1) assert.strictEqual(go(Object.assign({ many: false }, PF)).policy.why, 'many');
+  }
+  assert.ok(n.one >= 2 && n.cheap >= 3 && n.raised >= 3, JSON.stringify(n));
+});
+
 test('policy before the flop: bigger first raises (FRIEND_POLICY.big, off) where nobody raised, on top of the usual pick or the policy\'s', () => {
   const B = { f: [2.2, 3, 4], to: 12, over: 0.5 }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), bet = (o) => o.kind === 'bet' || o.kind === 'raise'; assert.strictEqual(E.FRIEND_POLICY.big, null);
   const n = { none: 0, sizes: 0, grown: 0, same: 0, weak: 0, both: 0, onBoth: 0 }, first = [2, 3, 4, 5].flatMap((k) => at(0, k, (x) => !up(x)).slice(0, 9)), strong = [[50, 49], [47, 46], [51, 47], [44, 40]];

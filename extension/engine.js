@@ -8876,7 +8876,7 @@
       const bins = street ? fpBins(board, strengths[street]) : null, bare = (w) => { let a = 0, z = 0; for (let k = 0; k < NUM_COMBOS; k++) if (w[k] > 0 && bins[k] !== 65535) { z += w[k]; if (!(bins[k] & 1)) a += w[k]; } return z > 0 ? a / z : null; };
       const call = acts.find((a) => a.kind === 'call' || a.kind === 'check'), need = toCall > 0 && street < 5 && call && call.ev < 0 && q.eq > 0 ? toCall / q.eq - potWin - toCall : 0;
       return Object.assign(out, {
-        equity: { share: q.eq, win: q.eq, tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
+        equity: { share: clamp(q.eq, 0, 1), win: clamp(q.eq, 0, 1), tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
         solver: { kind: 'policy', field: opps.length > 1 ? opps.length : 0, ms: q.ms, nodes: q.nodes },
         // Their likely hands, and how often a bettor has no pair of his own or better, from the policy's ranges.
         opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: opps[i].pending && !street ? o.grid : rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs, bluffChance: o.bluffChance == null || !bins ? null : bare(g.w) }); }),
@@ -10538,7 +10538,8 @@
   // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's failed their simulator runs.
   // `preflop` (off): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
   // `margin0` how many big blinds more its pick has to be worth than the usual one, `lone` with one opponent left: true the
-  // policy plays, 'raised' only where somebody raised, false the usual advice stands, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
+  // policy plays, 'raised' only where somebody raised, false the usual advice stands, `many` with two or more left: true the
+  // policy plays, a number only where a call costs more than that many big blinds, false never, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
   // with less, and none bigger), pf: fields that replace FP_PF's. w0 0 keeps the usual pick (what is left is `big`).
   // `big` (off): { f, to, over }: where nobody has raised, two or more friends are left and the pick is a bet or raise with
   // a fair share of the pot, raises of f x the pot, beyond the usual menu's 1.6, up to a raise-to of `to` big blinds: the
@@ -10546,7 +10547,7 @@
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
   // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, fair: 1, big: null, pf: null };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, many: true, fair: 1, big: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10617,6 +10618,7 @@
     if (!policyStreet(cfg, n)) return { why: 'street' };
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
     if (!n && k === 1 && cfg.lone !== true && !A.alone && !(cfg.lone === 'raised' && (input.history || []).some((e) => fpAggr(e.act)))) return { why: 'lone' };
+    if (!n && k > 1 && cfg.many !== true && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
     const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
