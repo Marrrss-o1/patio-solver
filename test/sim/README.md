@@ -696,6 +696,13 @@ bots, seed and block size), so a third arm can be added later without replaying 
     (0.41 / 0.27 / 0.53), fold 0.34 / 0.33 / 0.43 (0.31 / 0.29 / 0.35); 3-handed raise 0.41 / 0.29, fold 0.30 / 0.23;
     heads-up f1 raise 0.42 (0.41), fold 0.22 (0.31). The plain v19r bots measure 0.00.
   - `--fork-check` with `--session` proves the copies (3-handed, 120 deals: 336 of 336, bad 0).
+* Limpers' re-raises (23 Dec, `--bot-params '{"limpRR":[0.21,0.25]}'`; off by default and then bit-identical): after limping, the v19r
+  bots re-raised hero's raise 0.10 of the time and each other's 0.066, the friends 0.020 and 0.034 (4-handed, all logs to 15 Dec).
+  `limpRR` multiplies the re-raise share of a bot that limped and faces the first raise [hero's, another bot's]; the rest calls. With
+  it 0.023 and 0.024. Table check 4-handed: rows off 29 of 373 without, 33 of 352 with it; the two limp rows go from z 2.9 / 1.9 to
+  1.9 / -0.6 and nothing else breaks. Use it for any change to preflop play. Still off there: the bots call hero's opens of 2.5bb or
+  less too often (fold 0.108 against 0.271) and fold less than the friends to his 3.5-5bb opens (0.565 against 0.679), and limpers
+  fold 0.36 to his raises where the friends fold 0.28.
 * Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
   2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
   into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },

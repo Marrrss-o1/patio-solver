@@ -341,7 +341,10 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       needed not below -1 SE). Guard, f5 without the habit tagged as Tada at 3 and 4 players (not below -1 SE): the first -1.55 ± 1.51
       (-1.03 SE, 672 deals, one hand most of it) missed; a second, last one with its rule written first, twice the deals on fresh
       seeds and both parts needed: alone +0.53 ± 0.70, with the first -0.16 ± 0.69 (2,016 deals). 0 solver errors.
-    - Mark's half has its own runs in the same folder. Files: sims/2026-12-22-tadamodes/ (RULE.md, CHUNKS.md, POOL.txt, POOL2.txt).
+    - Mark's half failed its runs (23 Dec, f1 tagged as Mark; needed above +2 SE with the same reads and the classic run not below -1): same
+      reads -1.7 ± 1.1 bb/100 (heads-up -0.2 ± 1.1, 1,280 deals; 3-handed -2.6 ± 1.6, 640), classic -11.1 ± 7.9 (960). Off for good: the
+      policy with his own offsets already bets him close to how he plays (0.331 against 0.271 done, n 85).
+      Files: sims/2026-12-22-tadamodes/ (RULE.md, CHUNKS.md, POOL.txt, POOL2.txt, POOL-MARK.txt).
   - Before the flop the policy is a switch in work (`preflop`, off; `policyPre`, `FP_PF`): the same friend model answers hero's raises
     by hand class and size, a flop's worth is hero's raw share plus an edge, and no raise with less than a fair share of the pot
     (1 over the players in it) that the usual advice doesn't make. Its flop edge is still today's (`fpFlopEdge`, a placeholder), so
