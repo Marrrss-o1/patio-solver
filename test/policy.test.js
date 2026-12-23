@@ -272,6 +272,127 @@ test('policy: legal advice with EVs inside what can be won or lost on random han
   assert.ok(used >= 40 && guarded >= 1, `${used} used, ${guarded} guarded`);
 });
 
+// ---- Before the flop (FRIEND_POLICY.preflop, off) ----
+const PF = { preflop: true };
+// The walk before the flop written plainly: the same deals, every line followed to its end, the friends' answers worked
+// out one class at a time, hero's later decision the best of his options over all the deals.
+function plainPre(x, opts, more) {
+  const cfg = E.policyOf({ policy: Object.assign({}, PF, more) }), T = Object.assign({}, F.preDefaults, cfg.pf || {}), m = F.model(F.params), R = F.ranges(m, x, { own: true }), h = R.hero, P = R.P, EPS = 1e-6;
+  for (let i = 0; i < P; i++) if (i !== h && !R.S.out[i] && !R.opps.some((o) => o.i === i)) R.S.out[i] = 1;
+  const D = F.deals(R.opps, x.hero, T, x.seed || 1), of = (i) => R.opps.findIndex((o) => o.i === i), bb = x.bigBlind, copy = (S) => JSON.parse(JSON.stringify(S));
+  const put = (S, i, kind, amt) => { const d = copy(S); F.act(d, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return d; };
+  const inn = (S) => S.out.map((o, i) => (o ? -1 : i)).filter((i) => i >= 0), owes = (S, i) => Math.max(0, S.cur - S.stg[i]);
+  const room = (S, i) => Math.max(0, Math.min(S.beh[i], Math.max(...inn(S).filter((j) => j !== i).map((j) => S.beh[j] + S.stg[j])) - S.stg[i]));
+  const next = (S, from) => { const can = inn(S).filter((j) => !S.ai[j]).length; for (let k = 1; k <= P; k++) { const j = (from + k) % P; if (S.out[j] || S.ai[j]) continue; if (S.stg[j] < S.cur - 1e-9 || (!S.act[j] && can > 1)) return j; } return -1; };
+  const share = (S, k) => { const q = inn(S).filter((i) => i !== h); return D.share(q.reduce((a, i) => a | (1 << of(i)), 0))[k]; };
+  // Hero's pots, one layer of chips at a time.
+  const end = (S, w) => {
+    const lv = [...new Set(inn(S).map((i) => S.tot[i]))].sort((a, b) => a - b), tot = w.reduce((a, b) => a + b, 0); let v = 0, prev = 0, seen = 0;
+    lv.forEach((c, n) => {
+      let amt = S.tot.reduce((a, t) => a + Math.min(t, c) - Math.min(t, prev), 0); prev = c; seen += amt; if (n === lv.length - 1) amt += S.pot - seen;
+      if (S.tot[h] < c - EPS) return;
+      const q = inn(S).filter((i) => i !== h && S.tot[i] >= c - EPS); if (!q.length) { v += amt * tot; return; }
+      const s = D.share(q.reduce((a, i) => a | (1 << of(i)), 0)); for (let k = 0; k < w.length; k++) v += w[k] * amt * s[k];
+    });
+    const act = inn(S).filter((i) => i !== h && !S.ai[i]); if (S.ai[h] || !act.length) return v;
+    const spr = Math.min(S.beh[h], Math.max(...act.map((i) => S.beh[i]))) / S.pot; if (!(spr > 0)) return v;
+    const last = S.pfr < 0 ? 0 : S.pfr === h ? 1 : S.out[S.pfr] ? 3 : 2, c = [...x.hero].sort((a, b) => b - a), nm = '23456789TJQKA'[c[0] >> 2] + '23456789TJQKA'[c[1] >> 2] + ((c[0] >> 2) === (c[1] >> 2) ? '' : (c[0] & 3) === (c[1] & 3) ? 's' : 'o');
+    return v + S.pot * tot * F.flopEdge(T, { s: v / tot / S.pot, spr, n: inn(S).length - 1, after: act.filter((i) => i > h).length, last, raises: S.pre.raises, hc: E._pf.classIndex(nm), pot: S.pot / bb });
+  };
+  const go = (S, from, w) => {
+    const tot = w.reduce((a, b) => a + b, 0); if (S.out[h] || !(tot > 0)) return 0; if (inn(S).length === 1) return S.pot * tot;
+    const j = next(S, from); if (j < 0) return end(S, w);
+    const fc = owes(S, j), rm = room(S, j);
+    if (j === h) {
+      const c = Math.min(fc, S.beh[h]), vs = [go(put(S, h, fc > 0 ? 'call' : 'check', c), h, w) - c * tot]; if (fc > 0) vs.push(0);
+      const eq = w.reduce((a, q, k) => a + q * share(S, k), 0) / tot;
+      if (rm > fc + EPS && S.pre.raises < T.cap && (!(cfg.fair > 0) || eq >= cfg.fair / inn(S).length)) {
+        let a = Math.max(2 * fc, fc + T.raise * (S.pot + fc)); if (a >= T.heroJam * rm) a = rm;
+        for (const z of new Set([a, rm])) vs.push(go(put(S, h, 'raise', z), h, w) - z * tot);
+      }
+      return Math.max(...vs);
+    }
+    const f = of(j), c = F.facePre(S, j, R.opps[f].rd), cls = D.cls[f], one = (n) => F.pre(m, n, c), rs = S.pre.raises, can = c.canr && rm > fc + EPS && rs < T.cap;
+    const pc = c.fc > 0 ? one('pcont') : null, pr = can ? one('praise') : null, big = pr && one(rs ? 'bigQ' : 'bigO'), huge = pr && one(rs ? 'hugeQ' : 'hugeO');
+    const line = (kind, amt, g) => { const v = w.map((q, k) => q * g(cls[k])); return go(put(S, j, kind, amt), j, v); };
+    let v = pc ? line('fold', 0, (k) => 1 - pc[k]) : 0; const stay = (k) => (pc ? pc[k] : 1);
+    v += line(fc > 0 ? 'call' : 'check', Math.min(fc, S.beh[j]), (k) => stay(k) * (pr ? 1 - pr[k] : 1));
+    if (pr) {
+      const amt = (to) => { const a = Math.max(to - S.stg[j], fc + Math.min(bb, rm - fc)); return a >= T.jam * rm ? rm : a; }, jam = rs ? T.reJam : T.openJam;
+      const to = rs ? [(rs > 1 ? T.re2 : T.re[0]) * S.cur, T.re[1] * S.cur, T.re[2] * S.cur] : T.open.map((q) => q * bb);
+      v += line('raise', amt(to[0]), (k) => stay(k) * pr[k] * (1 - big[k])) + line('raise', amt(to[1]), (k) => stay(k) * pr[k] * big[k] * (1 - huge[k]));
+      v += line('raise', amt(to[2]), (k) => stay(k) * pr[k] * big[k] * huge[k] * (1 - jam)) + line('raise', rm, (k) => stay(k) * pr[k] * big[k] * huge[k] * jam);
+    }
+    return v;
+  };
+  return opts.map((o) => { const kind = o.kind === 'bet' ? 'raise' : o.kind, a = kind === 'check' ? 0 : Math.min(o.amount, S0max(R, h, room)); return kind === 'fold' ? 0 : go(put(R.S, h, kind, a), h, Array.from(D.w)) - a; });
+}
+const S0max = (R, h, room) => Math.max(room(R.S, h), Math.min(R.S.beh[h], Math.max(0, R.S.cur - R.S.stg[h])));
+
+test('policy before the flop: off by default, and the pick and its guard before the flop', () => {
+  const x = at(0, 1)[0]; assert.strictEqual(E.FRIEND_POLICY.preflop, false);
+  assert.ok(!E.policyRuns(x) && E.policyRuns(Object.assign({}, x, { policy: PF })) && E.policyRuns(Object.assign({}, at(0, 4)[0], { policy: PF })));
+  const cfg = E.policyOf({ policy: PF }), A = (l) => l.map(([kind, amount, ev]) => ({ kind, amount, ev }));
+  assert.strictEqual(E.policyWeight(cfg, 1, 0), cfg.w0); assert.strictEqual(E.policyWeight(cfg, 5, 0), cfg.w0); assert.strictEqual(E.policyWeight(cfg, 1, 5), 0.7);
+  // A raise with less than hero's fair share of the pot only where the usual advice raises, and no bigger.
+  const f = A([['fold', 0, 0], ['call', 2, 1], ['raise', 8, 3], ['raise', 12, 5]]), pick = (main, eq, k) => E.policyPick(f, main, eq, 0, cfg, 2, k);
+  assert.strictEqual(pick({ kind: 'call', amount: 2 }, 0.49, 1).best.kind, 'call'); assert.strictEqual(pick({ kind: 'call', amount: 2 }, 0.51, 1).best.amount, 12);
+  assert.strictEqual(pick({ kind: 'raise', amount: 8 }, 0.3, 1).best.amount, 8); assert.strictEqual(pick({ kind: 'fold', amount: 0 }, 0.26, 3).best.amount, 12); assert.strictEqual(pick({ kind: 'fold', amount: 0 }, 0.24, 3).best.kind, 'call');
+});
+
+test('policy before the flop: the fast walk against the plain one', () => {
+  const spots = at(0, 1).slice(0, 14).concat(at(0, 2).slice(0, 4), at(0, 3).slice(0, 2)), pf = { eps: 0, deals: 60, boards: 3, cap: 3 }; let n = 0, facing = 0;
+  for (const x of spots) {
+    const more = { pf: Object.assign({}, pf, x.opponents.length > 1 ? { cap: 2 } : {}) }, opts = menuOf(x).filter((o) => o.kind !== 'raise' || o.amount < x.stack), r = run(x, Object.assign({}, PF, more), opts); if (r.why) continue;
+    const p = plainPre(x, opts, more); n++; if (x.toCall > 0) facing++;
+    r.acts.forEach((a) => { const j = opts.findIndex((o) => o.kind === a.kind && o.amount === a.amount); close(a.ev, p[j], 1e-6 * (x.pot + x.stack), `${x.opponents.length} friends, ${a.kind} ${a.amount}`); });
+  }
+  assert.ok(n >= 16 && facing >= 4, `only ${n} spots, ${facing} facing a bet`);
+});
+
+test('policy before the flop: calling an all-in is the pot by equity, and the deals follow the ranges', () => {
+  let n = 0;
+  for (const x of at(0, 1, (y) => y.toCall >= y.stack - 1e-9 || y.opponents[0].stack <= 1e-9)) {
+    const r = run(x, PF, [{ kind: 'fold', amount: 0 }, { kind: 'call', amount: Math.min(x.toCall, x.stack) }]); if (r.why || !(x.toCall > 0)) continue; n++;
+    const o = F.ranges(F.model(F.params), x, { own: true }).opps[0]; let z = 0, v = 0; const rng = rng32(7);
+    for (let k = 0; k < 60000; k++) {   // hands by weight, boards at random
+      const a = Math.floor(rng() * 52), b = Math.floor(rng() * 52); if (a === b || x.hero.includes(a) || x.hero.includes(b)) continue;
+      const w = o.w[E.comboIndex(Math.min(a, b), Math.max(a, b))]; if (!(w > 0)) continue;
+      const used = new Set([a, b, ...x.hero]), B = []; while (B.length < 5) { const c = Math.floor(rng() * 52); if (!used.has(c)) { used.add(c); B.push(c); } }
+      const s = E.evaluate([...B, ...x.hero], 7), t = E.evaluate([...B, a, b], 7); z += w; v += w * (s > t ? 1 : s === t ? 0.5 : 0);
+    }
+    const c = Math.min(x.toCall, x.stack), S = F.ranges(F.model(F.params), x, { own: true }).S; close(r.eq, v / z, 0.02, 'equity');
+    let pot = 0; for (const t of S.tot) pot += Math.min(t, S.tot[S.stg.length ? x.seats.indexOf(x.heroName) : 0] + c); close(r.acts[1].ev, r.eq * (pot + c) - c, 1e-6 * (x.pot + x.stack), 'the call');
+  }
+  assert.ok(n >= 3, `only ${n} all-ins`);
+  // Several friends: each one's cards come as his range has them, and hero's share is the one a plain deal gives.
+  const x = at(0, 3)[0], R = F.ranges(F.model(F.params), x, { own: true }), D = F.deals(R.opps, x.hero, F.preDefaults, 3); close(D.w.reduce((a, b) => a + b, 0), 1, 1e-9);
+  const rng = rng32(11), deck = (used) => { let c; do c = Math.floor(rng() * 52); while (used.has(c)); used.add(c); return c; }; let z = 0, v = 0;
+  for (let k = 0; k < 40000; k++) {
+    const used = new Set(x.hero), hands = R.opps.map(() => [deck(used), deck(used)]), w = hands.reduce((p, q, j) => p * R.opps[j].w[E.comboIndex(Math.min(...q), Math.max(...q))], 1); if (!(w > 0)) continue;
+    const B = [1, 2, 3, 4, 5].map(() => deck(used)), s = E.evaluate([...B, ...x.hero], 7), t = hands.map((q) => E.evaluate([...B, ...q], 7)); z += w; if (t.every((q) => q <= s)) v += w / (1 + t.filter((q) => q === s).length);
+  }
+  let sh = 0; const s = D.share(7); for (let k = 0; k < D.M; k++) sh += D.w[k] * s[k]; close(sh, v / z, 0.02, 'three friends');
+});
+
+test('policy before the flop: legal advice with EVs inside what can be won or lost, and no new raise with less than a fair share', () => {
+  const cnt = {}; let used = 0, guarded = 0, moved = 0;
+  for (const x of ALL) {
+    const k = x.opponents.length; if (x.board.length) continue; cnt[k] = (cnt[k] || 0) + 1; if (cnt[k] > 16) continue;
+    const inp = Object.assign({}, x, small, { preflopIterations: 120, policy: PF }), r = E.analyzeSync(inp), bad = adviceProblems(inp, r);
+    assert.deepStrictEqual(bad, [], `${k} friends, pot ${x.pot} call ${x.toCall} stack ${x.stack}: ${bad.join('; ')}`);
+    if (!r.policy.used) { assert.ok(k > E.FRIEND_POLICY.opps[0], r.policy.why); continue; }
+    used++; const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > x.toCall + 1e-9), m = r.policy.main, eq = Math.min(r.equity.share, m.eq);
+    assert.strictEqual(r.policy.w, E.FRIEND_POLICY.w0); if (r.policy.guard) guarded++; if (r.best.kind !== m.kind || Math.abs(r.best.amount - m.amount) > 0.01) moved++;
+    if (eq < 1 / (k + 1) && up(r.best)) assert.ok(up(m) && r.best.amount <= m.amount + 1e-6, `${k} friends: a new weak raise, equity ${eq}`);
+    for (const a of r.policy.acts) assert.ok(a[0] === 'fold' ? a[2] === 0 : isFinite(a[2]) && a[2] >= -x.stack - 1e-6 && a[2] <= x.pot + x.stack * k, JSON.stringify(a));
+    const chk = r.policy.acts.find((a) => a[0] === 'check'); if (chk) assert.ok(chk[2] >= -1e-6, 'a check can be followed by a fold');
+    // Off, the usual advice: its pick is the one the policy's result names as main's.
+    const off = E.analyzeSync(Object.assign({}, inp, { policy: true })); assert.ok(off.best.kind === m.kind && Math.abs(off.best.amount - m.amount) < 0.01, 'the usual pick');
+  }
+  assert.ok(used >= 40 && guarded >= 1 && moved >= 3, `${used} used, ${guarded} guarded, ${moved} moved`);
+});
+
 // ---- The tracker's lists ----
 const rec = (t) => E.makePolicyRecorder(() => 'typical', () => t.poolTally());
 // A session of random hands, each on its own clock (a minute apart), as the panel keeps them.

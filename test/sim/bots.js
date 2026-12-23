@@ -439,6 +439,10 @@ const HOME_DEFAULT = {
   // (the open / small-blind raise cut, the re-raise share) x e^r in odds; folding (1 - the play cut first in, 1 - the
   // continuing share facing a raise, after every shift) x e^f. Null: as before.
   pfU: null,
+  // limpRR [facing hero, facing others] (23 Dec; null: off, bit-identical): a limper's re-raises of the first raise x this.
+  // All logs to 15 Dec: friends who limped re-raised hero's first raise 0.020 of the time (n 833) and each other's 0.034
+  // (647); the v19r bots 0.06 to 0.11, which punishes hero's raises over limpers where the friends don't.
+  limpRR: null,
   // v17r (10 Dec): pfRaiseW: how soft the line between raising and limping (or calling) is, in shares of all hands (the
   // usual edge is 0.04). Unraised the bot raises with probability sigmoid((c - pct) / pfRaiseW), capped by its playing
   // share, and facing one raise re-raises with sigmoid((c' - pct) / (0.7 pfRaiseW)), capped by its continuing share, with
@@ -646,13 +650,14 @@ function homeBot(params) {
         const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
         const hrr = !vsHero ? orr : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;
         const rr3 = P.pf3b && P.pf3b.rr && v.raises === 2 ? P.pf3b.rr[v.seq.pre.some((k) => k === 'raise' || k === '3bet') ? 0 : 1] : 1;
-        let tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr * rr3, 0.003, cont);
+        const lrr = P.limpRR && v.raises === 1 && v.limped ? P.limpRR[vsHero ? 0 : 1] : 1;
+        let tb = clamp(P.threeBet * Math.pow(P.rrDecay, v.raises - 1) * hrr * rr3 * lrr, lrr < 1 ? 0 : 0.003, cont);
         if (P.pfU) tb = clamp(oddsS(tb, Math.exp(P.pfU.r)), 0.003, cont);
         // v10 jams (jam > 0): facing one raise, all-in with a share J of the spots, from the hands between their re-raise
         // range and jamTop x VPIP; the usual re-raises shrink by J, so they re-raise about as often in all (logs: 8 of 649
         // first raises faced were jammed, mostly from short stacks, shown hands at class rank 0.24-0.64, while the other
         // re-raises show at a median 0.06; J = jam x (40bb / their chips)^jamK, at most jamMax, fitted by allin-test.js).
-        const J = P.jam > 0 && v.raises === 1 && allinTo > v.cur ? Math.min(P.jamMax, P.jam * Math.pow(40 / Math.max(5, (v.stack + v.put) / bb), P.jamK)) : 0;
+        const J = P.jam > 0 && v.raises === 1 && allinTo > v.cur ? Math.min(P.jamMax, P.jam * Math.pow(40 / Math.max(5, (v.stack + v.put) / bb), P.jamK)) * lrr : 0;
         const tbN = J > 0 ? Math.max(0.003, tb - J) : tb;
         let pCont = sig((cont - pct) / w);
         // rrStick (off by default): re-raisers keep calling bigger raises (the cliff above would have them folding about
