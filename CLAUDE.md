@@ -252,7 +252,8 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     half the pot (59 bets, +6.9 ± 2.0bb each), but the bets like that he really made don't show it: 110 heads-up river bets
     with under 0.45 equity were folded 0.318 of the time (the prices' models 0.378, 0.296 needed) and came back
     +0.68 ± 1.10bb over checking (sims/2026-12-22-logprice/BLUFFS.md). On his flops against several friends it costs nothing
-    to speak of (+0.274 ± 0.117bb a decision without it, +0.224 ± 0.093 with it). Marwin's to lift, not ours.
+    to speak of (+0.274 ± 0.117bb a decision without it, +0.224 ± 0.093 with it). Marwin was shown this and keeps the rule
+    (23 Dec: "keep the no bluff"); it is Marwin's to lift, not ours.
   - Panel and log: "Friend model" with the mixed EVs, their likely hands and "Bluffing here about" from its ranges, "They
     fold to this" its own fold. The hand log keeps both EVs of every option and the old pick (`advice.policy` { w, was, eq,
     acts: [kind, amount, policy EV, old EV, fold], guard }, or { off: why }), so later hands can judge the two.
@@ -294,14 +295,17 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       +31.8 ± 8.1 / +29.0 ± 7.1. By spot: flops against two, first to bet +1.7 ± 1.6 and facing a bet +2.7 ± 1.7, against
       three +3.7 ± 0.7 and +1.7 ± 0.4, against four 0; turns and rivers against 3+ +1.5 ± 0.5. Bets that become checks
       +5.2 ± 1.3, raises that become calls +3.3 ± 0.9, calls that become folds +1.8 ± 0.6.
-      Classic (each arm keeps its own reads, fresh seeds; needed: each bot set not below -1 SE, the two together not below 0)
-      was still running when this was written: sims/2026-12-22-mwpolicy/RESULTS.md. It merges only if that holds.
+      Classic (each arm keeps its own reads, fresh seeds; needed: each bot set not below -1 SE, the two together not below 0;
+      pooled once, 23 Dec): v19r +12.6 ± 7.7 (+1.6 SE; 3-handed +7.3 ± 10.8, 4-handed +32.5 ± 13.3, 5-handed -4.0 ± 18.2),
+      v16r +15.6 ± 7.5 (+2.1 SE; +0.3 ± 11.1, +9.6 ± 11.8, +55.4 ± 18.2), together +14.1 ± 5.4 (+2.6 SE), 8,496 deals, 0
+      forbidden bets, 0 solver errors; the policy's own spots +8.4 ± 3.1 of it, hands after the reads parted +2.9 ± 4.6.
     - Speed: 60 logged and simulated spots on 8 workers, weighted as his come up: 0.37 s later in the middle (flops against
       two 0.35, three 0.8, four 1.1 s, turns 0.4 to 0.8), 1.85 s at worst.
     - Watch: 3-handed flops, all three still in, are even by every measure (prices dealt 3-handed: bots -0.04 ± 0.14bb a
-      decision over 854, Marwin's +0.08 ± 0.13 over 322, by the strict judge -0.27 ± 0.30), so the gain is at tables of
-      four and more. Checks that become bets on the flop -1.8bb each (104, -1.6 SE). Turns against three or more on Marwin's
-      own hands (7 picks so far).
+      decision over 854, Marwin's +0.08 ± 0.13 over 322, by the strict judge -0.27 ± 0.30; the classic runs 3-handed
+      +3.9 ± 7.7 bb/100), so the gain is at tables of four and more. Checks that become bets on the flop: -1.8bb each with the
+      same reads (104, -1.6 SE), +0.7 ± 1.0 bb/100 in the classic runs (200). Turns against three or more on Marwin's own
+      hands (7 picks so far).
   - For later work: both simulator arms play the policy now, so an older switch that only moves the old solver's EVs in
     the spots it covers counts for 0.15-0.3 of what it did; `{"policy":false}` in both arms tests it alone. A change to a
     read reaches the policy through computeStats. Bots built from the policy decide nothing about it. Refit when the logs
