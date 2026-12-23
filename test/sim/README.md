@@ -706,6 +706,13 @@ bots, seed and block size), so a third arm can be added later without replaying 
   1.9 / -0.6 and nothing else breaks. Use it for any change to preflop play. Still off there: the bots call hero's opens of 2.5bb or
   less too often (fold 0.108 against 0.271) and fold less than the friends to his 3.5-5bb opens (0.565 against 0.679), and limpers
   fold 0.36 to his raises where the friends fold 0.28.
+* Folds to hero's first raise at two-player tables (23 Dec, `--bot-params '{"huFold":[-2.44,-1.39,0.78]}'`; off by default and
+  then bit-identical): at a table of two, facing hero's first raise with chips behind, a bot folds sigmoid(x + slope x
+  ln(raise-to / 4bb)), x the first number over its own limp and the second against an open. The numbers are the friends' own
+  453 answers since 30 Nov (raises to 8bb): over a limp to 4bb they fold 0.08, an open to 4bb 0.20. The v19r bots fold 0.23 /
+  0.37 / 0.47 / 0.68 over a limp at 4 / 6 / 7.5 / 11bb, and to opens 0.44 at 3bb but only 0.13 at 8-10bb. With it 0.08 / 0.11 /
+  0.13 / 0.16 and 0.13-0.34 (2.5 to 9bb). Use it for anything that changes first raises at two-player tables. Beyond 8bb with chips behind
+  the friends have answered five raises, so a test of bigger sizes needs a second bot set with a steeper slope as well.
 * Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
   2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
   into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },
