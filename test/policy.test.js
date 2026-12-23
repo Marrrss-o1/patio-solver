@@ -479,6 +479,25 @@ test('policy before the flop: bigger first raises (FRIEND_POLICY.big, off) where
   assert.ok(n.none >= 10 && n.sizes >= 15 && n.grown >= 5 && n.same >= 5 && n.weak >= 1 && n.onBoth >= 1, JSON.stringify(n)); if (process.env.SHOW) console.log(JSON.stringify(n));
 });
 
+test('policy before the flop: bigger raises only from the big blind over several limps (big.option, off), today\'s advice everywhere else', () => {
+  const B = { f: [2.2, 3, 4], to: 12, over: 0.5, option: true }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), bet = (o) => o.kind === 'bet' || o.kind === 'raise', here = (x) => !x.board.length && x.opponents.length > 1 && !(x.toCall > 0) && !up(x);
+  const strong = [[50, 49], [47, 46], [51, 47], [44, 40], [36, 37]], opt = [2, 3, 4].flatMap((k) => at(0, k, here).slice(0, 8)), n = { grown: 0, same: 0, weak: 0, check: 0, other: 0 };
+  const spots = opt.concat(opt.map((x, i) => Object.assign({}, x, { hero: strong[i % 5] })), at(0, 2, (x) => !here(x)).slice(0, 8), at(0, 3, (x) => !here(x)).slice(0, 6), at(0, 1).slice(0, 6), at(3, 2).slice(0, 1)), pick = (r) => [r.best.kind, r.best.amount], list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0]);
+  for (const x of spots) {
+    const bb = x.bigBlind, k = x.opponents.length, cfg = (o) => Object.assign({ lone: false, many: 1.01 }, PF, o), go = (o) => E.analyzeSync(Object.assign({}, x, small, { preflopIterations: 60, mix: false, policy: cfg(o) })), off = go({}), on = go({ big: B });
+    if (!here(x) || !bet(off.best)) { assert.deepStrictEqual([list(on), on.policy, on.equity], [list(off), off.policy, off.equity]); n[here(x) ? 'check' : 'other']++; if (here(x)) assert.deepStrictEqual(E.policyBig(x, E.policyOf({ policy: cfg({ big: B }) }), menuOf(x), off.best), []); continue; }
+    assert.deepStrictEqual(off.policy, { used: false, why: 'many' }); const g = on.policy.big;
+    if (!g) { assert.deepStrictEqual([list(on), on.policy, on.equity], [list(off), off.policy, off.equity]); n[off.equity.share < 1 / (k + 1) ? 'weak' : 'same']++; continue; }
+    // Today's raise with a fair share, one of the bigger sizes, `over` big blinds better by the policy; nothing else of the policy's.
+    n.grown++; assert.ok(!(Math.min(on.equity.share, off.equity.share) < 1 / (k + 1))); assert.deepStrictEqual([g.kind, g.amount], pick(off)); assert.strictEqual(on.best.kind, off.best.kind); assert.ok(on.best.amount > 1.6 * x.pot - bb && x.heroBet + on.best.amount <= 12 * bb + 1e-9 && on.best.amount < 0.9 * x.stack);
+    const ev = (o) => on.policy.acts.find((a) => a[0] === o.kind && Math.abs(a[1] - o.amount) < 2e-3)[2], more = ev(on.best) - ev(off.best); close(more, g.by, 3e-3); assert.ok(more >= 0.5 * bb - 3e-3); close(on.best.ev, off.best.ev + more, 5e-3, 'the shown EV'); assert.strictEqual(on.ranked[0], on.best); assert.strictEqual(on.policy.w, 0);
+    assert.ok(E.policyBig(x, E.policyOf({ policy: cfg({ big: B }) }), menuOf(x), off.best).every((o) => ev(on.best) >= ev(o) - 2e-3), 'the best of them'); assert.deepStrictEqual(pick(go({ big: Object.assign({}, B, { over: 1e6 }) })), pick(off), 'worth too little more');
+    // Without `option` the policy stays out there, as before.
+    assert.deepStrictEqual([pick(go({ big: Object.assign({}, B, { option: false }) })), go({ big: Object.assign({}, B, { option: false }) }).policy], [pick(off), off.policy]); assert.deepStrictEqual(adviceProblems(x, on), []);
+  }
+  if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.grown >= 8 && n.same >= 2 && n.check >= 3 && n.other >= 15, JSON.stringify(n));
+});
+
 test('policy before the flop: bigger first raises with one friend left (big.one, off), today\'s advice everywhere else', () => {
   const up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), bet = (o) => o.kind === 'bet' || o.kind === 'raise', strong = [[50, 49], [47, 46], [51, 47], [44, 40], [36, 37]];
   const first = at(0, 1, (x) => !up(x)).slice(0, 14), spots = first.concat(first.map((x, i) => Object.assign({}, x, { hero: strong[i % 5] })), at(0, 1, up).slice(0, 4), at(0, 2, (x) => !up(x)).slice(0, 4)), n = { grown: 0, same: 0, weak: 0, other: 0, limp: 0, open: 0, fixed: 0, own: 0 };

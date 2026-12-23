@@ -117,7 +117,8 @@ function solverAgent(opts = {}) {
     // --fork plays a hand's other branch on a copy while the original goes on watching the hand as it was played.
     snapshot() { return shared ? shared.snapshot() : { tracker: trackerData(tracker), pred: { seen: pred.seen, pool: pred.seen ? structuredClone(pred.pool) : undefined }, handsSeen }; },
     clone() { return agent.fromSnapshot(agent.snapshot()); },
-    fromSnapshot(state) { return solverAgent(Object.assign({}, opts, { db: null, state, share: null })); },
+    // share: an agent whose tracker the copy asks instead of having one of its own (state is then not used).
+    fromSnapshot(state, share) { return solverAgent(Object.assign({}, opts, { db: null, state: share ? null : state, share: share || null })); },
     onEvent(ev, data, snapFn) {
       if (shared) return;
       if (forget && ev === 'game:stage_began' && data && data.stageType === 'set_blinds' && ++handsSeen % forget.every === 0) {

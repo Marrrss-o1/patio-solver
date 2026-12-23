@@ -102,6 +102,14 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
    - `--fork-skip post` with `--fork-share` (23 Dec): for a change that acts before the flop only. B is not asked after the
      flop, and it asks A's tracker instead of watching the table itself (refused when an option changes a read). The same
      blocks to the digit at 2, 3 and 4 players, in about 60% of the time (selftest.js).
+   - `--fork-spot NAME` (23 Dec): for a B that can differ only at hero's first decision of the hand and only in one kind of spot
+     (`option`: the big blind over two or more limps; `first`: first in with two or more to act; `SPOTS` in run.js). Each hand
+     is dealt up to that decision; only one that reaches such a spot is played, by copies of both arms as the warm-up left them,
+     and when both pick the same the hand stops there. The other hands count as no difference, which they are for such a B, so B - A
+     is still per hand dealt; the arms' own results mean nothing. The reads are the warm-up's in every spot: spread the
+     deals over many blocks. A block's first hand is the plain same-reads run's to the chip (selftest.js). For bigger raises from
+     the big blind, 4-handed at the live budget: 60 deals of one block in 138 s on one core, 6 changed hands among 29
+     spots; about 18 s of it a changed hand (K 8), 8 s the warm-up. The plain run needs about 1,800 s for the same 240 hands.
    - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
      must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
      tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,
@@ -721,6 +729,14 @@ bots, seed and block size), so a third arm can be added later without replaying 
   0.37 / 0.47 / 0.68 over a limp at 4 / 6 / 7.5 / 11bb, and to opens 0.44 at 3bb but only 0.13 at 8-10bb. With it 0.08 / 0.11 /
   0.13 / 0.16 and 0.13-0.34 (2.5 to 9bb). Use it for anything that changes first raises at two-player tables. Beyond 8bb with chips behind
   the friends have answered five raises, so a test of bigger sizes needs a second bot set with a steeper slope as well.
+* Limpers facing a raise to 8-12bb (23 Dec, `--bot-params '{"limpBig":12}'`; off by default and then bit-identical): after limping,
+  a bot answers the first raise with less than 12bb to call as it answers one of 5.5 to 8bb, not by the rule for big raises that
+  starts at 8bb. Without it (`limpRR` and `overLimp` on) limpers fold 0.48 / 0.49 / 0.45 to a raise to 8bb at 3 / 4 / 5 players and
+  0.59 / 0.57 / 0.62 to one of 9bb; with it 0.53 / 0.53 / 0.48 at 9bb, 0.56 / 0.56 / 0.51 at 10bb and 0.61 / 0.61 / 0.56 at 12bb. The
+  friends who limped at tables of three or more fold 0.47 to hero's raises to 7-9bb (n 43), 0.53 to anyone's to 8-12bb (47) and
+  0.93 to 12-20bb (15). Use it for anything that raises over limps to more than 8bb, in both arms. `[12, 0.05]`: the same with
+  0.05 more of all hands staying in from a raise to 7bb on (limpers fold about 0.07 less there: 0.48 / 0.49 / 0.44 at 10bb), the
+  check of how much a result leans on those few answers.
 * Chip habit bots, v17r-chip (10 Dec, MW_BET_SLOPE.chip; profiles in /mnt/project-files/patio-solver/sims/
   2026-12-10-mwchip/profiles-v17r-chip.json, not in this repo): v17r whose first answers to hero's flop and turn bets
   into 2+ players also depend on the bet in big blinds (`cutFirstKC` { '2' | '3': [size bucket][under 8, 8-25, 25+ bb] },

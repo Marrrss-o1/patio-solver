@@ -456,6 +456,13 @@ const HOME_DEFAULT = {
   // 0.34. Beyond 8bb nobody has been asked with chips behind but 5 times (3 called 12.5 to 25.5bb), so a test of bigger
   // raises there needs a steeper slope too.
   huFold: null,
+  // limpBig n (23 Dec; null: off, bit-identical): a bot that limped and faces the first raise with less than n big blinds to
+  // call answers it by the ordinary rule and its size row for 5.5 to 8bb, in place of the big-raise rule that starts at 8bb to
+  // call. That rule makes a limper's folds jump from 0.49 at 8bb to 0.57-0.64 at 9 to 10bb (limpRR and overLimp on); the friends
+  // who limped at tables of three or more fold 0.47 to hero's raises to 7-9bb (n 43) and 0.53 to anyone's to 8-12bb (47), 0.93
+  // to 12-20bb (15). With 12: 0.48-0.53 at 9bb, 0.51-0.56 at 10bb, 0.56-0.61 at 12bb, and nothing else moves. [n, d]: the
+  // same with d added to the share that continues from a raise to 7bb on, for a check of what those few answers could hide.
+  limpBig: null,
   // v17r (10 Dec): pfRaiseW: how soft the line between raising and limping (or calling) is, in shares of all hands (the
   // usual edge is 0.04). Unraised the bot raises with probability sigmoid((c - pct) / pfRaiseW), capped by its playing
   // share, and facing one raise re-raises with sigmoid((c' - pct) / (0.7 pfRaiseW)), capped by its continuing share, with
@@ -608,7 +615,8 @@ function homeBot(params) {
         // Facing 8bb or more to call (big raises, shoves): their own, fairly size-blind rate up to a raise to 30bb, then
         // a cliff (logs, first time facing a raise to 8bb+: 67-72% continue up to 35bb, 9% at 35-60bb, 4% above; the
         // bots called a raise to 100bb about half as often as one to 8bb).
-        const big = toCall >= 8 * bb;
+        const LB = Array.isArray(P.limpBig) ? P.limpBig : [P.limpBig || 0, 0];
+        const smooth = LB[0] > 0 && v.limped && v.raises === 1 && toCall < LB[0] * bb, big = toCall >= 8 * bb && !smooth;
         const cliff = BOT_CLIFF && v.cur > 30 * bb ? Math.pow(30 * bb / v.cur, 2.5) : 1;
         let cont = big ? P.callBig * Math.pow(8 * bb / toCall, 0.25) * cliff : P.cont * Math.pow(3 / Math.max(2, raiseBB), P.contElast);
         // Chips already in (pfCommit, opt-in): with a quarter of the raise-to or more in, no cliff and at least 75% of
@@ -647,7 +655,7 @@ function homeBot(params) {
         // v14: hero's first raise (an open, or a raise over limpers) by its raise-to (pfBucket): the continuing share
         // moves by pfContShift.{open|limp}[bucket], the re-raise share x heroRR (a number, or one per bucket).
         const vsHero = v.lastAgg === v.heroSeat;
-        const pb = pfBucket(raiseBB);
+        const pb = smooth ? Math.min(3, pfBucket(raiseBB)) : pfBucket(raiseBB);
         if (P.pfContShift && vsHero && v.raises === 1) {
           const row = P.pfContShift[v.limpers > 0 ? 'limp' : 'open'];
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
@@ -662,6 +670,7 @@ function homeBot(params) {
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
         if (P.huFold && v.n === 2 && vsHero && v.raises === 1 && v.stack >= 1.5 * toCall) cont = clamp(1 - sig(P.huFold[v.limped ? 0 : 1] + P.huFold[2] * Math.log(raiseBB / 4)), 0.02, 0.97);
+        if (smooth && LB[1] && raiseBB >= 7) cont = clamp(cont + LB[1], 0.02, 0.97);
         if (P.pfU) cont = clamp(1 - oddsS(1 - cont, Math.exp(P.pfU.f)), 0.02, 0.97);
         const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
         const hrr = !vsHero ? orr : Array.isArray(P.heroRR) ? (P.heroRR[pb] != null ? P.heroRR[pb] : 1) : P.heroRR;

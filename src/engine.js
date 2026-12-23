@@ -8852,8 +8852,9 @@
       if (!PLC) return r;
       const was = r.best, menu = policyMenu(r), bigs = policyBig(input, PLC, menu, was), asked = menu.concat(bigs.filter((o) => !menu.includes(o)));
       let q = policyDone || (policyDone = policyRun(asked, { parts: input.policyParts })), cfg = PLC;
-      // One friend left where the policy stays out (`lone`): only whether a bigger first raise replaces the usual one.
-      const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, alone = !!one && q.why === 'lone';
+      // Where the policy stays out, with one friend left (`lone`) or in the big blind over several limps (`many`, big.option):
+      // only whether a bigger first raise replaces the usual one.
+      const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, out0 = q.why, alone = (!!one && out0 === 'lone') || (bigs.length > 0 && !!PLC.big.option && out0 === 'many');
       if (alone) { q = policyRun(asked, { alone: true }); cfg = Object.assign({}, PLC, { w0: 0 }); }
       // First in with several friends to act, where the usual advice folds: just calling the big blind (FRIEND_POLICY.limp).
       const lim = q.why === 'many' ? policyLimp(input, PLC, was) : null;
@@ -8876,7 +8877,7 @@
         const c = all.filter((a) => a.big && a.amount > 1.03 * best.amount).sort((a, b) => b.policyEv - a.policyEv)[0], over = one ? one.over : PLC.big.over;
         if (c && (over == null || c.policyEv - best.policyEv >= Math.max(over * bigBlind, 1e-9))) { c.ev = best.ev + c.policyEv - best.policyEv; grown = best; best = c; }
       }
-      if (alone && !grown) return Object.assign(r, { policy: { used: false, why: 'lone' } });
+      if (alone && !grown) return Object.assign(r, { policy: { used: false, why: out0 } });
       const rest = lim ? r.ranked.filter((o) => !acts.some(like(o))).map((o) => ({ kind: o.kind, amount: o.amount, label: o.label, sizeLabel: o.sizeLabel, ev: o.ev, se: 0, foldPct: o.foldPct || 0 })) : [], ranked = [best].concat(acts.filter((a) => a !== best).concat(rest).sort((a, b) => b.ev - a.ev));
       const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
@@ -10551,7 +10552,9 @@
   // with less, and none bigger), pf: fields that replace FP_PF's. w0 0 keeps the usual pick (what is left is `big`).
   // `big` (off): { f, to, over }: where nobody has raised, two or more friends are left and the pick is a bet or raise with
   // a fair share of the pot, raises of f x the pot, beyond the usual menu's 1.6, up to a raise-to of `to` big blinds: the
-  // one the policy's EV likes best replaces the pick when it puts it `over` big blinds or more above it.
+  // one the policy's EV likes best replaces the pick when it puts it `over` big blinds or more above it. `big.option`: only
+  // in the big blind over limps, where the usual advice raises; where the policy stays out (`many`) it is asked for nothing
+  // else there.
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
   // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
@@ -10589,6 +10592,7 @@
       }
       return out;
     }
+    if (B.option && (tc > 1e-9 || !was || (was.kind !== 'bet' && was.kind !== 'raise'))) return out;
     for (const f of B.f || []) { const a = roundChips(tc + f * (input.pot + tc), bb); if (a > most + 1e-9 && a < 0.9 * stack && hb + a <= B.to * bb + 1e-9 && !out.some((o) => o.amount === a)) add(a); }
     return out;
   }
