@@ -242,7 +242,8 @@ test('policy modes: his bets after hero\'s check and his folds to hero\'s lead l
     const a = run(x, { modes: true }, opts); if (a.why) continue; n++;
     // Off, for the other friend only, or with nothing handed over: the same to the last digit.
     const same = (b, msg) => { b.acts.forEach((q, j) => assert.strictEqual(q.ev, a.acts[j].ev, msg)); assert.ok(!('modes' in b), msg); };
-    same(run(x, true, opts), 'off'); same(run(x, true, opts, { modes: { who: 'tada', bet: 0.01, odds: 0.1 } }), 'off, with numbers');
+    same(run(x, { modes: false }, opts), 'off'); same(run(x, { modes: false }, opts, { modes: { who: 'tada', bet: 0.01, odds: 0.1 } }), 'off, with numbers');
+    same(run(x, true, opts, { modes: { who: 'mark', bet: 0.01 } }), 'as shipped, Mark\'s numbers do nothing');
     same(run(x, { modes: { tada: false, mark: true } }, opts, { modes: { who: 'tada', bet: 0.01, odds: 0.1 } }), 'the other friend');
     // One way only: a bet rate above his own and odds of one or more change nothing.
     same(md({ bet: 0.999 }), 'more bets'); same(md({ odds: 1 }), 'odds of one'); same(md({ odds: 3 }), 'more folds');
@@ -272,15 +273,17 @@ test('policy modes: his own recent answers count once: the odds stand in for his
   assert.ok(fold(0) < plain - 0.02); const mild = od(fold(0)) / od(plain) + 0.5 * (1 - od(fold(0)) / od(plain)); assert.strictEqual(fold(0, mild), fold(0));
 });
 
-test('policy modes: the two modes\' parts feed it, at the tagged friend only, on this street only, and the hand log keeps it', () => {
+test('policy modes: the two modes\' parts feed it (Tada\'s as shipped), at the tagged friend only, on this street only, and the hand log keeps it', () => {
   const chk = (n, st, y) => Array.from({ length: n }, (_, i) => ({ n: st, y, t: i + 1 })), ans = (n, y) => Array.from({ length: n }, (_, i) => ({ n: 3, f: 0.5, b: 6, k: 2, h: 1, c: 'u', p: 0.4, y, t: i + 1 }));
   const tag = (x, profile, st) => Object.assign({}, x, small, { opponents: [Object.assign({}, x.opponents[0], { profile, tally: Object.assign({}, x.opponents[0].tally, { chkTo: chk(40, st, 0), ansHero: ans(30, 1) }) })] });
   const J = (r) => JSON.parse(JSON.stringify(r, (k, v) => (k === 'ms' ? undefined : v))), used = { bet: 0, cont: 0, log: 0 };
-  assert.strictEqual(E.FRIEND_POLICY.modes, false);
+  assert.deepStrictEqual(E.FRIEND_POLICY.modes, { tada: true, mark: false });
   for (const st of [3, 4, 5]) for (const x of lead(st).slice(0, 4)) {
     const go = (profile, modes, more) => E.analyzeSync(Object.assign(tag(x, profile, st), { policy: modes == null ? true : { modes } }, more));
-    const off = go('tada'), on = go('tada', true), one = go('tada', { tada: true }); if (!off.policy.used) continue;
-    assert.deepStrictEqual(J(go('tada', { mark: true })), J(off)); assert.deepStrictEqual(J(go('tada', false)), J(off)); assert.deepStrictEqual(J(one), J(on));
+    const off = go('tada', false), on = go('tada', true), one = go('tada', { tada: true }); if (!off.policy.used) continue;
+    assert.deepStrictEqual(J(go('tada', { mark: true })), J(off)); assert.deepStrictEqual(J(one), J(on));
+    // As shipped: Tada's numbers in, Mark's out.
+    assert.deepStrictEqual(J(go('tada')), J(on)); assert.deepStrictEqual(J(go('mark')), J(go('mark', false)));
     assert.deepStrictEqual(J(go(undefined, true)), J(go(undefined)), 'no tag, nothing');
     assert.deepStrictEqual(J(go('tada', true, { tadaMode: false })), J(go('tada', null, { tadaMode: false })), 'Tada mode ignored, nothing');
     const u = on.tadaMode.used || {}, m = on.policy.modes || {};

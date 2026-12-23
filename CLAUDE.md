@@ -326,15 +326,26 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
     small regression by situation in place of his one offset a step. It predicts all 11 regulars better in time order (+568 ± 33
     nats over 24,044 decisions) and earns nothing: -0.006 ± 0.025bb a decision over 2,294 decisions by the strict judge (rule
     set before; bar +1 SE). Turns with nothing to call +0.077 ± 0.041: a lead for hands after 15 Dec only.
-  - The two modes inside it: the policy doesn't look at the Tada and Mark tags, so their parts move only the usual 30%. They still
-    earn there (with the parts minus without, the decisions where one applied): Tada +0.415 ± 0.087bb a decision (n 288; turn
-    +1.371 ± 0.283), Mark +0.095 ± 0.154 (n 139). `modes` (off; `input.policy: { modes: true }` or `{ modes: { tada: true, mark:
-    false } }`) hands the parts' own numbers to the policy in the same cells, one way as in the parts: his bet rate after hero's
-    check, and T2's odds on his fold to hero's flop lead in place of his general fold offset. The hand log keeps what it moved
-    (`advice.policy.modes`). Logged hands (the pick minus v1.9.0's, rule set before any price): Tada +0.047 ± 0.019bb a decision
-    (+2.5 SE, n 490; 30 picks change, 17 of them checks that become bets at +1.35 ± 0.35bb each, no weak bet), so his half waits
-    for its simulator runs (rule, kit and piece list: sims/2026-12-22-tadamodes/ RULE.md, CHUNKS.md); Mark +0.075 ± 0.132 (n 257),
-    inside one SE, so his comes last.
+  - The two modes inside it (`modes`: { tada: true, mark: false } since v1.9.2; `input.policy: { modes: false }` is v1.9.1, true both).
+    The policy doesn't look at the Tada and Mark tags itself, so their parts moved only the usual 30% of each EV. `modes` hands the
+    parts' own numbers to the policy in the same cells, only where the part applied, on this street only and one way as in the parts:
+    his bet rate after hero's check, and T2's odds on his fold to hero's flop lead in place of his general fold offset. The hand log
+    keeps what it moved (`advice.policy.modes`).
+    - Why: since 30 Nov Tada bet 0.256 after Marwin's checks where the policy says 0.559, 0.420 with his own count (n 195; turns 2 of
+      71). Inside the 30% the parts already earned (with them minus without, where one applied): Tada +0.415 ± 0.087bb a decision
+      (n 288; turn +1.371 ± 0.283), Mark +0.095 ± 0.154 (n 139).
+    - Logged hands (the pick minus v1.9.0's, rule set before any price): Tada +0.047 ± 0.019bb a decision (+2.5 SE, n 490; 30 picks
+      change, 17 of them checks that become bets at +1.35 ± 0.35bb each, no weak bet); Mark +0.075 ± 0.132 (n 257), inside one SE.
+    - Simulator for Tada's half (rule set before the runs, 23 Dec; the Tada bot heads-up, live budget, the table's stacks): same reads
+      +11.4 ± 1.9 bb/100 (+6.0 SE, 1,920 deals; 0 checks that became bets with under 0.45 equity), classic -14.3 ± 15.5 (960 deals;
+      needed not below -1 SE). Guard, f5 without the habit tagged as Tada at 3 and 4 players (not below -1 SE): the first -1.55 ± 1.51
+      (-1.03 SE, 672 deals, one hand most of it) missed; a second, last one with its rule written first, twice the deals on fresh
+      seeds and both parts needed: alone +0.53 ± 0.70, with the first -0.16 ± 0.69 (2,016 deals). 0 solver errors.
+    - Mark's half has its own runs in the same folder. Files: sims/2026-12-22-tadamodes/ (RULE.md, CHUNKS.md, POOL.txt, POOL2.txt).
+  - Before the flop the policy is a switch in work (`preflop`, off; `policyPre`, `FP_PF`): the same friend model answers hero's raises
+    by hand class and size, a flop's worth is hero's raw share plus an edge, and no raise with less than a fair share of the pot
+    (1 over the players in it) that the usual advice doesn't make. Its flop edge is still today's (`fpFlopEdge`, a placeholder), so
+    don't turn it on: sims/2026-12-23-preflop/ (README.md, RULE.md).
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 2.4 ± 0.5bb
     high (3.3 with v1.8.81 playing the later streets), mostly Tada's bets after Marwin's check
