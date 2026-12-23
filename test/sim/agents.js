@@ -129,7 +129,7 @@ function solverAgent(opts = {}) {
         seed: Math.floor(keyed(v.rk, v.nAct, 4242) * 4294967296) >>> 0,
       }, extra);
       if (bpObj) input.blueprintObj = bpObj;
-      const res = E.analyzeSync(input);
+      const res = agent.last = E.analyzeSync(input);
       stats.ms += Date.now() - t0; stats.decisions++;
       const bump = (k) => { stats.solved[k] = (stats.solved[k] || 0) + 1; };
       if (res.solver) bump(res.solver.kind || 'river');

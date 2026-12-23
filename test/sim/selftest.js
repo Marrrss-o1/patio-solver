@@ -149,7 +149,8 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
 }
 // 7. The same-reads A/B (--fork): a version against itself is the same to the chip with no hand replayed; against a
 //    different version, hands B plays as A did keep A's result exactly, and every copy of B's agent decides as B did
-//    (--fork-check); the classic run's A is the same A; and it refuses what it can't pair.
+//    (--fork-check); the classic run's A is the same A; and it refuses what it can't pair. Its options --fork-rollouts,
+//    --fork-hands and --fork-skip change which futures are played and what is asked, never which hands fork.
 {
   const { blockKey } = require('./run.js');
   const base = { hands: '6', players: '3', bots: 'typical', block: '6', warm: '30', iters: '300', 'river-iters': '30', seed: '5', diag: true, quiet: true };
@@ -181,7 +182,39 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
     ok(Math.abs(x.d0 - (y.B.adj - y.A.adj)) < 0.0021, 'rollouts changed the hands as dealt');
     x.A.rots.forEach((a, j) => { if (JSON.stringify(y.A.rots[j][4].map((r) => r.slice(2, 4))) === JSON.stringify(y.B.rots[j][4].map((r) => r.slice(2, 4)))) ok(a[2] === x.B.rots[j][2] && a[2] === y.A.rots[j][2], 'rollouts touched a hand that did not fork'); });
   });
-  console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out`);
+  // --fork-hands: the same hands fork, the hands as dealt and the hands that did not fork stay as they were, and the
+  // other futures do deal other cards.
+  const oh = playBlock(buildConfig(Object.assign({ 'fork-rollouts': '3', 'fork-hands': true, 'b-opts': bOpts }, base)), 0);
+  ok(oh.fork.forked === ro.fork.forked && oh.fork.rolled === ro.fork.rolled, 'other hands changed which hands fork');
+  ok(oh.deals.every((x, i) => x.d0 === ro.deals[i].d0), 'other hands changed the hands as dealt');
+  ok(oh.deals.some((x, i) => JSON.stringify(x.B.rots) !== JSON.stringify(ro.deals[i].B.rots)), 'the other futures dealt the same cards');
+  oh.deals.forEach((x, i) => x.A.rots.forEach((a, j) => { if (JSON.stringify(a[4].map((r) => r.slice(2, 4))) === JSON.stringify(x.B.rots[j][4].map((r) => r.slice(2, 4)))) ok(a[2] === x.B.rots[j][2] && a[2] === ro.deals[i].A.rots[j][2], 'other hands touched a hand that did not fork'); }));
+  ok(blockKey(buildConfig(Object.assign({ 'fork-rollouts': '3', 'fork-hands': true, 'b-opts': bOpts }, base))) !== blockKey(buildConfig(Object.assign({ 'fork-rollouts': '3', 'b-opts': bOpts }, base))), '--fork-hands not in the block key');
+  // --fork-skip: a switch that can only act where a mode's part did gives the same block, asked there alone.
+  const was = process.env.BOTPROFILES; process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
+  const mk = Object.assign({}, base, { hands: '5', block: '5', players: '2', bots: 'home:f1', mark: 'f1', warm: '80', seed: '6', 'fork-rollouts': '2', 'fork-hands': true, 'b-opts': '{"policy":{"modes":{"mark":true}}}' });
+  const all = playBlock(buildConfig(mk), 0), few = playBlock(buildConfig(Object.assign({ 'fork-skip': 'mark' }, mk)), 0);
+  if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  ok(few.fork.skipped > 0 && !all.fork.skipped && all.fork.forked > 0, 'nothing skipped, or nothing forked');
+  ok(JSON.stringify(all.deals) === JSON.stringify(few.deals), '--fork-skip changed the block');
+  console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out (${oh.fork.rolled} with other hands), ${all.fork.forked} of ${all.fork.hands} forked on Mark's part, ${few.fork.skipped} decisions skipped`);
+}
+// The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
+// them (hands in one fixed order) is uniform.
+{
+  const { handWeights, keyed } = require('./game.js'), U = [];
+  let hands = 0;
+  for (let h = 0; h < 160; h++) {
+    const deck = shuffled(9000 + h), btn = h % 2, seats = [bots.baseline(), bots.makeBot('home')], trace = [];
+    playHand({ n: 2, btn, hands: [deck.slice(0, 2), deck.slice(2, 4)], boardAll: deck.slice(4, 9), stacks: [300, 300], sb: 1, bb: 2, seats, hero: 0, emit: () => {}, seed: 700 + h, aivat: null, trace });
+    const rows = trace.filter((r) => r.i === 1), last = rows[rows.length - 1]; if (!last || last.v.street < 3) continue;
+    const L = handWeights(seats[1], rows, new Set(deck.slice(0, 2).concat(deck.slice(4, 4 + last.v.street)))), mine = deck.slice(2, 4).sort((a, b) => a - b), at = L.findIndex((x) => x.a === mine[0] && x.b === mine[1]);
+    ok(at >= 0, 'the hand dealt is not among the hands that play this way'); if (at < 0) continue;
+    let z = 0, below = 0; L.forEach((x, j) => { z += x.w; if (j < at) below += x.w; }); U.push((below + L[at].w * keyed(h, 5)) / z); hands++;
+  }
+  const m = U.reduce((a, b) => a + b, 0) / U.length;
+  ok(hands > 40 && Math.abs(m - 0.5) < 4 / Math.sqrt(12 * hands), `the dealt hand sits at ${m.toFixed(3)} of its weights over ${hands} hands`);
+  console.log(`hand weights: the dealt hand at ${m.toFixed(3)} of them over ${hands} hands`);
 }
 // 8. The option map (--oracle): the solver's play is the plain run's to the chip; every replay is proved (--oracle-check:
 //    the pick replayed on the hand as dealt is A's hand, a fold and a river option that ends the betting are worth the

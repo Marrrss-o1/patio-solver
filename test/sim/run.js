@@ -38,6 +38,12 @@
 //   --fork-check       --fork, and every hand also proves the copy of B's agent that replays use (sum.fork.bad = 0)
 //   --fork-rollouts K  --fork, and each side of a forked hand is played K times from the fork (the hand as dealt and
 //                      K - 1 other futures: board cards to come and the bots' later draws), their average the hand's result
+//   --fork-hands       with --fork-rollouts: each other future also deals the bots still in the hand other cards, drawn from
+//                      what they can hold: every hand weighted by how likely their own policy plays it the way they did up
+//                      to the fork (game.js handWeights). The cards they were dealt are one draw from the same weights, so
+//                      nothing moves on average; a forked hand's result just stops hanging on one hand of theirs
+//   --fork-skip NAMES  B's solver is asked only where A's result says one of these parts acted (e.g. tada: result.tadaMode.
+//                      used), for a B that by its own tests answers bit for bit like A everywhere else. Saves nearly half
 //   --oracle [RATES]   the option map (playBlockOracle below; test/sim/README.md): one solver plays; at a sample of its
 //                      decisions every one of its top options is played out from a copy of the agent as it stood there,
 //                      over the same futures, so each option gets a value against the bots' real play and cards.
@@ -78,7 +84,7 @@ const fs = require('fs');
 const os = require('os');
 const { execSync } = require('child_process');
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
-const { playHand, keyed, shuffled, normalizeWith } = require('./game.js');
+const { playHand, handWeights, keyed, shuffled, normalizeWith } = require('./game.js');
 const bots = require('./bots.js');
 const { solverAgent, envSolverOpts, trackerData } = require('./agents.js');
 const { patchedSrc } = require('./knobs.js');
@@ -179,6 +185,7 @@ function buildConfig(args) {
     session: args.session ? Math.max(1, Math.round(+args.session)) : 0,
     // --fork: the same-reads A/B (playBlockFork); --fork-check proves its copies on every hand as it goes.
     fork: !!(args.fork || args['fork-check'] || args['fork-rollouts']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
+    forkHands: !!args['fork-hands'], forkSkip: args['fork-skip'] ? String(args['fork-skip']).split(',').map((x) => x + 'Mode') : null,
     // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
     oracle: args.oracle || args['oracle-check'] ? oracleRates(args.oracle || true) : null,
     oracleRollouts: Math.max(1, Math.round(+(args['oracle-rollouts'] || 6))), oracleOpts: Math.max(2, Math.round(+(args['oracle-opts'] || 5))),
@@ -435,6 +442,34 @@ function playBlock(cfg, block) {
   return { block, lineup: specs, deals: out, stats: hs, oppStats: os };
 }
 
+// --fork-hands: k deals of a forked hand with other cards for the bots still in it, drawn from what each can hold: its own
+// policy's chance of everything it did up to the fork, by hand (game.js handWeights). Against one bot the draws are spread
+// evenly over its hands ordered by strength (one uniform shift for all of them), against more each bot in turn draws given
+// the cards the others hold. `forced`: the bots' actions up to the fork, by action number.
+function otherHands(fork, seats, dl, k) {
+  const forced = [], board = dl.boardAll.slice(0, fork.street), stay = dl.hands.filter((h, i) => !fork.live.includes(i)).flat().concat(board);
+  for (let j = 0; j < fork.nAct; j++) forced.push(null);
+  for (const r of fork.past) forced[r.nAct] = r.did;
+  const W = {};
+  for (const i of fork.live) {
+    const L = handWeights(seats[i - 1], fork.past.filter((r) => r.i === i), new Set(stay));
+    if (!L.some((x) => dl.hands[i].includes(x.a) && dl.hands[i].includes(x.b))) throw new Error('--fork-hands: the hand dealt is not among the hands that play this way');
+    for (const x of L) x.s = fork.street ? bots.post([x.a, x.b], board).hp : bots.pfStrength([x.a, x.b]);
+    W[i] = L.sort((x, y) => x.s - y.s || x.a - y.a || x.b - y.b);
+  }
+  const draw = (L, u) => { let z = 0; for (const x of L) z += x.w; let t = u * z; for (const x of L) { t -= x.w; if (t < 0) return [x.a, x.b]; } const x = L[L.length - 1]; return [x.a, x.b]; };
+  const shift = keyed(dl.seed, 4111), hands = [];
+  for (let r = 0; r < k; r++) {
+    const H = dl.hands.map((h) => h.slice());
+    for (const i of fork.live) {
+      const held = new Set(fork.live.filter((j) => j !== i).flatMap((j) => H[j]));
+      H[i] = draw(fork.live.length > 1 ? W[i].filter((x) => !held.has(x.a) && !held.has(x.b)) : W[i], fork.live.length > 1 ? keyed(dl.seed, 4111, r, i) : (r + shift) / k);
+    }
+    hands.push(H);
+  }
+  return { hands, forced };
+}
+
 // --fork: the same-reads A/B. One table history: A plays every hand, and B's tracker watches the same events, so both
 // arms start every hand from reads of the same hands (each with its own read model). At each of A's decisions B's
 // solver is asked too (same seed). While B picks what A picked, the hand is B's hand as well. At the first decision
@@ -497,15 +532,17 @@ function playBlockFork(cfg, block) {
       // A plays; B answers the same decisions until its pick differs. `prefix`: A's actions before that decision.
       const prefix = [];
       let k = 0, fork = null, chk = null;
+      const trace = cfg.forkHands && rolls > 1 ? [] : null;
       const spot = (v) => [v.nAct, v.street, v.pot, v.toCall, v.stack];
       const seatA = { act(v) {
         const a = A.act(v);
         if (!fork) {
-          const b = B.act(v);
+          let b = a;
+          if (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => A.last[key] && A.last[key].used)) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
           const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
           const na = normalizeWith(st, a), nb = normalizeWith(st, b);
           if (na.t !== nb.t || na.add !== nb.add) {
-            fork = { k, act: b, snap: B.snapshot(), spot: spot(v), street: v.street, nAct: v.nAct, foldB: nb.t === 'fold' };
+            fork = { k, act: b, snap: B.snapshot(), spot: spot(v), street: v.street, nAct: v.nAct, foldB: nb.t === 'fold', live: v.liveSeats.filter((i) => i !== 0), past: trace ? trace.slice() : null };
             // --fork-rollouts: A's side of the fork is played again too (unless A folds: nothing left to play).
             if (rolls > 1 && na.t !== 'fold') { fork.actA = a; fork.snapA = A.snapshot(); }
           } else {
@@ -516,7 +553,7 @@ function playBlockFork(cfg, block) {
         k++;
         return a;
       } };
-      const resA = playHand(Object.assign({}, base, { seats: [seatA].concat(seats), emit: (ev, data, snapFn) => { A.onEvent(ev, data, snapFn); B.onEvent(ev, data, snapFn); } }, dl));
+      const resA = playHand(Object.assign({}, base, { trace, seats: [seatA].concat(seats), emit: (ev, data, snapFn) => { A.onEvent(ev, data, snapFn); B.onEvent(ev, data, snapFn); } }, dl));
       A.onDecision = null; B.onDecision = null;
       fk.hands++;
       // The hand again from decision `at.k` on a copy: A's actions before it, then `first` (B's pick) or the copy's own
@@ -556,11 +593,13 @@ function playBlockFork(cfg, block) {
         // seed; the same futures for A and B). Every one is a fair draw of what follows the fork, so each side's
         // result for the hand is their average. A side that folds at the fork has nothing more to play.
         if (rolls > 1 && (fork.snapA || !fork.foldB)) {
-          const la = [resA], lb = [resB];
+          const la = [resA], lb = [resB], other = trace ? otherHands(fork, seats, dl, rolls - 1) : null;
           for (let r = 1; r < rolls; r++) {
             const seedR = (Math.floor(keyed(dl.seed, r, 4099) * 4294967296)) >>> 0;
-            const kept = dl.boardAll.slice(0, fork.street), dead = new Set(dl.hands.flat().concat(kept));
-            const fut = { boardAll: kept.concat(shuffled(seedR).filter((c) => !dead.has(c)).slice(0, 5 - fork.street)), reseed: { at: fork.nAct + 1, seed: seedR } };
+            const hands = other ? other.hands[r - 1] : dl.hands;
+            const kept = dl.boardAll.slice(0, fork.street), dead = new Set(hands.flat().concat(kept));
+            const fut = { hands, boardAll: kept.concat(shuffled(seedR).filter((c) => !dead.has(c)).slice(0, 5 - fork.street)), reseed: { at: fork.nAct + 1, seed: seedR } };
+            if (other) fut.forced = other.forced;
             la.push(fork.snapA ? replay({ k: fork.k, snap: fork.snapA, spot: fork.spot }, fork.actA, 'A', fut, A).res : resA);
             lb.push(fork.foldB ? resB : replay(fork, fork.act, 'B', fut).res);
           }
@@ -840,7 +879,7 @@ function blockKey(cfg) {
   if (cfg.mark) k.push({ mark: cfg.mark });
   if (cfg.tada) k.push({ tada: cfg.tada });
   if (cfg.session) k.push({ session: cfg.session, drift: crypto.createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).update(fs.readFileSync(path.join(__dirname, 'bots.js'))).digest('hex').slice(0, 12) });
-  if (cfg.fork) k.push({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts });
+  if (cfg.fork) k.push(Object.assign({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts }, cfg.forkHands ? { hands: 1 } : {}, cfg.forkSkip ? { skip: cfg.forkSkip } : {}));
   if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));
