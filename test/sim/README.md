@@ -706,6 +706,14 @@ bots, seed and block size), so a third arm can be added later without replaying 
   1.9 / -0.6 and nothing else breaks. Use it for any change to preflop play. Still off there: the bots call hero's opens of 2.5bb or
   less too often (fold 0.108 against 0.271) and fold less than the friends to his 3.5-5bb opens (0.565 against 0.679), and limpers
   fold 0.36 to his raises where the friends fold 0.28.
+* Raises over a limp (23 Dec, `--bot-params '{"overLimp":{"odds":{"3":0.65,"5":1.3},"size":0.8}}'`; off by default and then
+  bit-identical): with a limper in and nobody raised yet, a bot's raise share x `odds[players]` in odds (5 for five or more) and
+  its raise-to x `size`. First answers over limps in all logs to 15 Dec: the friends raise 0.167 / 0.177 / 0.273 at 3 / 4 / 5+
+  players (n 544 / 819 / 977) to a median 4bb (quartiles 3 / 4 / 5). The v19r bots by their own policy over one limp (small / big
+  blind, and before them the later seats; seats drawn by seatWeight): 0.246 / 0.233 at 3, 0.182 / 0.175 / 0.160 at 4, 0.236 / 0.226
+  / 0.206 at 5, to 5bb (quartiles 4 / 5 / 6). With it 0.179 / 0.169, unchanged, 0.281 / 0.271 / 0.248, to 4bb (quartiles 3 / 4 /
+  5). Use it with `limpRR` for anything that makes hero limp more or raise over limps less. Measure shares like this from the
+  policy itself (all 1,326 hands), not from a short run: a block seats two to four regulars, so 300 deals said 0.31 at 3 players.
 * Folds to hero's first raise at two-player tables (23 Dec, `--bot-params '{"huFold":[-2.44,-1.39,0.78]}'`; off by default and
   then bit-identical): at a table of two, facing hero's first raise with chips behind, a bot folds sigmoid(x + slope x
   ln(raise-to / 4bb)), x the first number over its own limp and the second against an open. The numbers are the friends' own

@@ -8846,7 +8846,7 @@
       return m;
     };
     const policyPart = () => (PLC && input.policyShare ? policyRun(policyMenu(null), { share: input.policyShare }).part || null : null);
-    let policyDone = null;
+    let policyDone = null, limpDone = null;
     function result() {
       const r = usualResult();
       if (!PLC) return r;
@@ -8855,10 +8855,17 @@
       // One friend left where the policy stays out (`lone`): only whether a bigger first raise replaces the usual one.
       const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, alone = !!one && q.why === 'lone';
       if (alone) { q = policyRun(asked, { alone: true }); cfg = Object.assign({}, PLC, { w0: 0 }); }
+      // First in with several friends to act, where the usual advice folds: just calling the big blind (FRIEND_POLICY.limp).
+      const lim = q.why === 'many' ? policyLimp(input, PLC, was) : null;
+      if (lim) {
+        const l = limpDone || (limpDone = policyRun([was, lim], { alone: true })), c = l.why ? null : l.acts.find((a) => a.kind === 'call');
+        if (!c || !(c.ev >= PLC.limp * bigBlind)) return Object.assign(r, { policy: Object.assign({ used: false, why: 'many' }, c ? { limp: Math.round(c.ev * 1000) / 1000 } : {}) });
+        q = l; cfg = Object.assign({}, PLC, { w0: 1, margin0: 0 });
+      }
       if (q.why) return Object.assign(r, { policy: { used: false, why: q.why } });
       const w = policyWeight(cfg, opps.length, street), like = (a) => (y) => y.kind === a.kind && Math.abs(y.amount - a.amount) < 1e-6;
       const all = q.acts.map((a) => {
-        const x = menu.find(like(a)) || bigs.find(like(a)), u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
+        const x = menu.find(like(a)) || bigs.find(like(a)) || lim, u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
         return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, big: bigs.includes(x), ev: ue == null ? (w >= 1 && !bigs.includes(x) ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
       }), acts = all.filter((a) => a.ev != null);
       const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind);
@@ -8870,7 +8877,7 @@
         if (c && (over == null || c.policyEv - best.policyEv >= Math.max(over * bigBlind, 1e-9))) { c.ev = best.ev + c.policyEv - best.policyEv; grown = best; best = c; }
       }
       if (alone && !grown) return Object.assign(r, { policy: { used: false, why: 'lone' } });
-      const ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
+      const rest = lim ? r.ranked.filter((o) => !acts.some(like(o))).map((o) => ({ kind: o.kind, amount: o.amount, label: o.label, sizeLabel: o.sizeLabel, ev: o.ev, se: 0, foldPct: o.foldPct || 0 })) : [], ranked = [best].concat(acts.filter((a) => a !== best).concat(rest).sort((a, b) => b.ev - a.ev));
       const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
       const bins = street ? fpBins(board, strengths[street]) : null, bare = (w) => { let a = 0, z = 0; for (let k = 0; k < NUM_COMBOS; k++) if (w[k] > 0 && bins[k] !== 65535) { z += w[k]; if (!(bins[k] & 1)) a += w[k]; } return z > 0 ? a / z : null; };
@@ -8886,6 +8893,7 @@
           acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
           ...(q.modes ? { modes: q.modes } : {}),
           ...(grown ? { big: { kind: grown.kind, amount: grown.amount, by: r3(best.policyEv - grown.policyEv) } } : {}),
+          ...(lim ? { limp: r3(best.policyEv) } : {}),
         },
       });
     }
@@ -10547,7 +10555,10 @@
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
   // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, many: true, fair: 1, big: null, pf: null };
+  // `limp` (off; a number of big blinds): first in without a blind, with two or more friends to act, the usual advice only
+  // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
+  // the policy puts it that many big blinds or more above folding.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, many: true, fair: 1, big: null, limp: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10580,6 +10591,14 @@
     }
     for (const f of B.f || []) { const a = roundChips(tc + f * (input.pot + tc), bb); if (a > most + 1e-9 && a < 0.9 * stack && hb + a <= B.to * bb + 1e-9 && !out.some((o) => o.amount === a)) add(a); }
     return out;
+  }
+  // FRIEND_POLICY.limp's option for a decision, null where it doesn't apply: hero first in without a blind, two or more
+  // friends to act, and the usual pick `was` is a fold.
+  function policyLimp(input, cfg, was) {
+    const bb = +input.bigBlind || 1, tc = +input.toCall || 0;
+    if (!(cfg.limp > 0) || !cfg.preflop || !was || was.kind !== 'fold' || (input.board || []).length || (input.opponents || []).length < 2) return null;
+    if (+input.heroBet > 0 || Math.abs(tc - bb) > 1e-6 * bb || !(+input.stack > tc) || (input.history || []).some((e) => e.act !== 'sb' && e.act !== 'bb' && e.act !== 'fold')) return null;
+    return { kind: 'call', amount: tc, label: 'Call', sizeLabel: '' };
   }
   // Whether the workers share out the policy's work on a decision: flops, and turns the walker takes. (Elsewhere the final
   // pass does it alone in a few hundredths of a second.)
@@ -10618,7 +10637,7 @@
     if (!policyStreet(cfg, n)) return { why: 'street' };
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
     if (!n && k === 1 && cfg.lone !== true && !A.alone && !(cfg.lone === 'raised' && (input.history || []).some((e) => fpAggr(e.act)))) return { why: 'lone' };
-    if (!n && k > 1 && cfg.many !== true && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
+    if (!n && k > 1 && cfg.many !== true && !A.alone && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
     const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
@@ -10717,7 +10736,7 @@
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyBig, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

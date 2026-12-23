@@ -431,6 +431,27 @@ test('policy before the flop: with several friends left it can play only where a
   assert.ok(n.one >= 2 && n.cheap >= 3 && n.raised >= 3, JSON.stringify(n));
 });
 
+test('policy before the flop: just calling the big blind first in (FRIEND_POLICY.limp, off) in place of a fold, today\'s advice everywhere else', () => {
+  assert.strictEqual(E.FRIEND_POLICY.limp, null);
+  const first = (x) => x.opponents.length > 1 && !(x.heroBet > 0) && x.stack > x.toCall && x.history.every((e) => ['sb', 'bb', 'fold'].includes(e.act)), hands = [[17, 13], [30, 26], [1, 20], [28, 25], [50, 49]];
+  const n = { first: 0, limp: 0, fold: 0, raise: 0, other: 0 }, opens = at(0, 2, first).slice(0, 5).concat(at(0, 3, first).slice(0, 5), at(0, 4, first).slice(0, 3));
+  const spots = opens.flatMap((x, i) => [x].concat(hands.slice(0, i % 2 ? 5 : 3).map((h) => Object.assign({}, x, { hero: h })))).concat(at(0, 1).slice(0, 3), at(0, 2, (x) => !first(x)).slice(0, 5), at(0, 3, (x) => !first(x)).slice(0, 5), at(3, 2).slice(0, 1));
+  for (const x of spots) {
+    const bb = x.bigBlind, cfg = (o) => Object.assign({ lone: false, many: false }, PF, o), go = (o) => E.analyzeSync(Object.assign({}, x, small, { preflopIterations: 60, mix: false, policy: cfg(o) }));
+    const off = go({}), on = go({ limp: 0.25 }), list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0]);
+    if (!first(x) || off.best.kind !== 'fold') { assert.deepStrictEqual([list(on), on.policy, on.equity], [list(off), off.policy, off.equity]); n[first(x) ? 'raise' : 'other']++; continue; }
+    // A fold first in: the policy's own EV of the call decides.
+    assert.deepStrictEqual(off.policy, { used: false, why: 'many' }); assert.ok(!list(off).some((o) => o[0] === 'call')); n.first++;
+    const q = E.policySolve(x, E.policyOf({ policy: cfg() }), [{ kind: 'fold', amount: 0 }, { kind: 'call', amount: x.toCall }], { alone: true }), ev = q.acts[1].ev, never = go({ limp: 1e6 });
+    assert.deepStrictEqual(list(never), list(off)); close(never.policy.limp, ev, 1e-3);
+    if (ev < 0.25 * bb) { n.fold++; assert.deepStrictEqual(list(on), list(off)); assert.deepStrictEqual(on.policy, { used: false, why: 'many', limp: Math.round(ev * 1000) / 1000 }); continue; }
+    n.limp++; assert.deepStrictEqual([on.best.kind, on.best.amount, on.best.label], ['call', x.toCall, 'Call']); close(on.best.ev, ev, 1e-9); close(on.margin, ev - on.runnerUp.ev, 1e-9); assert.ok(on.policy.used && !on.mix && on.runnerUp.kind !== 'call'); close(on.policy.limp, ev, 1e-3); close(on.equity.share, q.eq, 1e-12);
+    assert.deepStrictEqual([on.policy.main.kind, on.policy.w, on.policy.acts.length], ['fold', 1, 2]); assert.deepStrictEqual(list(on).slice(1).sort(), list(off).sort(), 'the usual options stay on the list');
+    const t = new T({ players: {} }); t.hand = { board: [], finished: false }; t.noteAdvice('Call', 1, on, (sc) => sc.kind); const a = t.hand.advice[0]; close(a.policy.limp, ev, 0.01, 'the hand log'); assert.strictEqual(a.kind, 'call'); assert.deepStrictEqual(adviceProblems(x, on), []);
+  }
+  assert.ok(n.limp >= 5 && n.fold >= 5 && n.raise >= 3 && n.other >= 8, JSON.stringify(n));
+});
+
 test('policy before the flop: bigger first raises (FRIEND_POLICY.big, off) where nobody raised, on top of the usual pick or the policy\'s', () => {
   const B = { f: [2.2, 3, 4], to: 12, over: 0.5 }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), bet = (o) => o.kind === 'bet' || o.kind === 'raise'; assert.strictEqual(E.FRIEND_POLICY.big, null);
   const n = { none: 0, sizes: 0, grown: 0, same: 0, weak: 0, both: 0, onBoth: 0 }, first = [2, 3, 4, 5].flatMap((k) => at(0, k, (x) => !up(x)).slice(0, 9)), strong = [[50, 49], [47, 46], [51, 47], [44, 40]];

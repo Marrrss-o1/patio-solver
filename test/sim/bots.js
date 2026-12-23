@@ -443,6 +443,11 @@ const HOME_DEFAULT = {
   // All logs to 15 Dec: friends who limped re-raised hero's first raise 0.020 of the time (n 833) and each other's 0.034
   // (647); the v19r bots 0.06 to 0.11, which punishes hero's raises over limpers where the friends don't.
   limpRR: null,
+  // overLimp { odds: { 3, 4, 5 }, size } (23 Dec; null: off, bit-identical): with a limper in and nobody raised yet, the share
+  // the bot raises x odds[players at the table, 5 for five or more] in odds, and its raise-to x size. First answers over
+  // limps, all logs to 15 Dec: friends raise 0.167 / 0.177 / 0.273 of the time at 3 / 4 / 5+ players (n 544 / 819 / 977) to a
+  // median 4bb; the v19r bots' own policy over one limp 0.24 / 0.17 / 0.22, to 5bb.
+  overLimp: null,
   // huFold [over a limp, first in, slope] (23 Dec; null: off, bit-identical): at a two-player table, facing hero's first
   // raise with chips behind (at least half the call left after it), the bot folds sigmoid(x + slope x ln(raise-to / 4bb)) of
   // its hands, x by whether it limped, in place of its size buckets, which fold less to an open of 8 to 10bb than to one of
@@ -571,12 +576,14 @@ function homeBot(params) {
           const sbRow = P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null;
           let rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
           if (P.pfU) { playTop = Math.min(0.97, 1 - oddsS(1 - playTop, Math.exp(P.pfU.f))); rTop = Math.min(playTop * 0.99, oddsS(rTop, Math.exp(P.pfU.r))); }
+          const OL = P.overLimp && v.limpers > 0 ? P.overLimp : null, olx = OL && OL.odds ? OL.odds[Math.min(5, v.n)] : null;
+          if (olx != null) rTop = Math.min(playTop * 0.99, oddsS(rTop, olx));
           let pR = sig((rTop - pct) / w);
           const pPlay = Math.max(pR, sig((playTop - pct) / w));
           if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
           if (P.pfTrap > 0) pR = (1 - P.pfTrap) * pR + P.pfTrap * Math.min(1, softShare(rTop, playTop, w) / Math.max(1e-6, softShare(1, playTop, w))) * pPlay;
           const out = [];
-          const open = Math.max(2, P.openBB) * bb + bb * v.limpers;
+          const open = (Math.max(2, P.openBB) * bb + bb * v.limpers) * (OL && OL.size > 0 ? OL.size : 1);
           // Open sizes spread around their usual size.
           let sh = P.openShove || 0, shA = sh;
           const B = P.bigOpen;
