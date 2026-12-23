@@ -720,7 +720,8 @@ bots, seed and block size), so a third arm can be added later without replaying 
   players (n 544 / 819 / 977) to a median 4bb (quartiles 3 / 4 / 5). The v19r bots by their own policy over one limp (small / big
   blind, and before them the later seats; seats drawn by seatWeight): 0.246 / 0.233 at 3, 0.182 / 0.175 / 0.160 at 4, 0.236 / 0.226
   / 0.206 at 5, to 5bb (quartiles 4 / 5 / 6). With it 0.179 / 0.169, unchanged, 0.281 / 0.271 / 0.248, to 4bb (quartiles 3 / 4 /
-  5). Use it with `limpRR` for anything that makes hero limp more or raise over limps less. Measure shares like this from the
+  5). Use it with `limpRR` for anything that makes hero limp more or raise over limps less, and since v1.9.3, where the advice open-limps
+  itself, for every run with three or more players. Measure shares like this from the
   policy itself (all 1,326 hands), not from a short run: a block seats two to four regulars, so 300 deals said 0.31 at 3 players.
 * Folds to hero's first raise at two-player tables (23 Dec, `--bot-params '{"huFold":[-2.44,-1.39,0.78]}'`; off by default and
   then bit-identical): at a table of two, facing hero's first raise with chips behind, a bot folds sigmoid(x + slope x

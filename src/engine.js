@@ -10338,7 +10338,7 @@
   }
 
   // ---- Before the flop ----
-  // The same model before the flop (FRIEND_POLICY.streets with 0 in it; off). His opponents' cards are dealt from the
+  // The same model before the flop (FRIEND_POLICY.preflop). His opponents' cards are dealt from the
   // ranges the policy leaves them: against one of them every class of hands, with several `deals` joint deals (each friend's
   // draws spread evenly over his range, card removal exact) with `boards` boards each. A friend's answer depends on his own
   // cards and the public state, so a line's weight on a deal is the product of the answers along it, and hero takes his
@@ -10355,7 +10355,8 @@
   // let them fold a sixth of the time to an all-in one chip over the call.
   const FP_PF = {
     deals: 1600, boards: 14, eps: 0.0015, cap: 5, open: [3.3, 5.6, 21], openJam: 0.5, re: [1.85, 3.4, 8.7], re2: 1.55, reJam: 0.62, jam: 0.6,
-    raise: 1, heroJam: 0.45, later: 1.6, tiny: 0.1, tilt: { c: 1.1, from: 15 }, edge: [0.06, 0.1], flop: null,
+    raise: 1, heroJam: 0.45, later: 1.6, tiny: 0.1, tilt: { c: 1.1, from: 15 }, edge: [0.06, 0.1],
+    flop: { one: 0.24, x: 0.05, xp: 0.349, n: -0.071, conn: 0.108, su: 0.064, hr: -0.145, fr: -0.171, ip: 0.044, rr: -0.066 },
   };
   const fpCopyPre = (S) => { const D = fpCopy(S), p = S.pre; D.pre = { raises: p.raises, limps: p.limps, callers: p.callers, seq: p.seq.map((q) => q.slice()), top: p.top.slice(), blind: p.blind }; return D; };
   function fpDoPre(S, i, kind, amt) { const D = fpCopyPre(S); fpAct(D, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return D; }
@@ -10419,7 +10420,8 @@
   // What the betting after the flop brings hero over the pots checked down, as a share of the pot. q: { s his share if it
   // were checked down, spr, n friends in, after: how many of them with chips act after him, last: who raised last (0
   // nobody, 1 hero, 2 a friend still in, 3 one who folded), raises, hc his class }.
-  // `flop` { one, x, xp, n, conn, su, hr, fr, ip, rr }: x how far his share is from a fair one in log-odds (xp only above it),
+  // `flop` { one, x, xp, n, conn, su, hr, fr, ip, rr }, fitted on 78,000 single flops of Marwin's decisions priced against
+  // the friends (hands before #2500; sims/2026-12-23-preflop): x how far his share is from a fair one in log-odds (xp only above it),
   // n the friends in (log2), conn and su his hand's connected and suited cards, hr / fr he or a friend raised last, ip
   // nobody with chips acts after him, rr somebody re-raised.
   function fpFlopEdge(T, q) {
@@ -10545,7 +10547,8 @@
   // numbers (their parts checkedTo and foldBefore) replace the policy's in the cell each part is about, where the part
   // applied: his bet rate after hero's check, and his fold to hero's lead (true: both of them, false: neither). The policy
   // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's failed their simulator runs.
-  // `preflop` (off): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
+  // `preflop` (on since v1.9.3 as `lone`, `many` and `limp` leave it: where hero faces a raise with two or more friends left,
+  // and open limps): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
   // `margin0` how many big blinds more its pick has to be worth than the usual one, `lone` with one opponent left: true the
   // policy plays, 'raised' only where somebody raised, false the usual advice stands, `many` with two or more left: true the
   // policy plays, a number only where a call costs more than that many big blinds, false never, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
@@ -10558,10 +10561,10 @@
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
   // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
-  // `limp` (off; a number of big blinds): first in without a blind, with two or more friends to act, the usual advice only
+  // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
   // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
   // the policy puts it that many big blinds or more above folding.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, many: true, fair: 1, big: null, limp: null, pf: null };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));

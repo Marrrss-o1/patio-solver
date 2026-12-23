@@ -796,6 +796,7 @@ function slim(r) {
       if (r.mix) kv.push(['Close spot, mix it', esc(r.mix.map(function (m) { return m.label + ' ' + pct(m.freq); }).join(' · '))]);
       if (r.equity) kv.push(['Equity vs their ranges', pct(r.equity.share)]);
       if (r.toCall > 0) kv.push(['Needed to call', pct(r.potOdds)]);
+      if (r.street === 0 && r.solver && r.solver.kind === 'policy' && best.kind === 'call' && r.equity && r.equity.share < r.potOdds) kv.push(['Why call', 'Wins it back after the flop, when you hit']);
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);

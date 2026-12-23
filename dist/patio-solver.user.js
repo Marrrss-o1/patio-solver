@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.9.2
+// @version      1.9.3
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -8868,8 +8868,9 @@ function ENGINE() {
       if (!PLC) return r;
       const was = r.best, menu = policyMenu(r), bigs = policyBig(input, PLC, menu, was), asked = menu.concat(bigs.filter((o) => !menu.includes(o)));
       let q = policyDone || (policyDone = policyRun(asked, { parts: input.policyParts })), cfg = PLC;
-      // One friend left where the policy stays out (`lone`): only whether a bigger first raise replaces the usual one.
-      const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, alone = !!one && q.why === 'lone';
+      // Where the policy stays out, with one friend left (`lone`) or in the big blind over several limps (`many`, big.option):
+      // only whether a bigger first raise replaces the usual one.
+      const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, out0 = q.why, alone = (!!one && out0 === 'lone') || (bigs.length > 0 && !!PLC.big.option && out0 === 'many');
       if (alone) { q = policyRun(asked, { alone: true }); cfg = Object.assign({}, PLC, { w0: 0 }); }
       // First in with several friends to act, where the usual advice folds: just calling the big blind (FRIEND_POLICY.limp).
       const lim = q.why === 'many' ? policyLimp(input, PLC, was) : null;
@@ -8892,7 +8893,7 @@ function ENGINE() {
         const c = all.filter((a) => a.big && a.amount > 1.03 * best.amount).sort((a, b) => b.policyEv - a.policyEv)[0], over = one ? one.over : PLC.big.over;
         if (c && (over == null || c.policyEv - best.policyEv >= Math.max(over * bigBlind, 1e-9))) { c.ev = best.ev + c.policyEv - best.policyEv; grown = best; best = c; }
       }
-      if (alone && !grown) return Object.assign(r, { policy: { used: false, why: 'lone' } });
+      if (alone && !grown) return Object.assign(r, { policy: { used: false, why: out0 } });
       const rest = lim ? r.ranked.filter((o) => !acts.some(like(o))).map((o) => ({ kind: o.kind, amount: o.amount, label: o.label, sizeLabel: o.sizeLabel, ev: o.ev, se: 0, foldPct: o.foldPct || 0 })) : [], ranked = [best].concat(acts.filter((a) => a !== best).concat(rest).sort((a, b) => b.ev - a.ev));
       const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
@@ -10353,7 +10354,7 @@ function ENGINE() {
   }
 
   // ---- Before the flop ----
-  // The same model before the flop (FRIEND_POLICY.streets with 0 in it; off). His opponents' cards are dealt from the
+  // The same model before the flop (FRIEND_POLICY.preflop). His opponents' cards are dealt from the
   // ranges the policy leaves them: against one of them every class of hands, with several `deals` joint deals (each friend's
   // draws spread evenly over his range, card removal exact) with `boards` boards each. A friend's answer depends on his own
   // cards and the public state, so a line's weight on a deal is the product of the answers along it, and hero takes his
@@ -10370,7 +10371,8 @@ function ENGINE() {
   // let them fold a sixth of the time to an all-in one chip over the call.
   const FP_PF = {
     deals: 1600, boards: 14, eps: 0.0015, cap: 5, open: [3.3, 5.6, 21], openJam: 0.5, re: [1.85, 3.4, 8.7], re2: 1.55, reJam: 0.62, jam: 0.6,
-    raise: 1, heroJam: 0.45, later: 1.6, tiny: 0.1, tilt: { c: 1.1, from: 15 }, edge: [0.06, 0.1], flop: null,
+    raise: 1, heroJam: 0.45, later: 1.6, tiny: 0.1, tilt: { c: 1.1, from: 15 }, edge: [0.06, 0.1],
+    flop: { one: 0.24, x: 0.05, xp: 0.349, n: -0.071, conn: 0.108, su: 0.064, hr: -0.145, fr: -0.171, ip: 0.044, rr: -0.066 },
   };
   const fpCopyPre = (S) => { const D = fpCopy(S), p = S.pre; D.pre = { raises: p.raises, limps: p.limps, callers: p.callers, seq: p.seq.map((q) => q.slice()), top: p.top.slice(), blind: p.blind }; return D; };
   function fpDoPre(S, i, kind, amt) { const D = fpCopyPre(S); fpAct(D, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return D; }
@@ -10434,7 +10436,8 @@ function ENGINE() {
   // What the betting after the flop brings hero over the pots checked down, as a share of the pot. q: { s his share if it
   // were checked down, spr, n friends in, after: how many of them with chips act after him, last: who raised last (0
   // nobody, 1 hero, 2 a friend still in, 3 one who folded), raises, hc his class }.
-  // `flop` { one, x, xp, n, conn, su, hr, fr, ip, rr }: x how far his share is from a fair one in log-odds (xp only above it),
+  // `flop` { one, x, xp, n, conn, su, hr, fr, ip, rr }, fitted on 78,000 single flops of Marwin's decisions priced against
+  // the friends (hands before #2500; sims/2026-12-23-preflop): x how far his share is from a fair one in log-odds (xp only above it),
   // n the friends in (log2), conn and su his hand's connected and suited cards, hr / fr he or a friend raised last, ip
   // nobody with chips acts after him, rr somebody re-raised.
   function fpFlopEdge(T, q) {
@@ -10560,21 +10563,24 @@ function ENGINE() {
   // numbers (their parts checkedTo and foldBefore) replace the policy's in the cell each part is about, where the part
   // applied: his bet rate after hero's check, and his fold to hero's lead (true: both of them, false: neither). The policy
   // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's failed their simulator runs.
-  // `preflop` (off): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
+  // `preflop` (on since v1.9.3 as `lone`, `many` and `limp` leave it: where hero faces a raise with two or more friends left,
+  // and open limps): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
   // `margin0` how many big blinds more its pick has to be worth than the usual one, `lone` with one opponent left: true the
   // policy plays, 'raised' only where somebody raised, false the usual advice stands, `many` with two or more left: true the
   // policy plays, a number only where a call costs more than that many big blinds, false never, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
   // with less, and none bigger), pf: fields that replace FP_PF's. w0 0 keeps the usual pick (what is left is `big`).
   // `big` (off): { f, to, over }: where nobody has raised, two or more friends are left and the pick is a bet or raise with
   // a fair share of the pot, raises of f x the pot, beyond the usual menu's 1.6, up to a raise-to of `to` big blinds: the
-  // one the policy's EV likes best replaces the pick when it puts it `over` big blinds or more above it.
+  // one the policy's EV likes best replaces the pick when it puts it `over` big blinds or more above it. `big.option`: only
+  // in the big blind over limps, where the usual advice raises; where the policy stays out (`many`) it is asked for nothing
+  // else there.
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
   // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
-  // `limp` (off; a number of big blinds): first in without a blind, with two or more friends to act, the usual advice only
+  // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
   // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
   // the policy puts it that many big blinds or more above folding.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, margin0: 0, lone: true, many: true, fair: 1, big: null, limp: null, pf: null };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10605,6 +10611,7 @@ function ENGINE() {
       }
       return out;
     }
+    if (B.option && (tc > 1e-9 || !was || (was.kind !== 'bet' && was.kind !== 'raise'))) return out;
     for (const f of B.f || []) { const a = roundChips(tc + f * (input.pot + tc), bb); if (a > most + 1e-9 && a < 0.9 * stack && hb + a <= B.to * bb + 1e-9 && !out.some((o) => o.amount === a)) add(a); }
     return out;
   }
@@ -14352,7 +14359,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.9.2";
+var PATIO_VERSION = "1.9.3";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -15152,6 +15159,7 @@ function slim(r) {
       if (r.mix) kv.push(['Close spot, mix it', esc(r.mix.map(function (m) { return m.label + ' ' + pct(m.freq); }).join(' · '))]);
       if (r.equity) kv.push(['Equity vs their ranges', pct(r.equity.share)]);
       if (r.toCall > 0) kv.push(['Needed to call', pct(r.potOdds)]);
+      if (r.street === 0 && r.solver && r.solver.kind === 'policy' && best.kind === 'call' && r.equity && r.equity.share < r.potOdds) kv.push(['Why call', 'Wins it back after the flop, when you hit']);
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
