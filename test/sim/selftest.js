@@ -197,7 +197,40 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
   ok(few.fork.skipped > 0 && !all.fork.skipped && all.fork.forked > 0, 'nothing skipped, or nothing forked');
   ok(JSON.stringify(all.deals) === JSON.stringify(few.deals), '--fork-skip changed the block');
+  // --fork-share and --fork-skip post: a change before the flop only, both arms on one tracker and B not asked after the flop.
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
+  const pk = Object.assign({}, base, { hands: '4', block: '4', players: '3', bots: 'friends', warm: '40', seed: '8', 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{"policy":{"preflop":false}}', 'b-opts': '{"policy":{"preflop":true,"w0":1,"lone":true,"many":true,"limp":null}}' });
+  const two = playBlock(buildConfig(pk), 0), one = playBlock(buildConfig(Object.assign({ 'fork-skip': 'post', 'fork-share': true }, pk)), 0); let refused = false;
+  if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  ok(one.fork.skipped > 0 && two.fork.forked > 0 && JSON.stringify(two.deals) === JSON.stringify(one.deals), '--fork-share or --fork-skip post changed the block');
+  try { playBlock(buildConfig(Object.assign({}, pk, { 'fork-share': true, 'b-opts': '{"raiseMix":false}' })), 0); } catch (e) { refused = /do not read the table alike/.test(e.message); }
+  ok(refused, '--fork-share took two arms with different reads');
   console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out (${oh.fork.rolled} with other hands), ${all.fork.forked} of ${all.fork.hands} forked on Mark's part, ${few.fork.skipped} decisions skipped`);
+}
+// --fork-spot: only hands whose first decision is of one kind are played. A block's first hand starts from the same reads as in
+// the plain same-reads run, so there it gives the same hand to the chip when it forks and the same decision when it doesn't.
+{
+  const { blockKey } = require('./run.js');
+  const was = process.env.BOTPROFILES; process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
+  const base = { hands: '400', players: '4', bots: 'friends', block: '1', dup: '0', warm: '20', iters: '300', 'river-iters': '30', seed: '5', diag: true, quiet: true, 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{"policy":false}', 'b-opts': '{"policy":false,"pfBetFracs":[2.6]}' };
+  const plain = buildConfig(base), spot = buildConfig(Object.assign({ 'fork-spot': 'option', 'fork-share': true, 'fork-skip': 'post' }, base)), n = { blocks: 0, spots: 0, forked: 0 };
+  // Every fourth deal has hero in the big blind.
+  for (let b = 2; b < 110; b += 4) {
+    const s = playBlock(spot, b), y = s.deals[0], x = playBlock(plain, b), z = x.deals[0], seen = z.A.rots[0][4][0], opt = !!seen && seen[0] === 0 && !(seen[1] > 0) && seen[8] >= 2; n.blocks++;
+    ok(s.fork.hands === 1 && !!s.fork.spots === opt, '--fork-spot played a hand of another kind, or missed one: ' + JSON.stringify([s.fork, seen]));
+    if (!s.fork.spots) { ok(y.A.adj === 0 && y.B.adj === 0 && !y.A.rots[0][4].length, 'a hand of another kind has a result'); continue; }
+    n.spots++; ok(JSON.stringify(y.A.rots[0][4][0]) === JSON.stringify(seen), "--fork-spot changed A's decision");
+    if (s.fork.forked) { n.forked++; ok(z.A.adj === y.A.adj && z.B.adj === y.B.adj && z.d0 === y.d0 && JSON.stringify(z.B.rots) === JSON.stringify(y.B.rots), '--fork-spot gave a changed hand another result'); } else ok(y.A.adj === 0 && y.B.adj === 0 && !(x.fork.forked && JSON.stringify(z.B.rots[0][4][0]) !== JSON.stringify(seen)), '--fork-spot stopped a hand B plays differently');
+  }
+  ok(n.spots >= 6 && n.forked >= 3, 'too few hands for --fork-spot: ' + JSON.stringify(n));
+  // More hands in one block: every one from the reads of the warm-up, the same whatever was played before it.
+  const more = (h, o) => playBlock(buildConfig(Object.assign({}, base, { 'fork-spot': 'option', 'fork-share': true, 'fork-skip': 'post', block: String(h), hands: String(h), seed: '6' }, o || {})), 0), few = more(7), many = more(15);
+  ok(many.fork.hands === 15 && many.fork.spots > 1 && few.deals.every((r, i) => JSON.stringify(r) === JSON.stringify(many.deals[i])), 'a hand of --fork-spot depends on those before it');
+  ok(blockKey(spot) !== blockKey(buildConfig(Object.assign({ 'fork-share': true, 'fork-skip': 'post' }, base))), '--fork-spot not in the block key');
+  let threw = 0; for (const o of [{ 'fork-spot': 'other' }, { 'fork-check': true }]) try { more(1, o); } catch (e) { if (/--fork-spot/.test(e.message)) threw++; }
+  ok(threw === 2, '--fork-spot accepted an unknown spot or --fork-check');
+  if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
 // them (hands in one fixed order) is uniform.

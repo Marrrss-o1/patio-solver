@@ -34,7 +34,9 @@ function trackerData(tr) {
 // opts: { src: directory holding engine.js and tracker.js (default: this checkout's src/),
 //         solver: extra analyzeSync input (e.g. { preflopSolver: false }), iters, riverIters, budget, tableStyle, db,
 //         clock: a function for the tracker's time (run.js --fork: the same times in a copy as in the original),
-//         state: another agent's snapshot() to start from (agent.clone()) }
+//         state: another agent's snapshot() to start from (agent.clone()),
+//         share: another agent whose tracker this one asks instead of keeping its own (run.js --fork-share: the same table
+//         history and the same reads, watched once; copies of it get their own tracker) }
 // Without a budget, iters and riverIters default to 3,000 and 120; with one they override the budget's.
 function solverAgent(opts = {}) {
   const src = opts.src || path.join(__dirname, '..', '..', 'src');
@@ -52,7 +54,8 @@ function solverAgent(opts = {}) {
     if (fs.readFileSync(path.join(src, 'engine.js'), 'utf8').includes('input.blueprintObj')) bpObj = loaded;
     else E.setBlueprint(loaded);
   }
-  const tracker = new T(opts.db && !opts.state ? JSON.parse(JSON.stringify(opts.db)) : { players: {} });
+  const shared = opts.share || null;
+  const tracker = shared ? shared.tracker : new T(opts.db && !opts.state ? JSON.parse(JSON.stringify(opts.db)) : { players: {} });
   // agent.clone(): the other agent's tracker, mid-hand or between hands, as it stood when the snapshot was taken.
   if (opts.state) Object.assign(tracker, structuredClone(opts.state.tracker));
   if (opts.clock) tracker.clock = opts.clock;
@@ -80,8 +83,8 @@ function solverAgent(opts = {}) {
   // And its mixed raise ranges (input.raiseMix, RAISE_MIX), which the shows of raisers are scored on.
   const rmOpt = opts.solver && opts.solver.raiseMix;
   if (rmOpt !== undefined) scoreCtx = Object.assign({}, scoreCtx || {}, { raiseMix: rmOpt });
-  tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool(), scoreCtx);
-  if (typeof E.makePredictor === 'function') {
+  if (!shared) tracker.scorer = (show, tally) => E.scoreShow(show, tally, style, pool(), scoreCtx);
+  if (!shared && typeof E.makePredictor === 'function') {
     tracker.predictor = E.makePredictor(() => style, predPool, rlOpt !== undefined ? { raiseLink: rlOpt } : undefined); tracker.fitVersion = E.FIT_VERSION;
     // A clone: one throwaway prediction on the pool the original's predictor last refreshed on.
     if (opts.state && opts.state.pred && opts.state.pred.seen) { pred.primed = opts.state.pred.pool; tracker.predictor({}, { kind: 'pf' }); pred.primed = null; }
@@ -98,10 +101,10 @@ function solverAgent(opts = {}) {
     extra.policy = Object.assign({}, extra.policy, { params: { KN: raw.KN, KP: raw.KP, Q: raw.Q, Sp: raw.Sp, sub: raw.sub || raw.final } });
   }
   const pol = typeof E.policyOf === 'function' ? E.policyOf(extra) : null;
-  if ((pol || extra._policyLists) && typeof E.makePolicyRecorder === 'function') tracker.policy = E.makePolicyRecorder(() => style, pool, pol ? pol.params : null);
+  if (!shared && (pol || extra._policyLists) && typeof E.makePolicyRecorder === 'function') tracker.policy = E.makePolicyRecorder(() => style, pool, pol ? pol.params : null);
   // Measurement only: _decay sets the tracker's per-hand decay of counts (0.997); _forget { id, every } drops the read of
   // one player every `every` measured hands, as if they came back on a new account nobody linked.
-  if (extra._decay) tracker.decay = +extra._decay;
+  if (extra._decay && !shared) tracker.decay = +extra._decay;
   const forget = extra._forget || null;
   let handsSeen = opts.state ? opts.state.handsSeen || 0 : 0;
   if (opts.budget && !BUDGETS[opts.budget]) throw new Error('unknown budget ' + opts.budget + ' (' + Object.keys(BUDGETS).join(', ') + ')');
@@ -109,13 +112,15 @@ function solverAgent(opts = {}) {
     ? Object.assign({}, BUDGETS[opts.budget], opts.iters ? { iterations: opts.iters } : {}, opts.riverIters ? { riverIterations: opts.riverIters } : {})
     : { iterations: opts.iters || 3000, riverIterations: opts.riverIters || 120 };
   const agent = {
-    E, T, tracker, stats,
+    E, T, tracker, stats, shared: !!shared,
     // The agent's whole state, and a second agent that starts from it (same code and options, its own tracker): run.js
     // --fork plays a hand's other branch on a copy while the original goes on watching the hand as it was played.
-    snapshot() { return { tracker: trackerData(tracker), pred: { seen: pred.seen, pool: pred.seen ? structuredClone(pred.pool) : undefined }, handsSeen }; },
+    snapshot() { return shared ? shared.snapshot() : { tracker: trackerData(tracker), pred: { seen: pred.seen, pool: pred.seen ? structuredClone(pred.pool) : undefined }, handsSeen }; },
     clone() { return agent.fromSnapshot(agent.snapshot()); },
-    fromSnapshot(state) { return solverAgent(Object.assign({}, opts, { db: null, state })); },
+    // share: an agent whose tracker the copy asks instead of having one of its own (state is then not used).
+    fromSnapshot(state, share) { return solverAgent(Object.assign({}, opts, { db: null, state: share ? null : state, share: share || null })); },
     onEvent(ev, data, snapFn) {
+      if (shared) return;
       if (forget && ev === 'game:stage_began' && data && data.stageType === 'set_blinds' && ++handsSeen % forget.every === 0) {
         for (const id of [].concat(forget.id)) delete tracker.db.players[id];
       }

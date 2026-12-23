@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.9.2
+// @version      1.9.3
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -8862,26 +8862,45 @@ function ENGINE() {
       return m;
     };
     const policyPart = () => (PLC && input.policyShare ? policyRun(policyMenu(null), { share: input.policyShare }).part || null : null);
-    let policyDone = null;
+    let policyDone = null, limpDone = null;
     function result() {
       const r = usualResult();
       if (!PLC) return r;
-      const was = r.best, menu = policyMenu(r), q = policyDone || (policyDone = policyRun(menu, { parts: input.policyParts }));
+      const was = r.best, menu = policyMenu(r), bigs = policyBig(input, PLC, menu, was), asked = menu.concat(bigs.filter((o) => !menu.includes(o)));
+      let q = policyDone || (policyDone = policyRun(asked, { parts: input.policyParts })), cfg = PLC;
+      // Where the policy stays out, with one friend left (`lone`) or in the big blind over several limps (`many`, big.option):
+      // only whether a bigger first raise replaces the usual one.
+      const one = !street && opps.length === 1 && bigs.length ? policyOne(PLC, toCall) : null, out0 = q.why, alone = (!!one && out0 === 'lone') || (bigs.length > 0 && !!PLC.big.option && out0 === 'many');
+      if (alone) { q = policyRun(asked, { alone: true }); cfg = Object.assign({}, PLC, { w0: 0 }); }
+      // First in with several friends to act, where the usual advice folds: just calling the big blind (FRIEND_POLICY.limp).
+      const lim = q.why === 'many' ? policyLimp(input, PLC, was) : null;
+      if (lim) {
+        const l = limpDone || (limpDone = policyRun([was, lim], { alone: true })), c = l.why ? null : l.acts.find((a) => a.kind === 'call');
+        if (!c || !(c.ev >= PLC.limp * bigBlind)) return Object.assign(r, { policy: Object.assign({ used: false, why: 'many' }, c ? { limp: Math.round(c.ev * 1000) / 1000 } : {}) });
+        q = l; cfg = Object.assign({}, PLC, { w0: 1, margin0: 0 });
+      }
       if (q.why) return Object.assign(r, { policy: { used: false, why: q.why } });
-      const w = policyWeight(PLC, opps.length, street), like = (a) => (y) => y.kind === a.kind && Math.abs(y.amount - a.amount) < 1e-6;
+      const w = policyWeight(cfg, opps.length, street), like = (a) => (y) => y.kind === a.kind && Math.abs(y.amount - a.amount) < 1e-6;
       const all = q.acts.map((a) => {
-        const x = menu.find(like(a)), u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
-        return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, ev: ue == null ? (w >= 1 ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
+        const x = menu.find(like(a)) || bigs.find(like(a)) || lim, u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
+        return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, big: bigs.includes(x), ev: ue == null ? (w >= 1 && !bigs.includes(x) ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
       }), acts = all.filter((a) => a.ev != null);
-      const eqUsual = r.equity ? r.equity.share : null, pick = policyPick(acts, was, eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), street, PLC, toCall, opps.length);
+      const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind);
       if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
-      const best = pick.best, ranked = [best].concat(acts.filter((a) => a !== best).sort((a, b) => b.ev - a.ev));
+      // A first raise beyond the usual menu (FRIEND_POLICY.big) in place of the pick.
+      let best = pick.best, grown = null;
+      if (bigs.length && (best.kind === 'bet' || best.kind === 'raise') && !(eqLow < Math.max(policyGuard(PLC, 0, opps.length), one ? one.eq || 0 : 0))) {
+        const c = all.filter((a) => a.big && a.amount > 1.03 * best.amount).sort((a, b) => b.policyEv - a.policyEv)[0], over = one ? one.over : PLC.big.over;
+        if (c && (over == null || c.policyEv - best.policyEv >= Math.max(over * bigBlind, 1e-9))) { c.ev = best.ev + c.policyEv - best.policyEv; grown = best; best = c; }
+      }
+      if (alone && !grown) return Object.assign(r, { policy: { used: false, why: out0 } });
+      const rest = lim ? r.ranked.filter((o) => !acts.some(like(o))).map((o) => ({ kind: o.kind, amount: o.amount, label: o.label, sizeLabel: o.sizeLabel, ev: o.ev, se: 0, foldPct: o.foldPct || 0 })) : [], ranked = [best].concat(acts.filter((a) => a !== best).concat(rest).sort((a, b) => b.ev - a.ev));
       const runnerUp = ranked.find((a) => a.kind !== best.kind) || ranked[1] || null, mine = all.find(like(was)), r3 = (v) => (v == null ? null : Math.round(v * 1000) / 1000);
       const out = finish(ranked, best, runnerUp, runnerUp ? best.ev - runnerUp.ev : Infinity, false, null);
       const bins = street ? fpBins(board, strengths[street]) : null, bare = (w) => { let a = 0, z = 0; for (let k = 0; k < NUM_COMBOS; k++) if (w[k] > 0 && bins[k] !== 65535) { z += w[k]; if (!(bins[k] & 1)) a += w[k]; } return z > 0 ? a / z : null; };
       const call = acts.find((a) => a.kind === 'call' || a.kind === 'check'), need = toCall > 0 && street < 5 && call && call.ev < 0 && q.eq > 0 ? toCall / q.eq - potWin - toCall : 0;
       return Object.assign(out, {
-        equity: { share: q.eq, win: q.eq, tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
+        equity: { share: clamp(q.eq, 0, 1), win: clamp(q.eq, 0, 1), tie: 0 }, impliedOddsNeeded: need > 0 && need < stack ? need : null,
         solver: { kind: 'policy', field: opps.length > 1 ? opps.length : 0, ms: q.ms, nodes: q.nodes },
         // Their likely hands, and how often a bettor has no pair of his own or better, from the policy's ranges.
         opponents: out.opponents.map((o, i) => { const g = q.R.opps.find((x) => x.j === i); return Object.assign(o, { grid: opps[i].pending && !street ? o.grid : rangeGrid(g.w), heroVs: opps.length === 1 ? q.eq : o.heroVs, bluffChance: o.bluffChance == null || !bins ? null : bare(g.w) }); }),
@@ -8890,6 +8909,8 @@ function ENGINE() {
           main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
           acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
           ...(q.modes ? { modes: q.modes } : {}),
+          ...(grown ? { big: { kind: grown.kind, amount: grown.amount, by: r3(best.policyEv - grown.policyEv) } } : {}),
+          ...(lim ? { limp: r3(best.policyEv) } : {}),
         },
       });
     }
@@ -10333,7 +10354,7 @@ function ENGINE() {
   }
 
   // ---- Before the flop ----
-  // The same model before the flop (FRIEND_POLICY.streets with 0 in it; off). His opponents' cards are dealt from the
+  // The same model before the flop (FRIEND_POLICY.preflop). His opponents' cards are dealt from the
   // ranges the policy leaves them: against one of them every class of hands, with several `deals` joint deals (each friend's
   // draws spread evenly over his range, card removal exact) with `boards` boards each. A friend's answer depends on his own
   // cards and the public state, so a line's weight on a deal is the product of the answers along it, and hero takes his
@@ -10341,10 +10362,17 @@ function ENGINE() {
   // The friends' raises by the policy's size classes, at their mean in the logs (1,253 opens, 428 re-raises): opens in big
   // blinds, re-raises x the bet they face (the first class smaller from the third raise on), the biggest class all-in
   // `openJam` / `reJam` of the time, and always once the size takes `jam` of what can be put in.
-  // A flop is worth the pots by hero's share if they were checked down plus what the betting brings him (fpFlopEdge).
+  // A flop is worth the pots by hero's share if they were checked down plus what the betting brings him (fpFlopEdge; `flop`,
+  // or the two flat numbers `edge` when it is null). `tilt`: friends with more than `from` big blinds in hold stronger
+  // hands than the policy's ranges say (hands shown at a showdown): weighed by exp(c ln(chips in / from) (S - 0.5)) by class
+  // where the pots are shared out. `later`: hero raises at a later decision only with that many fair shares of the pot.
+  // `tiny`: facing less than that share of the pot (his call over the pot after it) a friend's folds shrink with the price.
+  // The model knows few such spots (friends with chips in folded 1 of 11 under a tenth of the pot, 1 of 27 under 0.15) and
+  // let them fold a sixth of the time to an all-in one chip over the call.
   const FP_PF = {
     deals: 1600, boards: 14, eps: 0.0015, cap: 5, open: [3.3, 5.6, 21], openJam: 0.5, re: [1.85, 3.4, 8.7], re2: 1.55, reJam: 0.62, jam: 0.6,
-    raise: 1, heroJam: 0.45, edge: [0.06, 0.1],
+    raise: 1, heroJam: 0.45, later: 1.6, tiny: 0.1, tilt: { c: 1.1, from: 15 }, edge: [0.06, 0.1],
+    flop: { one: 0.24, x: 0.05, xp: 0.349, n: -0.071, conn: 0.108, su: 0.064, hr: -0.145, fr: -0.171, ip: 0.044, rr: -0.066 },
   };
   const fpCopyPre = (S) => { const D = fpCopy(S), p = S.pre; D.pre = { raises: p.raises, limps: p.limps, callers: p.callers, seq: p.seq.map((q) => q.slice()), top: p.top.slice(), blind: p.blind }; return D; };
   function fpDoPre(S, i, kind, amt) { const D = fpCopyPre(S); fpAct(D, i, kind, amt, amt > 0 && amt >= S.beh[i] - 1e-9); return D; }
@@ -10408,7 +10436,16 @@ function ENGINE() {
   // What the betting after the flop brings hero over the pots checked down, as a share of the pot. q: { s his share if it
   // were checked down, spr, n friends in, after: how many of them with chips act after him, last: who raised last (0
   // nobody, 1 hero, 2 a friend still in, 3 one who folded), raises, hc his class }.
-  function fpFlopEdge(T, q) { return clamp(q.spr / 4, 0, 1) * (q.n > 1 ? T.edge[1] : T.edge[0]); }
+  // `flop` { one, x, xp, n, conn, su, hr, fr, ip, rr }, fitted on 78,000 single flops of Marwin's decisions priced against
+  // the friends (hands before #2500; sims/2026-12-23-preflop): x how far his share is from a fair one in log-odds (xp only above it),
+  // n the friends in (log2), conn and su his hand's connected and suited cards, hr / fr he or a friend raised last, ip
+  // nobody with chips acts after him, rr somebody re-raised.
+  function fpFlopEdge(T, q) {
+    const h = clamp(q.spr / 4, 0, 1), f = T.flop; if (!f) return h * (q.n > 1 ? T.edge[1] : T.edge[0]);
+    const lg = (p) => { const y = clamp(p, 0.02, 0.98); return Math.log(y / (1 - y)); }, x = lg(q.s) - lg(1 / (q.n + 1)), a = Math.floor(q.hc / 13), b = q.hc % 13, gap = Math.abs(a - b);
+    return h * ((f.one || 0) + (f.x || 0) * x + (f.xp || 0) * Math.max(0, x) + (f.n || 0) * Math.log2(q.n) + (gap > 0 && gap <= 4 ? (f.conn || 0) * (5 - gap) / 4 : 0) + (a < b ? f.su || 0 : 0)
+      + (q.last === 1 ? f.hr || 0 : q.last >= 2 ? f.fr || 0 : 0) + (q.after === 0 ? f.ip || 0 : 0) + (q.raises > 1 ? f.rr || 0 : 0));
+  }
   // policySolve before the flop: the EV of each option (fold = 0), the chance everyone folds to a raise at once, and hero's
   // share of the pot against everyone still in if the hand were checked down from here.
   function policyPre(input, cfg, R, acts) {
@@ -10418,9 +10455,16 @@ function ENGINE() {
     const M = D.M, pool = [], vec = () => pool.pop() || new Float64Array(M), sum = (w, s) => { let v = 0; for (let k = 0; k < M; k++) v += w[k] * s[k]; return v; };
     const maskOf = (seats) => seats.reduce((a, i) => (at[i] < 0 ? a : a | (1 << at[i])), 0); let nodes = 0;
     const liveOf = (S) => { const o = []; for (let i = 0; i < P; i++) if (i !== h && !S.out[i]) o.push(i); return o; };
+    // The friends with many chips in weighed by T.tilt, the weight in all unchanged.
+    const SC = m.pre.map((b) => b[b.length - 3]), lean = (S, w, z) => {
+      const q = []; if (T.tilt) for (let i = 0; i < P; i++) if (i !== h && !S.out[i] && at[i] >= 0 && S.tot[i] > T.tilt.from * bb) q.push([D.cls[at[i]], T.tilt.c * Math.log(S.tot[i] / bb / T.tilt.from)]);
+      if (!q.length) return w;
+      const y = new Float64Array(M); let t = 0; for (let k = 0; k < M; k++) if (w[k] > 0) { let e = 0; for (const [cl, x] of q) e += x * SC[cl[k]]; y[k] = w[k] * Math.exp(e); t += y[k]; }
+      if (!(t > 0)) return w; const f = z / t; for (let k = 0; k < M; k++) y[k] *= f; return y;
+    };
     // The street is over: the pots by share, and the flop's betting when hero and someone else have chips left.
-    const end = (S, w, z) => {
-      const L = fpPots(S, h); let cd = L.ret * z; for (const p of L.pots) cd += p.amt * sum(w, D.share(maskOf(p.el)));
+    const end = (S, w0, z) => {
+      const L = fpPots(S, h), w = lean(S, w0, z); let cd = L.ret * z; for (const p of L.pots) cd += p.amt * sum(w, D.share(maskOf(p.el)));
       if (S.ai[h]) return cd;
       let after = 0, n = 0, deep = 0, nb = 0; for (let i = 0; i < P; i++) { if (i === h || S.out[i]) continue; n++; if (S.ai[i]) continue; nb++; deep = Math.max(deep, S.beh[i]); if (i > h) after++; }
       const spr = Math.min(S.beh[h], deep) / S.pot; if (!nb || !(spr > 0)) return cd;
@@ -10439,9 +10483,9 @@ function ENGINE() {
       const fc = Math.max(0, S.cur - S.stg[h]), room = fpRoom(S, h), c = Math.min(fc, S.beh[h]); let v = fc > 0 ? 0 : -Infinity;
       v = Math.max(v, after(fpDoPre(S, h, fc > 0 ? 'call' : 'check', c), h, w, z) - c * z);
       if (room > fc + 1e-6 && S.pre.raises < T.cap) {
-        // No bluffs at his later decisions either: a raise only with his fair share of the pot or more.
-        const L = liveOf(S);
-        if (!(cfg.fair > 0) || sum(w, D.share(maskOf(L))) >= cfg.fair / (L.length + 1) * z) {
+        // No bluffs at his later decisions either: a raise only with his fair share of the pot or more (T.later of it).
+        const L = liveOf(S), g = Math.max(cfg.fair || 0, T.later || 0);
+        if (!(g > 0) || sum(w, D.share(maskOf(L))) >= g / (L.length + 1) * z) {
           let a = Math.max(2 * fc, fc + T.raise * (S.pot + fc)); if (a >= T.heroJam * room) a = room;
           v = Math.max(v, after(fpDoPre(S, h, 'raise', a), h, w, z) - a * z);
           if (a < room) v = Math.max(v, after(fpDoPre(S, h, 'raise', room), h, w, z) - room * z);
@@ -10449,12 +10493,14 @@ function ENGINE() {
       }
       return v;
     };
+    // The chance he stays in, by class; facing less than T.tiny of the pot his folds shrink with the price.
+    const cont = (c) => { const p = fpPre(m, 'pcont', c), q = T.tiny > 0 ? c.fc / (c.pot + c.fc) / T.tiny : 1; return q < 1 ? p.map((x) => 1 - (1 - x) * q) : p; };
     // A friend's answers: [{ kind, amt, L: likelihood by class, z: weight }], the lines too rare to follow folded into a neighbour.
     const answers = (S, i, w) => {
       const f = at[i], cl = D.cls[f], c = fpFacePre(S, i, R.opps[f].rd), fc = Math.max(0, S.cur - S.stg[i]), room = fpRoom(S, i), rs = S.pre.raises, q = new Float64Array(169), e = [];
       for (let k = 0; k < M; k++) q[cl[k]] += w[k];
       const mass = (L) => { let v = 0; for (let x = 0; x < 169; x++) v += q[x] * L[x]; return v; }, mix = (g) => { const L = new Float64Array(169); for (let x = 0; x < 169; x++) if (q[x] > 0) L[x] = g(x); return L; };
-      const pc = c.fc > 0 ? fpPre(m, 'pcont', c) : null, can = c.canr && room > fc + 1e-6 && rs < T.cap, pr = can ? fpPre(m, 'praise', c) : null;
+      const pc = c.fc > 0 ? cont(c) : null, can = c.canr && room > fc + 1e-6 && rs < T.cap, pr = can ? fpPre(m, 'praise', c) : null;
       if (pc) e.push({ kind: 'fold', amt: 0, L: mix((x) => 1 - pc[x]) });
       e.push({ kind: fc > 0 ? 'call' : 'check', amt: Math.min(fc, S.beh[i]), L: mix((x) => (pc ? pc[x] : 1) * (pr ? 1 - pr[x] : 1)) });
       if (pr) {
@@ -10483,7 +10529,7 @@ function ENGINE() {
         const L = liveOf(S); let z = 0; if (!L.length) { for (let k = 0; k < M; k++) z += w[k]; return z; }
         const j = fpNextActor(S, i); if (j < 0 || j === h) return 0;
         const c = fpFacePre(S, j, R.opps[at[j]].rd); if (!(c.fc > 0)) return 0;
-        const pc = fpPre(m, 'pcont', c), cl = D.cls[at[j]]; for (let k = 0; k < M; k++) w[k] *= 1 - pc[cl[k]];
+        const pc = cont(c), cl = D.cls[at[j]]; for (let k = 0; k < M; k++) w[k] *= 1 - pc[cl[k]];
         S = fpDoPre(S, j, 'fold', 0); i = j;
       }
     };
@@ -10516,11 +10562,25 @@ function ENGINE() {
   // 'main': the ranges start from the usual preflop read instead of the policy's. `modes`: Tada mode's and Mark mode's own
   // numbers (their parts checkedTo and foldBefore) replace the policy's in the cell each part is about, where the part
   // applied: his bet rate after hero's check, and his fold to hero's lead (true: both of them, false: neither). The policy
-  // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's not tested in the simulator.
-  // `preflop` (off): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
-  // `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
-  // with less, and none bigger), pf: fields that replace FP_PF's.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: false, w0: 0.7, fair: 1, pf: null };
+  // ignores the two tags otherwise. Tada's are on (v1.9.2), Mark's failed their simulator runs.
+  // `preflop` (on since v1.9.3 as `lone`, `many` and `limp` leave it: where hero faces a raise with two or more friends left,
+  // and open limps): the policy before the flop too, against up to opps[0] players still in or to act; w0 its weight there,
+  // `margin0` how many big blinds more its pick has to be worth than the usual one, `lone` with one opponent left: true the
+  // policy plays, 'raised' only where somebody raised, false the usual advice stands, `many` with two or more left: true the
+  // policy plays, a number only where a call costs more than that many big blinds, false never, `fair` the guard there (in fair shares of the pot, one over the players in it; no raise the usual advice doesn't make
+  // with less, and none bigger), pf: fields that replace FP_PF's. w0 0 keeps the usual pick (what is left is `big`).
+  // `big` (off): { f, to, over }: where nobody has raised, two or more friends are left and the pick is a bet or raise with
+  // a fair share of the pot, raises of f x the pot, beyond the usual menu's 1.6, up to a raise-to of `to` big blinds: the
+  // one the policy's EV likes best replaces the pick when it puts it `over` big blinds or more above it. `big.option`: only
+  // in the big blind over limps, where the usual advice raises; where the policy stays out (`many`) it is asked for nothing
+  // else there.
+  // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
+  // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
+  // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
+  // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
+  // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
+  // the policy puts it that many big blinds or more above folding.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10535,6 +10595,34 @@ function ENGINE() {
     return !!q && policyStreet(q, n) && k > 0 && k <= (q.opps[n] || 0) && !!fpStart(input);
   }
   const fpWalks = (cfg, n, k) => !!(cfg.walk && k >= (cfg.walk[n] || Infinity));
+  // FRIEND_POLICY.big's sizes for a decision: [{ kind, amount, label, sizeLabel }], none where it doesn't apply. With one
+  // friend left (big.one) they go by the pick `was`, and one of them may be the menu's own.
+  const policyOne = (cfg, tc) => { const O = cfg.big && cfg.big.one; return O ? Object.assign({ min: 1.15, over: 0, eq: 0 }, O, tc > 0 ? O.open : O.limp) : null; };
+  function policyBig(input, cfg, menu, was) {
+    const B = cfg.big, bb = +input.bigBlind || 1, tc = +input.toCall || 0, k = (input.opponents || []).length, hb = +input.heroBet || 0;
+    if (!B || !cfg.preflop || (input.board || []).length || !k || tc > bb * (1 + 1e-9) || (input.history || []).some((e) => fpAggr(e.act))) return [];
+    const up = menu.filter((o) => o.kind === 'bet' || o.kind === 'raise'), out = []; if (!up.length) return out;
+    const most = Math.max(...up.map((o) => o.amount)), stack = input.stack > 0 ? +input.stack : Infinity, add = (a) => out.push({ kind: up[0].kind, amount: a, label: up[0].label, sizeLabel: up[0].kind === 'bet' ? Math.round(a / input.pot * 100) + '% pot' : 'very big raise' });
+    if (k < 2) {
+      const O = policyOne(cfg, tc); if (!O || !was || (was.kind !== 'bet' && was.kind !== 'raise')) return out;
+      for (const t of [].concat(O.to || [])) {
+        const a = roundChips(t * bb - hb, bb), have = up.find((o) => Math.abs(o.amount - a) < 1e-6);
+        if (a < 0.9 * stack && hb + a > O.min * (hb + was.amount) + 1e-9 && !out.some((o) => Math.abs(o.amount - a) < 1e-6)) { if (have) out.push(have); else add(a); }
+      }
+      return out;
+    }
+    if (B.option && (tc > 1e-9 || !was || (was.kind !== 'bet' && was.kind !== 'raise'))) return out;
+    for (const f of B.f || []) { const a = roundChips(tc + f * (input.pot + tc), bb); if (a > most + 1e-9 && a < 0.9 * stack && hb + a <= B.to * bb + 1e-9 && !out.some((o) => o.amount === a)) add(a); }
+    return out;
+  }
+  // FRIEND_POLICY.limp's option for a decision, null where it doesn't apply: hero first in without a blind, two or more
+  // friends to act, and the usual pick `was` is a fold.
+  function policyLimp(input, cfg, was) {
+    const bb = +input.bigBlind || 1, tc = +input.toCall || 0;
+    if (!(cfg.limp > 0) || !cfg.preflop || !was || was.kind !== 'fold' || (input.board || []).length || (input.opponents || []).length < 2) return null;
+    if (+input.heroBet > 0 || Math.abs(tc - bb) > 1e-6 * bb || !(+input.stack > tc) || (input.history || []).some((e) => e.act !== 'sb' && e.act !== 'bb' && e.act !== 'fold')) return null;
+    return { kind: 'call', amount: tc, label: 'Call', sizeLabel: '' };
+  }
   // Whether the workers share out the policy's work on a decision: flops, and turns the walker takes. (Elsewhere the final
   // pass does it alone in a few hundredths of a second.)
   function policyShared(input) { const n = (input.board || []).length; return (n === 3 || (n === 4 && fpWalks(policyOf(input) || {}, 4, (input.opponents || []).length))) && policyRuns(input); }
@@ -10571,6 +10659,8 @@ function ENGINE() {
     const t0 = Date.now(), n = (input.board || []).length, k = (input.opponents || []).length, bb = input.bigBlind > 0 ? +input.bigBlind : 1, A = aux || {};
     if (!policyStreet(cfg, n)) return { why: 'street' };
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
+    if (!n && k === 1 && cfg.lone !== true && !A.alone && !(cfg.lone === 'raised' && (input.history || []).some((e) => fpAggr(e.act)))) return { why: 'lone' };
+    if (!n && k > 1 && cfg.many !== true && !A.alone && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
     const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
@@ -10615,13 +10705,16 @@ function ENGINE() {
     return { acts, eq, R, nodes: X.n, ms: Date.now() - t0, ...(X.md && Object.keys(X.md.used).length ? { modes: X.md.used } : {}) };
   }
   // The pick: the best option by EV; with hero's share (the lower of the two models') under the street's guard, a bet or
-  // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Returns { best,
-  // guard: the option the guard took away }.
-  function policyPick(acts, main, eq, n, cfg, toCall, k) {
+  // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Before the flop
+  // (n 0) the usual pick stands unless the other is worth more than cfg.margin0 big blinds (bb: chips in one) over it.
+  // Returns { best, guard: the option the guard took away }.
+  function policyPick(acts, main, eq, n, cfg, toCall, k, bb) {
     const up = (o) => !!o && (o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (toCall || 0) + 1e-9));
     const by = acts.slice().sort((a, b) => b.ev - a.ev), top = by[0] || null, g = policyGuard(cfg, n, k), most = up(main) ? main.amount + 1e-6 : 0;
-    if (g > 0 && eq < g && up(top) && top.amount > most) { const q = by.find((o) => !up(o) || o.amount <= most); if (q) return { best: q, guard: top }; }
-    return { best: top, guard: null };
+    const was = !n && (cfg.margin0 > 0 || cfg.w0 === 0) && main ? acts.find((a) => a.kind === main.kind && Math.abs(a.amount - main.amount) < 1e-6) : null, stay = (o) => (was && o.ev - was.ev <= cfg.margin0 * (bb || 1) ? was : o);
+    if (was && cfg.w0 === 0) return { best: was, guard: null };
+    if (g > 0 && eq < g && up(top) && top.amount > most) { const q = by.find((o) => !up(o) || o.amount <= most); if (q) return { best: stay(q), guard: top }; }
+    return { best: top && stay(top), guard: null };
   }
   // For the tracker (tracker.policy): one friend's action as the policy sees it, for his own recent offsets (FP_OWN). style
   // and pool as for makePredictor (functions). hand: an object the tracker keeps for the hand (his ranges so far, the
@@ -10666,7 +10759,7 @@ function ENGINE() {
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
@@ -13038,9 +13131,11 @@ ENGINE();
         // The friend policy (engine.js FRIEND_POLICY): its weight in the EVs, the usual advice with its EV by either model
         // and the usual equity, what the no-bluff guard took away, and every option as [kind, amount, policy EV, usual EV,
         // everyone folds]. Where it could not be used: why.
-        if (r.policy) a.policy = !r.policy.used ? { off: r.policy.why } : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
+        if (r.policy) a.policy = !r.policy.used ? Object.assign({ off: r.policy.why }, r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}) : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
           acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {},
-          r.policy.modes ? { modes: r.policy.modes } : {}); // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
+          r.policy.modes ? { modes: r.policy.modes } : {}, // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
+          r.policy.big ? { big: [r.policy.big.kind, r2(r.policy.big.amount || 0), r2(r.policy.big.by)] } : {}, // the pick a bigger first raise replaced (FRIEND_POLICY.big) and how much more it is worth
+          r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}); // just calling the big blind first in (FRIEND_POLICY.limp): what the policy puts it at, taken or (with `off`) not
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
@@ -14264,7 +14359,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.9.2";
+var PATIO_VERSION = "1.9.3";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -15064,6 +15159,7 @@ function slim(r) {
       if (r.mix) kv.push(['Close spot, mix it', esc(r.mix.map(function (m) { return m.label + ' ' + pct(m.freq); }).join(' · '))]);
       if (r.equity) kv.push(['Equity vs their ranges', pct(r.equity.share)]);
       if (r.toCall > 0) kv.push(['Needed to call', pct(r.potOdds)]);
+      if (r.street === 0 && r.solver && r.solver.kind === 'policy' && best.kind === 'call' && r.equity && r.equity.share < r.potOdds) kv.push(['Why call', 'Wins it back after the flop, when you hit']);
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);

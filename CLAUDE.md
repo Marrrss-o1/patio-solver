@@ -160,7 +160,9 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # Since 22 Dec --fork-hands (with --fork-rollouts 24): the other futures deal the bots other
                          # cards too, drawn from what they could hold given their own policy (48 deals: as dealt +8.3 ± 17.6,
                          # with it +7.9 ± 7.1), and --fork-skip tada | mark asks B only where that mode's part acted (a
-                         # switch that can act nowhere else; the same block in a little over half the time).
+                         # switch that can act nowhere else; the same block in a little over half the time). Since 23 Dec
+                         # --fork-skip post --fork-share for changes before the flop only (60% of the time), and --fork-spot option |
+                         # first for a change that acts in one rare spot before the flop (only hands that reach it are played).
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
@@ -223,8 +225,8 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 - Friend policy (v1.9.0, `FRIEND_POLICY`; against several friends since v1.9.1; `input.policy: false` is the v1.8.81
   advice, bit for bit, an object replaces fields; the footer's "Friend model / Old picks" on both panels): one model of
   how a friend plays each hand he can hold picks hero's play after the flop against up to four opponents (`policyRuns`;
-  v1.9.0 had heads-up flops, and turns and rivers against one or two: `{ "opps": { "3": 1, "4": 2, "5": 2 } }`). Preflop
-  and five or more opponents are the older solvers, unchanged. From the 22 Dec audit (Marwin: "audit our whole thing ...
+  v1.9.0 had heads-up flops, and turns and rivers against one or two: `{ "opps": { "3": 1, "4": 2, "5": 2 } }`). Before the
+  flop it plays some spots since v1.9.3 (below); five or more opponents are the older solvers, unchanged. From the 22 Dec audit (Marwin: "audit our whole thing ...
   do whatever you want with development"); private files in audit-2026-12-22/, sims/2026-12-22-policy/ and
   sims/2026-12-22-mwpolicy/.
   - The fault it mends: the reads and the answers were two models. A friend's past calls were read with 45% noise
@@ -341,11 +343,73 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
       needed not below -1 SE). Guard, f5 without the habit tagged as Tada at 3 and 4 players (not below -1 SE): the first -1.55 ± 1.51
       (-1.03 SE, 672 deals, one hand most of it) missed; a second, last one with its rule written first, twice the deals on fresh
       seeds and both parts needed: alone +0.53 ± 0.70, with the first -0.16 ± 0.69 (2,016 deals). 0 solver errors.
-    - Mark's half has its own runs in the same folder. Files: sims/2026-12-22-tadamodes/ (RULE.md, CHUNKS.md, POOL.txt, POOL2.txt).
-  - Before the flop the policy is a switch in work (`preflop`, off; `policyPre`, `FP_PF`): the same friend model answers hero's raises
-    by hand class and size, a flop's worth is hero's raw share plus an edge, and no raise with less than a fair share of the pot
-    (1 over the players in it) that the usual advice doesn't make. Its flop edge is still today's (`fpFlopEdge`, a placeholder), so
-    don't turn it on: sims/2026-12-23-preflop/ (README.md, RULE.md).
+    - Mark's half failed its runs (23 Dec, f1 tagged as Mark; needed above +2 SE with the same reads and the classic run not below -1): same
+      reads -1.7 ± 1.1 bb/100 (heads-up -0.2 ± 1.1, 1,280 deals; 3-handed -2.6 ± 1.6, 640), classic -11.1 ± 7.9 (960). Off for good: the
+      policy with his own offsets already bets him close to how he plays (0.331 against 0.271 done, n 85).
+      Files: sims/2026-12-22-tadamodes/ (RULE.md, CHUNKS.md, POOL.txt, POOL2.txt, POOL-MARK.txt).
+  - Before the flop (v1.9.3, 23 Dec; `policyPre`, `FP_PF`, `policyLimp`; switches `preflop`, `lone`, `many`, `limp`, `big`,
+    `pf`; `input.policy: { preflop: false }` is v1.9.2, bit for bit; private: sims/2026-12-23-preflop/ README.md, RULE.md): the
+    same friend model walks the betting before the flop over 1,600 joint hands of the friends (fold / call / raise by hand,
+    price and spot, each with his own offsets), and a flop is worth hero's share of the pots plus an edge (`pf.flop`: a line in
+    how far he is above a fair share, the friends in, connected and suited hands, who raised last, position, raises; fitted on
+    78,000 single flops of priced decisions before #2500). Friends with 15bb+ in read stronger there (`pf.tilt`), and facing
+    under a tenth of the pot their folds shrink with the price (`pf.tiny`). No-bluff rule there (`fair`): no raise with less
+    than a fair share of the pot (1 over the players in it) that the usual advice doesn't make, and none bigger.
+    - What it plays: facing a raise with two or more friends left (`lone: false, many: 1.01`, w0 0.7), and just calling the big
+      blind first in without a blind, two or more to act, where today's advice folds and the policy puts the limp 0.25bb or more
+      above it (`limp`). Everywhere else the older advice stands. On cards its picks weren't chosen on: +0.291 ± 0.088bb a
+      decision facing a raise (498 decisions; the price that reads friends with many chips in stronger; +0.416 ± 0.092 by the
+      plain one), mostly suited and connected hands that call instead of folding, and +0.55 ± 0.10 / +1.16 ± 0.12bb a limp (63
+      hands).
+    - What it is worth, plainly: about +5 bb/100 over all his hands by the prices (the 88 changed picks since #2500 sum to 104bb
+      over 1,925 hands, 4.7 bb/100 by the stricter price), +8.8 ± 1.4 bb/100 on the bots with the same reads, and no clear gain
+      at three players in either simulator run (+4.0 ± 3.7 and -1.0 ± 8.2).
+    - Yardstick: Logged-hand prices from the first decision on: each option of Marwin's logged decisions played out against
+      friend nets, his own fresh advice in every later line (the tool's first version cut rare lines short and read raises into
+      several friends 1 to 7bb too low; the after-the-flop prices with several friends of 22 Dec used it too). Designed on hands
+      before #2500.
+    - The judge: the 1,782 decisions since #2500, read once. 88 picks change (34 limps, 20 folds that become calls, 18 calls
+      folds, 7 smaller raises): +0.058 ± 0.014bb a decision by the plain price (+4.2 SE), +0.051 ± 0.014 by the other, about
+      1.2bb a changed pick; each part and each half in time above 0 on its own. Four-handed he plays 69.6% of his hands instead
+      of 60.8 and raises as often as before.
+    - Simulator (v19r whose bots answer limps as the friends do: `--bot-params
+      '{"limpRR":[0.21,0.25],"overLimp":{"odds":{"3":0.65,"5":1.3}, "size":0.8}}'`; the table's stacks, live budget, sessions of
+      110 hands; rule set before the runs: same reads above +2 SE with neither part below -1 SE, classic not below -1 SE, no
+      forbidden raise; by Marwin's table sizes, two players counted as 0): same reads +8.8 ± 1.4 bb/100 (+6.1 SE, 4,340 deals;
+      facing a raise +3.7 ± 1.3, limps +5.1 ± 0.7; 3 / 4 / 5 players +4.0 ± 3.7, +13.6 ± 3.3, +26.2 ± 4.2), 0 forbidden raises,
+      0 solver errors; classic +8.2 ± 5.0 (+1.7 SE, 4,784 deals; 3 / 4 / 5 players -1.0 ± 8.2, +8.7 ± 13.7, +36.3 ± 18.1), no
+      loss; its script first printed 2 forbidden raises, which were calls for all his chips counted as raises (found after the
+      look; both blocks played again to the last digit; `pool.js` corrected since). Friends' bots raised 0.31 / 0.46 / 0.64 of
+      the limps. The calls that become folds came out at -3.6 ± 2.0, -1.4 ± 1.5 and -2.5 ± 2.3 (the judge's plain price -0.73 ±
+      0.66bb each): the weak part, for later hands.
+    - Watch: at 40 open limps, more of them raised than 0.40 / 0.46 / 0.74 (3 / 4 / 5+ players) plus 2 SE, or their results well
+      under the price: kit/newhands/limps.js counts them and lists each one's result, in every log review.
+    - Tried and out, each by a rule written before its prices: the policy everywhere with two or more friends left (+0.102 ±
+      0.056bb a decision over three fresh sets of cards, short of its bar; where nobody has raised it loses, mostly by bigger
+      raises); opens of 7 to 12bb with good hands and several friends left (-0.05 ± 0.04); raises of 6 to 15bb at two-player
+      tables (+0.06 ± 0.04, then -0.01 ± 0.03 on fresh cards; `big`, `big.one`). Other sizes on today's menu win nothing there:
+      which size looks best on one set of cards says nothing on the next.
+    - With one friend left the older advice is as good as any other option. It expects too many folds at two-player tables (Tada
+      folds 0.17 of Marwin's opens, read 0.36, n 188; Mark 0.17 against 0.28); a fix from each friend's own answers predicts
+      them better and changes 70 of 666 picks, all near ties, so it isn't built. 48% of Marwin's hands since 30 Nov were at
+      two-player tables.
+    - Open: `big.option`, bigger raises (to about 10bb) from the big blind over two or more limps where the usual advice raises:
+      a hint of about 1bb each on 41 hands, its own simulator test is written (sims/2026-12-23-preflop/sim-bb/).
+    - Checked on the way: Marwin followed the advice at 97 to 98% of his decisions; 572 hands friends showed after he folded had
+      him ahead 0.247 of the time, read 0.256, so his folds are right; neither stack depth nor any one friend stands out in his
+      luck-corrected results; how long a friend thinks does tell strength out of sample but would change 41 of 2,290 picks, all
+      near ties; the friends neither tilt after big pots nor answer Marwin's raising more (45 tests, nothing in both halves:
+      scripts/2026-12-23-tilt/).
+  - After the flop, tried on 23 Dec and out:
+    - Raise sizes the menu doesn't have, facing a bet with half the pot or more by both models (0.35, 0.6, 1.5, 2.2, 3.2 pots;
+      74 of 382 logged decisions, the policy fitted on earlier hands only, priced by friends it never saw;
+      sims/2026-12-23-raisesizes/): -0.59 ± 0.52bb a changed pick. The big ones -2.2 ± 0.5bb each (45), though the friends'
+      folds by raise size are what the model says (488 raises after a friend's bet): a best reply picks the sizes the model
+      knows least about. The small ones +1.9 ± 0.9 (29), which only new hands may decide (kit/newhands Q6).
+    - Friends with many chips in read stronger at a showdown (the form that helps before the flop): -2.1 ± 1.7 nats on 425 shown
+      hands since #2500, so FP_TILT stays as it is (sims/2026-12-23-chiptilt/).
+    - Not gaps: the live solve of a flop against several friends picks as one several times finer does (35 of 35), and on his
+      2,645 priced flops the pick is the right kind of play in nearly every group.
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 2.4 ± 0.5bb
     high (3.3 with v1.8.81 playing the later streets), mostly Tada's bets after Marwin's check
