@@ -375,7 +375,7 @@ function plainPre(x, opts, more) {
       return Math.max(...vs);
     }
     const f = of(j), c = F.facePre(S, j, R.opps[f].rd), cls = D.cls[f], one = (n) => F.pre(m, n, c), rs = S.pre.raises, can = c.canr && rm > fc + EPS && rs < T.cap;
-    const pc = c.fc > 0 ? one('pcont') : null, pr = can ? one('praise') : null, big = pr && one(rs ? 'bigQ' : 'bigO'), huge = pr && one(rs ? 'hugeQ' : 'hugeO');
+    const few = Math.min(1, c.fc / (c.pot + c.fc) / T.tiny), pc = c.fc > 0 ? Array.from(one('pcont'), (q) => 1 - (1 - q) * few) : null, pr = can ? one('praise') : null, big = pr && one(rs ? 'bigQ' : 'bigO'), huge = pr && one(rs ? 'hugeQ' : 'hugeO');
     const line = (kind, amt, g) => { const v = w.map((q, k) => q * g(cls[k])); return go(put(S, j, kind, amt), j, v); };
     let v = pc ? line('fold', 0, (k) => 1 - pc[k]) : 0; const stay = (k) => (pc ? pc[k] : 1);
     v += line(fc > 0 ? 'call' : 'check', Math.min(fc, S.beh[j]), (k) => stay(k) * (pr ? 1 - pr[k] : 1));
@@ -406,29 +406,41 @@ test('policy before the flop: off by default, and the pick and its guard before 
   assert.strictEqual(far({ kind: 'raise', amount: 8 }, 0.6, 5).amount, 12);
 });
 
-test('policy before the flop: with one friend left and nobody raised it can leave the usual advice alone', () => {
-  const cfg = { policy: Object.assign({ lone: false }, PF) }, up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), n = { lone: 0, one: 0, more: 0 };
+test('policy before the flop: with one friend left it can leave the usual advice alone, everywhere or where nobody raised', () => {
+  const up = (x) => x.history.some((e) => e.act === 'raise' || /bet$/.test(e.act)), n = { lone: 0, one: 0, more: 0 };
   for (const x of at(0, 1).concat(at(0, 2).slice(0, 4))) {
-    const inp = Object.assign({}, x, small, { preflopIterations: 60, mix: false }), r = E.analyzeSync(Object.assign({}, inp, cfg)), lone = x.opponents.length === 1 && !up(x); n[lone ? 'lone' : x.opponents.length === 1 ? 'one' : 'more']++;
-    assert.strictEqual(r.policy.used, !lone); if (!lone) continue;
-    assert.strictEqual(r.policy.why, 'lone'); const off = E.analyzeSync(Object.assign({}, inp, { policy: true })); assert.deepStrictEqual([r.best.kind, r.best.amount, r.best.ev], [off.best.kind, off.best.amount, off.best.ev]);
+    const inp = Object.assign({}, x, small, { preflopIterations: 60, mix: false }), one = x.opponents.length === 1; n[!one ? 'more' : up(x) ? 'one' : 'lone']++; let off = null;
+    for (const [lone, stays] of [['raised', one && !up(x)], [false, one], [true, false]]) {
+      const r = E.analyzeSync(Object.assign({}, inp, { policy: Object.assign({ lone }, PF) })); assert.strictEqual(r.policy.used, !stays, `lone ${lone}`); if (!stays) continue;
+      assert.strictEqual(r.policy.why, 'lone'); off = off || E.analyzeSync(Object.assign({}, inp, { policy: true })); assert.deepStrictEqual([r.best.kind, r.best.amount, r.best.ev], [off.best.kind, off.best.amount, off.best.ev]);
+    }
   }
   assert.ok(n.lone >= 2 && n.one >= 2 && n.more >= 2, JSON.stringify(n));
+});
+
+test('policy before the flop: a friend with chips in hardly folds to a few chips more', () => {
+  let n = 0, before = 0;
+  for (const x of at(0, 1, (y) => y.toCall > 4 * y.bigBlind && y.opponents[0].stack > 0.2 * y.pot && y.stack > y.toCall + 0.2 * y.pot).slice(0, 12)) {
+    const opts = [{ kind: 'call', amount: x.toCall }, { kind: 'raise', amount: x.toCall + 0.02 * x.pot }], go = (pf) => run(x, Object.assign({ pf }, PF), opts), r = go({}), old = go({ tiny: 0 }); if (r.why) continue; n++;
+    const [c, few] = r.acts, was = old.acts[1]; close(old.acts[0].ev, c.ev, 0.02 * x.pot, 'the call'); before = Math.max(before, was.foldP);
+    assert.ok(few.foldP <= 0.2 * was.foldP + 1e-9 && few.foldP < 0.03, `folds ${was.foldP} -> ${few.foldP}`); assert.ok(few.ev <= was.ev + 1e-6 * x.pot, 'worth no more than with those folds');
+  }
+  assert.ok(n >= 4 && before > 0.05, `${n} spots, folds before ${before}`);
 });
 
 test('policy before the flop: what a flop brings, by hand', () => {
   const T0 = Object.assign({}, F.preDefaults, { flop: null }), hc = (n) => E._pf.classIndex(n), q = { s: 0.5, spr: 8, n: 1, after: 1, last: 0, raises: 0, hc: hc('K7o'), pot: 6 };
   close(F.flopEdge(T0, q), T0.edge[0], 1e-12); close(F.flopEdge(T0, Object.assign({}, q, { n: 3, spr: 2 })), T0.edge[1] / 2, 1e-12); close(F.flopEdge(T0, Object.assign({}, q, { spr: 0 })), 0, 1e-12);
-  const flop = { one: 0.1, x: 0.01, xp: 0.2, n: -0.03, conn: 0.08, su: 0.05, hr: 0.007, fr: -0.009, ip: 0.004 }, f = (o) => F.flopEdge(Object.assign({}, T0, { flop }), Object.assign({}, q, o));
+  const flop = { one: 0.1, x: 0.01, xp: 0.2, n: -0.03, conn: 0.08, su: 0.05, hr: 0.007, fr: -0.009, ip: 0.004, rr: -0.02 }, f = (o) => F.flopEdge(Object.assign({}, T0, { flop }), Object.assign({}, q, o));
   close(f({}), 0.1, 1e-12, 'a fair share heads-up'); close(f({ hc: hc('98s') }), 0.1 + 0.08 + 0.05, 1e-12, 'one gap apart, suited'); close(f({ hc: hc('J8o') }), 0.1 + 0.04, 1e-12, 'three apart'); close(f({ hc: hc('T5s') }), 0.15, 1e-12); close(f({ hc: hc('77') }), 0.1, 1e-12, 'a pair is not connected');
   close(f({ s: 0.75 }), 0.1 + 0.21 * Math.log(3), 1e-12, 'ahead'); close(f({ s: 0.25 }), 0.1 - 0.01 * Math.log(3), 1e-12, 'behind'); close(f({ s: 0.25, n: 3 }), 0.1 - 0.03 * Math.log2(3), 1e-12, 'fair with three in');
-  close(f({ last: 1 }), 0.107, 1e-12); close(f({ last: 2 }), 0.091, 1e-12); close(f({ last: 3 }), 0.091, 1e-12); close(f({ after: 0 }), 0.104, 1e-12); close(f({ spr: 1 }), 0.025, 1e-12);
+  close(f({ last: 1 }), 0.107, 1e-12); close(f({ last: 2 }), 0.091, 1e-12); close(f({ last: 3 }), 0.091, 1e-12); close(f({ after: 0 }), 0.104, 1e-12); close(f({ raises: 1, last: 1 }), 0.107, 1e-12); close(f({ raises: 2, last: 2 }), 0.071, 1e-12, 're-raised'); close(f({ spr: 1 }), 0.025, 1e-12);
 });
 
 test('policy before the flop: the fast walk against the plain one', () => {
   const spots = at(0, 1).slice(0, 14).concat(at(0, 2).slice(0, 4), at(0, 3).slice(0, 2)), pf = { eps: 0, deals: 60, boards: 3, cap: 3 }; let n = 0, facing = 0;
   for (const x of spots) {
-    const flop = n & 1 ? { one: 0.05, xp: 0.4, n: -0.05, conn: 0.08, su: 0.03, hr: 0.02, ip: 0.03 } : null, more = { pf: Object.assign({}, pf, x.opponents.length > 1 ? { cap: 2 } : {}, { flop, later: n % 3 ? 1.2 : 0 }) }, opts = menuOf(x).filter((o) => o.kind !== 'raise' || o.amount < x.stack), r = run(x, Object.assign({}, PF, more), opts); if (r.why) continue;
+    const flop = n & 1 ? { one: 0.05, xp: 0.4, n: -0.05, conn: 0.08, su: 0.03, hr: 0.02, ip: 0.03, rr: -0.04 } : null, more = { pf: Object.assign({}, pf, x.opponents.length > 1 ? { cap: 2 } : {}, { flop, later: n % 3 ? 1.2 : 0 }) }, opts = menuOf(x).filter((o) => o.kind !== 'raise' || o.amount < x.stack), r = run(x, Object.assign({}, PF, more), opts); if (r.why) continue;
     const p = plainPre(x, opts, more); n++; if (x.toCall > 0) facing++;
     r.acts.forEach((a) => { const j = opts.findIndex((o) => o.kind === a.kind && o.amount === a.amount); close(a.ev, p[j], 1e-6 * (x.pot + x.stack), `${x.opponents.length} friends, ${a.kind} ${a.amount}`); });
   }
