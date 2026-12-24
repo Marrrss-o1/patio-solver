@@ -8872,7 +8872,7 @@
       const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind);
       if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
       // A first raise beyond the usual menu (FRIEND_POLICY.big) in place of the pick.
-      const vote = policyVote(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind, pick.best, inPosition, pot, !!(q.modes && q.modes.cont)), voted = !!(vote && cfg.vote && cfg.vote[street]);
+      const vote = policyVote(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind, pick.best, inPosition, pot, !!(q.modes && q.modes.cont)), say = cfg.vote && cfg.vote[street], voted = !!(vote && say && (say === true || say === (toCall > 0 ? 'call' : 'check')));
       let best = voted ? vote.act : pick.best, grown = null;
       if (bigs.length && (best.kind === 'bet' || best.kind === 'raise') && !(eqLow < Math.max(policyGuard(PLC, 0, opps.length), one ? one.eq || 0 : 0))) {
         const c = all.filter((a) => a.big && a.amount > 1.03 * best.amount).sort((a, b) => b.policyEv - a.policyEv)[0], over = one ? one.over : PLC.big.over;
@@ -10571,7 +10571,8 @@
   // the policy puts it that many big blinds or more above folding.
   // `vote` (off): with one friend left, where the mix and the policy's own EVs disagree in one of these ways, the policy alone
   // decides. { 3: true } the flop, where the mix bets or raises and the policy would take the quiet choice that ends the
-  // street's betting: call his bet, or check behind him; { 5: true } the river, where the mix folds and the policy would call.
+  // street's betting: call his bet, or check behind him ('call', 'check': only that one); { 5: true } the river, where the mix
+  // folds and the policy would call.
   // `vote.behind` (with 3): for the check behind him the policy's folds to the bet are this much fewer in log-odds. Friends who
   // checked fold less to Marwin's flop bet, alone with him, than the policy says: 0.353 of 380 where it says 0.433 with their
   // own offsets on (0.36 fits hands 500 to 2,499, 0.39 the later ones, 0.27 to 0.43 by size, no friend outside the noise).

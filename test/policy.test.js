@@ -639,7 +639,7 @@ test('hand log: both models\' EVs of every option are kept, through both panels\
 test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vote, off), and nothing else', () => {
   assert.strictEqual(E.FRIEND_POLICY.vote, null);
   // The rule on made-up options: [kind, amount, the mix's EV, the policy's EV]; the pick is the mix's best.
-  const cfg = E.policyOf({}), up = [['fold', 0, 0, 0], ['call', 10, 5, 6], ['raise', 40, 7, 4]], out = [['fold', 0, 0, 0], ['call', 10, -1, 2], ['raise', 40, -3, -2]];
+  const cfg = E.policyOf({ policy: { vote: null } }), up = [['fold', 0, 0, 0], ['call', 10, 5, 6], ['raise', 40, 7, 4]], out = [['fold', 0, 0, 0], ['call', 10, -1, 2], ['raise', 40, -3, -2]];
   const v = (l, o) => { const acts = l.map(([kind, amount, ev, policyEv, foldP]) => ({ kind, amount, ev, policyEv, foldP })), q = Object.assign({ n: 3, eq: 0.6, k: 1, tc: 10, main: { kind: 'raise', amount: 40 } }, o), best = acts.slice().sort((x, y) => y.ev - x.ev)[0], r = E.policyVote(acts, q.main, q.eq, q.n, q.behind ? E.policyOf({ policy: { vote: { 3: true, behind: q.behind } } }) : cfg, q.tc, q.k, 1, best, q.ip, 10, q.known); assert.ok(!r || acts.includes(r.act)); return r && r.act.kind + ' ' + r.act.amount + (r.more ? ' more' : ''); };
   assert.deepStrictEqual([v(up), v(up, { n: 4 }), v(up, { n: 5 }), v(up, { k: 2 }), v(up, { tc: 0 }), v([up[0], up[1], ['raise', 40, 7, 6.5]])], ['call 10', null, null, null, null, null]);
   assert.deepStrictEqual([v(out, { n: 5 }), v(out), v(out, { n: 4 }), v(out, { n: 5, k: 2 }), v([out[0], ['call', 10, -1, -0.5], out[2]], { n: 5 })], ['call 10', null, null, null, null]);
@@ -664,6 +664,7 @@ test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vo
     n[s === 3 ? (x.toCall > 0 ? 'flop' : 'behind') : 'river']++; assert.ok(k === 1 && s !== 4 && !w.on && on.policy.vote.on && w.by >= 0 && (x.toCall > 0 || (x.inPosition !== false && w.kind === 'check')), JSON.stringify(w));
     assert.deepStrictEqual([on.best.kind, on.best.amount], [w.kind, w.amount]); assert.deepStrictEqual([off.best.kind, off.best.amount], w.mix); assert.ok((on.best.amount || 0) <= x.toCall + 1e-9 && on.best.kind !== 'fold'); assert.ok(s === 3 ? off.best.amount > x.toCall : off.best.kind === 'fold');
     const only = go(x, { [s === 3 ? 5 : 3]: true }); assert.deepStrictEqual([only.best.kind, only.best.amount], w.mix, 'each street has its own switch');
+    if (s === 3) for (const kind of ['call', 'check']) { const r = go(x, { 3: kind }), mine = (kind === 'call') === x.toCall > 0; assert.deepStrictEqual([r.best.kind, r.best.amount], mine ? [w.kind, w.amount] : w.mix, 'and so has each of the two flop choices'); assert.strictEqual(r.policy.vote.on, mine); }
     const t = new T({ players: {} }); t.hand = { board: [], finished: false }; t.noteAdvice('Call', 1, on, (sc) => sc.kind); const a = t.hand.advice[0].policy.vote; assert.ok(a[0] === w.kind && a[3] === 1); close(a[2], w.by, 0.01, 'the hand log');
   }
   if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.flop >= 2 && n.behind >= 3 && n.more >= 2 && n.river >= 2 && n.no >= 30, JSON.stringify(n));
