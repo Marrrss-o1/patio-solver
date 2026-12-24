@@ -47,6 +47,9 @@
 //                      own advice for hero's later decisions, the check-down value of all runouts as control. B - A of the
 //                      hand is the difference of the two prices: a third of the variance of --fork-rollouts 16 --fork-hands
 //                      in about the same time (24 Dec, 16 forks of one piece both ways). JSON: rprice.js settings over PRICE below
+//   --fork-flops JSON  --fork-price with --fork-spot flop: a hand with hero and one bot left when the flop comes gets several flops
+//                      ([[bb in the middle, how many], ...]: '[[0,1],[4,3],[9,8]]'), its B - A their mean. Pots of 9bb and
+//                      more are few and make most of the noise: 3 to 6 times less of it at 1.9 to 2.2 times the time
 //   --fork-skip NAMES  B's solver is asked only where A's result says one of these parts acted (e.g. tada: result.tadaMode.
 //                      used), for a B that by its own tests answers bit for bit like A everywhere else. Saves nearly half.
 //                      post: B is not asked after the flop (a change that acts before the flop only)
@@ -205,6 +208,7 @@ function buildConfig(args) {
     forkHands: !!args['fork-hands'], forkPost: String(args['fork-skip'] || '').split(',').includes('post'), forkShare: !!args['fork-share'],
     forkSpot: args['fork-spot'] ? String(args['fork-spot']) : null,
     forkSkip: ((x) => (x.length ? x.map((y) => (y === 'vote' || y === 'step' ? y : y + 'Mode')) : null))(String(args['fork-skip'] || '').split(',').filter((x) => x && x !== 'post')),
+    forkFlops: args['fork-flops'] ? JSON.parse(args['fork-flops']) : null,
     forkPrice: args['fork-price'] ? Object.assign({}, PRICE, args['fork-price'] === true ? {} : JSON.parse(args['fork-price'])) : null,
     // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
     oracle: args.oracle || args['oracle-check'] ? oracleRates(args.oracle || true) : null,
@@ -292,14 +296,14 @@ function diagRow(cfg, vw, input, res) {
   // the pick is a bet or raise the guard forbids (hero under half the pot by either model, and the usual pick bets less or
   // not at all), the option the guard took away]. No times here: the same run must give the same rows (selftest.js).
   // `vote`: 1 where FRIEND_POLICY.vote changes the pick or would, 2 where only its fewer folds (vote.behind) do.
-  // `step`: 1 where FRIEND_POLICY.step changes the pick or would.
+  // `step`, where FRIEND_POLICY.step changes the pick or would: 1 first to act, 2 behind his check, 3 facing a bet.
   const po = res.policy && res.policy.used ? res.policy : null, r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
   const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && (o.amount || 0) > (input.toCall || 0) + 1e-6);
   const low = po ? Math.min(res.equity ? res.equity.share : 1, po.main.eq == null ? 1 : po.main.eq) : 1;
   const pol = po ? [po.main.kind, Math.round((po.main.amount || 0) / cfg.bb * 10) / 10, r3(po.main.eq),
     low < 0.5 && up(res.best) && !(up(po.main) && (res.best.amount || 0) <= (po.main.amount || 0) + 1e-6) ? 1 : 0,
     po.guard ? po.guard.kind : 0] : null;
-  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}, po && po.vote ? { vote: po.vote.more ? 2 : 1 } : {}, po && po.step ? { step: 1 } : {}) : null;
+  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}, po && po.vote ? { vote: po.vote.more ? 2 : 1 } : {}, po && po.step ? { step: input.toCall > 0 ? 3 : input.inPosition === false ? 1 : 2 } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
     Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
     res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(used ? [used] : res.sidePot || res.mcRiverFloor ? [null] : [])
@@ -511,7 +515,9 @@ function otherHands(fork, seats, dl, k) {
 const FORK_VERSION = 1;
 // --fork-price's settings (rprice.js): hands of the bots (joint ones against several), cards a street from the flop (turns x rivers)
 // and from the turn (cards), and the budgets of hero's later decisions (replyAt).
-const PRICE = { members: 300, turns: 8, rivers: 2, cards: 48, ctl: false, reply: { iterations: 2000, turnIterations: 60 } };
+const PRICE = { members: 300, turns: 8, rivers: 2, cards: 48, ctl: false, reply: { iterations: 2000, turnIterations: 25 },
+  // Turn cards by the pot at the fork (big blinds): the noise of a price grows with the pot.
+  byPot: [[0, { turns: 3 }], [6, { turns: 4 }], [15, { turns: 5 }], [30, { turns: 7 }]] };
 // --fork-spot. here: what hero sees at his first decision of a hand that is played. street: the one street B is asked on; a hand
 // without a change stops at hero's first decision after it. Without a street B is asked at that first decision only, and the
 // hand stops there once both agree.
@@ -541,6 +547,7 @@ function playBlockFork(cfg, block) {
   let A = heroes[0], B = heroes[1];
   const seats = botSets[0], rolls = Math.max(1, cfg.forkRollouts || 1), PX = cfg.forkPrice || null;
   if (PX && (rolls > 1 || cfg.forkCheck)) throw new Error('--fork-price goes without --fork-rollouts and --fork-check');
+  if (cfg.forkFlops && (!PX || cfg.forkSpot !== 'flop')) throw new Error('--fork-flops goes with --fork-price and --fork-spot flop');
   const fk = { hands: 0, forked: 0, checked: 0, bad: 0, badAt: [], rolled: 0, rollVar: 0 };
   const here = cfg.forkSpot ? SPOTS[cfg.forkSpot] : null, warmed = here ? [A.snapshot(), B.shared ? null : B.snapshot()] : null;
   if (cfg.forkSpot && (!here || cfg.forkCheck || (cfg.forkSkip && !here.street) || (cfg.forkPost && here.street))) throw new Error('--fork-spot: one of ' + Object.keys(SPOTS).join(', ') + ', and not with --fork-check, before the flop not with a part in --fork-skip, on the flop not with post');
@@ -575,7 +582,7 @@ function playBlockFork(cfg, block) {
       const dl = deal(d, rot, 1);
       onHand(cfg.warm + (d - start) * rots + rot);
       clk.t += 60000;
-      const base = { n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, hero: 0, names: NAMES, uidBase: 1000 + rot * 100, aivat: cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, watchers: [] };
+      const base = { n, stacks: stacksFor(d, 1), sb: cfg.sb, bb: cfg.bb, hero: 0, names: NAMES, uidBase: 1000 + rot * 100, aivat: PX && here ? null : cfg.aivat, parts: cfg.parts, flopinfo: cfg.flopinfo, watchers: [] };
       const row = (res, diag) => {
         const x = [classRank(dl.hands[0]), (n - dl.btn) % n, Math.round(res.adj / cfg.bb * 1000) / 1000, Math.round(res.net / cfg.bb * 1000) / 1000];
         if (cfg.diag) x.push(diag);
@@ -590,15 +597,20 @@ function playBlockFork(cfg, block) {
         fk.spots = (fk.spots || 0) + 1;
         A = heroes[0].fromSnapshot(warmed[0]); B = heroes[1].fromSnapshot(warmed[1], heroes[1].shared ? A : null);
       }
-      const cA = collect(A, 'A', d, rot, dl), cB = collect(B, 'B', d, rot, dl);
-      // A plays; B answers the same decisions until its pick differs. `prefix`: A's actions before that decision.
-      const prefix = [];
-      let k = 0, fork = null, chk = null;
       const trace = cfg.forkHands && rolls > 1 ? [] : null;
       const spot = (v) => [v.nAct, v.street, v.pot, v.toCall, v.stack];
+      // One play of the hand. more: another flop for the same cards in hand (--fork-flops): { at: which one, known: hero's actions
+      // before the flop, fut: { boardAll, reseed } }.
+      const play = (A, B, more) => {
+      const cA = collect(A, 'A', d, rot, dl), cB = collect(B, 'B', d, rot, dl);
+      // A plays; B answers the same decisions until its pick differs. `prefix`: A's actions before that decision.
+      const prefix = [], pre = [];
+      let k = 0, fork = null, chk = null, seen = null;
       const seatA = { act(v) {
+        if (more && v.street === 0) return more.known[k++];
         if (here && here.street && !fork && v.street > here.street) throw STOP;
         const a = A.act(v);
+        if (v.street === 0) pre.push(a);
         if (!fork) {
           let b = a;
           if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
@@ -618,30 +630,50 @@ function playBlockFork(cfg, block) {
         k++;
         return a;
       } };
-      let resA = null;
+      let res = null;
       // --fork-price: both sides of the fork, right after A's decision. With --fork-spot the hand is over then.
       const pricer = PX ? Object.assign({}, PX, { at(v, price) {
         if (!fork || fork.priced) return;
-        const t0 = Date.now(), side = (agent, act) => {
+        const t0 = Date.now(), at = PX.byPot ? PX.byPot.filter((x) => v.pot / cfg.bb >= x[0]).pop() : null, side = (agent, act) => {
           agent.replyBudget = PX.reply;
-          const x = price([act.t === 'raise' ? { kind: v.toCall > 0 ? 'raise' : 'bet', amount: act.to - v.myBet } : { kind: act.t, amount: act.t === 'call' ? v.toCall : 0 }], (evs, vv) => agent.replyAt(evs, vv));
+          const x = price([act.t === 'raise' ? { kind: v.toCall > 0 ? 'raise' : 'bet', amount: act.to - v.myBet } : { kind: act.t, amount: act.t === 'call' ? v.toCall : 0 }], (evs, vv) => agent.replyAt(evs, vv), at ? at[1] : null);
           if (!x) throw new Error('--fork-price: no range for the bots in deal ' + d + ' rotation ' + rot);
           return { v: x.opts[0].O / cfg.bb, solves: x.stat.solves, err: x.stat.err };
         };
         fork.priced = [side(A, fork.actA), side(B, fork.act)];
         const [a, b] = fork.priced, r3 = (x) => Math.round(x * 1000) / 1000;
         fk.forked++; fk.solves = (fk.solves || 0) + a.solves + b.solves; fk.errors = (fk.errors || 0) + a.err + b.err;
-        // The deal, the rotation, the street, each side's action (chips added in big blinds) and price, and the time.
-        (fk.priced || (fk.priced = [])).push([d, rot, fork.street, fork.na.t, r3((fork.na.add || 0) / cfg.bb), r3(a.v), fork.nb.t, r3((fork.nb.add || 0) / cfg.bb), r3(b.v), Date.now() - t0]);
+        // The deal, the rotation, the street, each side's action (chips added in big blinds) and price, and the time; which flop.
+        (fk.priced || (fk.priced = [])).push([d, rot, fork.street, fork.na.t, r3((fork.na.add || 0) / cfg.bb), r3(a.v), fork.nb.t, r3((fork.nb.add || 0) / cfg.bb), r3(b.v), Date.now() - t0].concat(more ? more.at : []));
         if (here) throw STOP;
       } }) : null;
-      try { resA = playHand(Object.assign({}, base, pricer ? { rprice: pricer } : {}, { trace, seats: [seatA].concat(seats), emit: (ev, data, snapFn) => { A.onEvent(ev, data, snapFn); B.onEvent(ev, data, snapFn); } }, dl)); } catch (e) { if (e !== STOP) throw e; }
+      const onFlop = cfg.forkFlops && !more ? { onFlop: (x) => { seen = x; } } : {};
+      try { res = playHand(Object.assign({}, base, pricer ? { rprice: pricer } : {}, onFlop, { trace, seats: [seatA].concat(seats), emit: (ev, data, snapFn) => { A.onEvent(ev, data, snapFn); B.onEvent(ev, data, snapFn); } }, dl, more ? more.fut : {})); } catch (e) { if (e !== STOP) throw e; }
       A.onDecision = null; B.onDecision = null;
+      return { cA, cB, prefix, pre, fork, chk, seen, res };
+      };
+      const first = play(A, B), { cA, cB, prefix, fork, chk } = first, resA = first.res, diff = (x) => (x.fork ? x.fork.priced[1].v - x.fork.priced[0].v : 0);
       fk.hands++;
+      // --fork-flops: a hand with hero and one bot left when the flop comes gets K flops in all, K by what is in the middle (nothing
+      // the flop decides): the same cards in hand and the same play before it, the board and the bots' later draws anew. Every one is a
+      // fair draw, so the hand's B - A is their mean. Big pots, few and most of the noise, get many.
+      let K = 1, sum = 0;
+      if (first.seen && first.seen.live === 2) {
+        for (const [from, many] of cfg.forkFlops) if (first.seen.pot / cfg.bb >= from) K = many;
+        const dead = new Set(dl.hands.flat());
+        for (let f = 1; f < K; f++) {
+          const seedF = (Math.floor(keyed(dl.seed, f, 5101) * 4294967296)) >>> 0, A2 = heroes[0].fromSnapshot(warmed[0]), B2 = heroes[1].fromSnapshot(warmed[1], heroes[1].shared ? A2 : null);
+          const x = play(A2, B2, { at: f, known: first.pre, fut: { boardAll: shuffled(seedF).filter((c) => !dead.has(c)).slice(0, 5), reseed: { at: first.seen.nAct, seed: seedF } } });
+          addStats(A2.stats, ofA); addStats(B2.stats); fk.flops = (fk.flops || 0) + 1; sum += diff(x);
+          // The hand's own rows are the flop it was dealt; the changed decision of another one goes here: deal, rotation, which flop, A's row, B's row.
+          if (x.fork && cfg.diag) (fk.rows || (fk.rows = [])).push([d, rot, f, x.cA.diag[x.cA.diag.length - 1], x.cB.diag[x.cB.diag.length - 1]]);
+        }
+        if (K > 1) (fk.many || (fk.many = [])).push([d, rot, K]);
+      }
       if (here) addStats(A.stats, ofA);
       // --fork-price: B - A of the hand is the difference of the two prices (A's own hand with its own result, as ever).
-      if (PX && (fork || !here)) {
-        const by = fork ? (fork.priced[1].v - fork.priced[0].v) * cfg.bb : 0, own = here || !resA ? { net: 0, adj: 0, chance: 0, action: 0 } : resA, other = Object.assign({}, own, { net: own.net + by, adj: own.adj + by });
+      if (PX && (fork || K > 1 || !here)) {
+        const by = (diff(first) + sum) / K * cfg.bb, own = here || !resA ? { net: 0, adj: 0, chance: 0, action: 0 } : resA, other = Object.assign({}, own, { net: own.net + by, adj: own.adj + by });
         for (const [r, res, diag] of [[rA, own, cA.diag], [rB, other, cB.diag]]) {
           r.net += res.net / rots / cfg.bb; r.adj += res.adj / rots / cfg.bb; r.chance += res.chance / rots / cfg.bb; r.action += res.action / rots / cfg.bb;
           r.rots.push(row(res, diag));
@@ -927,7 +959,7 @@ function summarize(cfg, results, sec) {
   if (cfg.fork) {
     const f = Object.assign({ sameReads: true }, cfg.forkSpot ? { spot: cfg.forkSpot } : {}, { hands: 0, forked: 0 });
     for (const b of results) for (const [key, x] of Object.entries(b.fork || {})) { if (typeof x === 'number') f[key] = (f[key] || 0) + x; else if (Array.isArray(x)) f[key] = (f[key] || []).concat(x).slice(0, 5); }
-    delete f.priced;   // --fork-price: every fork's prices are in the blocks file
+    for (const k of ['priced', 'rows', 'many']) delete f[k];   // --fork-price: every fork's prices are in the blocks file
     // --fork-rollouts: the same deals' difference from the hands as dealt alone, and the spread of a forked hand's
     // B - A over its futures (bb, SD), next to the spread between forked hands that no rollout removes.
     if (cfg.forkRollouts > 1) {
@@ -972,7 +1004,7 @@ function blockKey(cfg) {
   if (cfg.mark) k.push({ mark: cfg.mark });
   if (cfg.tada) k.push({ tada: cfg.tada });
   if (cfg.session) k.push({ session: cfg.session, drift: crypto.createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).update(fs.readFileSync(path.join(__dirname, 'bots.js'))).digest('hex').slice(0, 12) });
-  if (cfg.fork) k.push(Object.assign({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts }, cfg.forkPrice ? { price: cfg.forkPrice } : {}, cfg.forkHands ? { hands: 1 } : {}, cfg.forkSkip ? { skip: cfg.forkSkip } : {}, cfg.forkPost ? { post: 1 } : {}, cfg.forkShare ? { share: 1 } : {}, cfg.forkSpot ? { spot: cfg.forkSpot } : {}));
+  if (cfg.fork) k.push(Object.assign({ fork: FORK_VERSION, check: cfg.forkCheck, rollouts: cfg.forkRollouts }, cfg.forkPrice ? { price: cfg.forkPrice } : {}, cfg.forkFlops ? { flops: cfg.forkFlops } : {}, cfg.forkHands ? { hands: 1 } : {}, cfg.forkSkip ? { skip: cfg.forkSkip } : {}, cfg.forkPost ? { post: 1 } : {}, cfg.forkShare ? { share: 1 } : {}, cfg.forkSpot ? { spot: cfg.forkSpot } : {}));
   if (cfg.oracle) k.push({ oracle: ORACLE_VERSION, rates: cfg.oracle, rollouts: cfg.oracleRollouts, opts: cfg.oracleOpts, check: cfg.oracleCheck });
   // Exploiter seats: the exploiter code's hash, so a changed preset doesn't resume old blocks.
   if (/(^|,)xp:/.test(cfg.bots)) k.push(require('crypto').createHash('sha1').update(fs.readFileSync(path.join(__dirname, 'exploiters.js'))).digest('hex').slice(0, 12));

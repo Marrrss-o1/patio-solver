@@ -242,8 +242,22 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
     }
   }
   ok(fl.forked >= 5 && fl.stopped >= 4, 'too few hands for --fork-spot flop: ' + JSON.stringify(fl));
+  // --fork-price: the same hands change, at the same decision, and B - A is the difference of their two prices. --fork-flops: the hand
+  // as dealt stays the first of its flops, B - A is the mean over all of them, and a version against itself still makes no difference.
+  const pq = Object.assign({}, base, { hands: '600', players: '2', 'a-opts': '{}', 'b-opts': '{"policy":{"step":{"3":1}}}', 'fork-spot': 'flop', 'fork-share': true, 'fork-skip': 'step' }), pr = { forked: 0, flops: 0, more: 0 };
+  const light = { 'fork-price': '{"members":40,"turns":1,"rivers":1,"byPot":null,"reply":{"iterations":200,"turnSolver":false}}' }, noRoll = (o) => { const x = Object.assign({}, pq, light, o || {}); delete x['fork-rollouts']; delete x['fork-hands']; return buildConfig(x); };
+  for (const b of [16, 26, 27, 105]) {
+    const x = playBlock(buildConfig(pq), b), y = playBlock(noRoll(), b), z = playBlock(noRoll({ 'fork-flops': '[[0,3]]' }), b), rows = (s) => JSON.stringify([s.deals[0].A.rots, s.deals[0].B.rots].map((r) => r.map((h) => h[4]))), last = (l) => l[l.length - 1];
+    const d = (r) => r[8] - r[5], by = (s) => s.deals[0].B.adj - s.deals[0].A.adj, all = z.fork.priced || [], own = all.filter((r) => r.length === 10), saw = z.fork.many ? z.fork.many[0][2] : 1;
+    ok(JSON.stringify(rows(y)) === JSON.stringify(rows(z)) && x.fork.forked === y.fork.forked && (!y.fork.forked || JSON.stringify(last(x.deals[0].A.rots[0][4].filter((r) => r[0] === 3 && r[10] && r[10].step))) === JSON.stringify(last(y.deals[0].A.rots[0][4]))), '--fork-price or --fork-flops changed which decision forks');
+    if (y.fork.forked) { pr.forked++; ok(Math.abs(by(y) - d(y.fork.priced[0])) < 2e-3 && own.length === 1 && JSON.stringify(own[0].slice(0, 9)) === JSON.stringify(y.fork.priced[0].slice(0, 9)), '--fork-price: B - A is not the difference of the prices'); } else ok(by(y) === 0 && !own.length, 'a price without a fork');
+    ok(Math.abs(by(z) - all.reduce((s, r) => s + d(r), 0) / saw) < 2e-3 && (saw === 1 || saw === 3) && (z.fork.rows || []).length === all.length - own.length, '--fork-flops: B - A is not the mean over the flops'); pr.flops += z.fork.flops || 0; pr.more += all.length - own.length;
+    ok(JSON.stringify(z.deals) === JSON.stringify(playBlock(noRoll({ 'fork-flops': '[[0,3]]' }), b).deals), 'the same run of --fork-flops gave another result');
+  }
+  const none = playBlock(noRoll({ 'fork-flops': '[[0,4]]', 'b-opts': '{}' }), 16); ok(none.fork.flops === 3 && !none.fork.forked && none.deals[0].B.adj === 0, 'a version against itself has a price difference');
+  ok(pr.forked === 3 && pr.flops >= 6, 'too few hands for --fork-price: ' + JSON.stringify(pr));
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
-  console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn`);
+  console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn; ${pr.forked} hands priced, ${pr.flops} more flops with ${pr.more} changes`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
 // them (hands in one fixed order) is uniform.

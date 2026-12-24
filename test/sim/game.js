@@ -207,6 +207,7 @@ function handWeights(seat, rows, dead) {
 //        names, ids, log: true to build a hand-log entry, reseed: { at, seed } (the bots' draws from action `at` on),
 //        trace: [] (filled with every bot decision), forced: [action by number] (the bots' past, replayed),
 //        rprice: { at(v, price), ... } range prices at hero's decisions (rprice.js),
+//        onFlop: called with { pot, live, nAct } as the flop comes with hero in,
 //        watchers: [{ seat, onEvent(ev, data, snapFn) }] for other seats with their own tracker (solver opponents):
 //        each gets the events as that seat's overlay would, with its own hole cards and itself as hero }
 function playHand(cfg) {
@@ -344,6 +345,7 @@ function playHand(cfg) {
       g.board = g.boardAll.slice(0, nb);
       g.street = nb;
       g.potAtStreet = g.put.reduce((a, b) => a + b, 0);
+      if (cfg.onFlop && nb === 3 && !g.folded[hero]) cfg.onFlop({ pot: g.potAtStreet, live: live().length, nAct: g.nAct }); // before the flop decides anything (run.js --fork-flops)
       ev('game:cards_deal_to_stack', add.map((c) => ({ emitData: { stackID: 'community_stack', cardData: cardData(c, uidN++) } })));
       if (heroLive) {
         // A card that moves hero's equity also moves the money still to go in: scale the change by
