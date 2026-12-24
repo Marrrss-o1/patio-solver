@@ -8892,9 +8892,9 @@ function ENGINE() {
       if (opps.length === 1 && street && pick.best && w < 1) {
         const x = cfg.step && cfg.step[street], on = x != null, x2 = on ? +x : street === 3 ? 1 : null;
         if (x2 != null) {
-          const moved = policyStep(acts, was, eqLow, street, cfg, toCall, 1, x2), alt = moved === acts ? pick : policyPick(moved, was, eqLow, street, cfg, toCall, 1, bigBlind);
-          if (alt.best && (alt.best.kind !== pick.best.kind || Math.abs(alt.best.amount - pick.best.amount) > 1e-6)) stepped = { kind: alt.best.kind, amount: alt.best.amount, mix: [pick.best.kind, pick.best.amount], by: alt.best.policyEv - pick.best.policyEv, on };
-          if (on) { acts = moved; pick = alt; }
+          const to = policyStepPick(acts, pick, was, eqLow, street, cfg, toCall, 1, bigBlind, x2, (list, o) => { const t = allInTieOf(list, o); return ((t && t.safe) || o).kind === 'fold'; }), alt = to.pick;
+          if (alt !== pick) stepped = { kind: alt.best.kind, amount: alt.best.amount, mix: [pick.best.kind, pick.best.amount], by: alt.best.policyEv - pick.best.policyEv, on };
+          if (on) { acts = to.acts; pick = alt; }
         }
       }
       if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
@@ -8991,6 +8991,19 @@ function ENGINE() {
       }
 
       return finish(ranked, best, runnerUp, margin, close, mix);
+    }
+
+    // Near-tie all-ins (input.allinTie, on since v1.8.25: ALLIN_TIE_BB; false turns it off, a number = that many big
+    // blinds): when the pick is all-in and an option that isn't comes within the margin, that one (`safe`) is played. null where
+    // the pick isn't all-in.
+    function allInTieOf(ranked, best) {
+      const tieBB = input.allinTie === false ? 0 : typeof input.allinTie === 'number' ? input.allinTie : ALLIN_TIE_BB;
+      const tieLeft = input.allinTieLeft === false ? 0 : typeof input.allinTieLeft === 'number' ? +input.allinTieLeft : ALLIN_TIE_LEFT;
+      if (!(tieBB > 0 && best && isAllInOption(best))) return null;
+      const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
+        .sort((a, b) => b.ev - a.ev);
+      const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
+      return { near, small, safe: small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft))) || null };
     }
 
     // An option that ends hero's betting: hero's whole stack goes in, or every opponent left is all-in once they match it
@@ -9099,16 +9112,10 @@ function ENGINE() {
     function finish(ranked, best, runnerUp, margin, close, mix) {
       const bpOut = blueprintBlend(ranked, best);
       if (bpOut && bpOut.used) ({ ranked, best, runnerUp, margin, close, mix } = bpOut);
-      // Near-tie all-ins (input.allinTie, on since v1.8.25: ALLIN_TIE_BB; false turns it off, a number = that many big
-      // blinds): when the pick is all-in and an option that isn't comes within the margin, play that one.
       let allinTie = null, allinTieKept = null;
-      const tieBB = input.allinTie === false ? 0 : typeof input.allinTie === 'number' ? input.allinTie : ALLIN_TIE_BB;
-      const tieLeft = input.allinTieLeft === false ? 0 : typeof input.allinTieLeft === 'number' ? +input.allinTieLeft : ALLIN_TIE_LEFT;
-      if (tieBB > 0 && best && isAllInOption(best)) {
-        const near = ranked.filter((o) => o && o !== best && o.ev != null && isFinite(o.ev) && !isAllInOption(o) && o.ev >= best.ev - tieBB * bigBlind)
-          .sort((a, b) => b.ev - a.ev);
-        const small = input.allinTieRisk !== false && allInRisk(best) < tieBB * bigBlind - 1e-9;
-        const safe = small ? null : near.find((o) => !(tieLeft > 0 && leavesLittle(o, tieLeft)));
+      const tie = allInTieOf(ranked, best);
+      if (tie) {
+        const { near, small, safe } = tie;
         if (safe) {
           allinTie = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - safe.ev };
           runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
@@ -10784,6 +10791,16 @@ function ENGINE() {
     const by = quiet.ev + x * (top.policyEv - quiet.policyEv) + (1 - x) * (top.usualEv - quiet.usualEv) - top.ev;
     return low && by > 0 ? acts : acts.map((o) => (up(o) ? Object.assign({}, o, { ev: o.ev + by }) : o));
   }
+  // The pick with that step: { acts, pick }, the moved options and their pick where it swaps a bet or raise for the quiet choice or
+  // the other way, and the same two back everywhere else. So it never touches a fold (where the call loses, the raise moved next to
+  // it can drop below the fold as well, or rise over it: 3 of the 4,459 changes of its first run did), and where the pick stays its
+  // numbers stay. folds(options, best): whether that ends as a fold, with the near-tie rule on all-ins (allInTieOf) counted.
+  function policyStepPick(acts, pick, main, eq, n, cfg, toCall, k, bb, x, folds) {
+    const moved = policyStep(acts, main, eq, n, cfg, toCall, k, x), alt = moved === acts ? null : policyPick(moved, main, eq, n, cfg, toCall, k, bb), a = pick.best, b = alt && alt.best;
+    if (!b || (a.kind === b.kind && Math.abs(a.amount - b.amount) <= 1e-6)) return { acts, pick };
+    const out = folds || ((list, o) => o.kind === 'fold');
+    return out(acts, a) || out(moved, b) ? { acts, pick } : { acts: moved, pick: alt };
+  }
   // FRIEND_POLICY.vote's option (a call, or a check behind him: ip) for a decision whose pick is `best`, null where the policy
   // alone agrees with the mix or the switch has no say. acts: the options with both EVs (ev the mix, policyEv the policy's), the
   // rest as policyPick; pot: before hero acts; known: his own answers to hero's flop bets are in the policy already (Tada mode's
@@ -10851,7 +10868,7 @@ function ENGINE() {
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, FP_SEAT, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyVote, policyBig, policyLimp, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, FP_SEAT, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyStepPick, policyVote, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
