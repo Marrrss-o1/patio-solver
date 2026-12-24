@@ -734,6 +734,25 @@ test('reads: limpers facing a raise are counted, and their fold rate is learned'
   assert.ok(folder.limpFold > 0.65 && sticky.limpFold < 0.35, folder.limpFold + ' ' + sticky.limpFold);
 });
 
+test('reads: at a table of two, his answers to a raise to 5.5bb or more over his limp are counted apart', () => {
+  // Hero in the big blind; Vic on the button limps, hero raises to `to` big blinds, Vic answers. [times, folds] after it.
+  const play = (to, answer, o) => {
+    const q = Object.assign({ stack: 200, third: false }, o), t = new T({ players: {} });
+    const snap = { tableType: 'private', heroAuthId: 'H', bigBlind: 2, players: [
+      { id: 1, authUserId: 'H', name: 'Hero', stack: 200, posType: 's1', playState: 'playing' },
+      { id: 2, authUserId: 'V', name: 'Vic', stack: q.stack, posType: 's2', playState: 'playing' }].concat(q.third ? [{ id: 3, authUserId: 'W', name: 'Wes', stack: 200, posType: 's3', playState: 'playing' }] : []) };
+    const act = (id, actionType, makeBetValue) => t.handle('player:game:action_taken', { playerID: id, actionType, makeBetValue }, snap);
+    t.handle('game:stage_began', { stageType: 'set_blinds' }, snap); t.handle('game:dealer_updated', { dealerSeatPos: q.third ? 's3' : 's2' }, snap);
+    t.handle('game:small_blind_paid', { amount: 1, playerId: q.third ? 1 : 2 }, snap); t.handle('game:big_blind_paid', { amount: 2, playerId: q.third ? 2 : 1 }, snap); t.handle('game:stage_began', { stageType: 'pre_flop' }, snap);
+    if (q.third) { act(3, 'fold', 0); act(1, 'call', 1); act(2, 'raise', 2 * to - 2); act(1, answer, answer === 'fold' ? 0 : 2 * to - 2); const w = t.db.players.H; return w ? [w.tally.limpBigN, w.tally.limpBigF] : [0, 0]; }
+    act(2, 'call', 1); act(1, 'raise', 2 * to - 2); act(2, answer, answer === 'fold' ? 0 : 2 * to - 2);
+    const v = t.db.players.V.tally; assert.strictEqual(v.limpFaceN, 1); return [v.limpBigN, v.limpBigF];
+  };
+  assert.deepStrictEqual([play(10, 'fold'), play(10, 'call'), play(6, 'fold'), play(4, 'fold')], [[1, 1], [1, 0], [1, 1], [0, 0]]);
+  assert.deepStrictEqual(play(10, 'fold', { stack: 24 }), [0, 0], 'hardly any chips behind'); assert.deepStrictEqual(play(10, 'fold', { third: true }), [0, 0], 'three players');
+  assert.deepStrictEqual([T.blankTally().limpBigN, T.blankTally().limpBigF], [0, 0]);
+});
+
 test('reads: range noise keeps unusual lines possible, and is learned from showdowns', () => {
   const board = C('6d As Qc');
   const strengths = { 0: E.boardStrength([]), 3: E.boardStrength(board) };

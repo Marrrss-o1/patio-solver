@@ -87,6 +87,9 @@
       limpOpp: 0, limp: 0, f3betOpp: 0, f3bet: 0, pf4bet: 0,
       // Limpers facing a raise: how often they fold.
       limpFaceN: 0, limpFold: 0,
+      // At a table of two, their answers to hero's first raise to 5.5bb or more over their limp, with chips behind: times, and
+      // folds (FRIEND_POLICY.big.one's `folds`: a friend who folds too often to them gets the usual raise again).
+      limpBigN: 0, limpBigF: 0,
       // The small blind's first decision with no raise in yet (v1.8.65, CALL_WIDTH's small-blind read): chances, completes,
       // raises. Friends play about 83% of their small blinds where their VPIP says 58%.
       sbOpp: 0, sbCall: 0, sbRaise: 0,
@@ -2201,7 +2204,11 @@
           t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; }
           // The small blind's play with no raise in (CALL_WIDTH): complete, raise or fold.
           if (p.postedSb) { t.sbOpp = (t.sbOpp || 0) + 1; if (kind === 'call') t.sbCall = (t.sbCall || 0) + 1; else if (kind === 'raise' || kind === '3bet') t.sbRaise = (t.sbRaise || 0) + 1; }
-        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
+        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) {
+          p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++;
+          const bb = h.bigBlind || 0;
+          if (h.preRaises === 1 && bb > 0 && facing >= 4.5 * bb && p.start >= bb + 1.5 * facing && this.seatOrder().length === 2) { t.limpBigN = (t.limpBigN || 0) + 1; if (kind === 'fold') t.limpBigF = (t.limpBigF || 0) + 1; }
+        }
         if (h.preRaises >= 2 && facing > 0 && !p.faced3bet && p.seq.pre.slice(0, -1).some((k) => k === 'raise' || k === '3bet')) {
           p.faced3bet = true; t.f3betOpp++; if (kind === 'fold') t.f3bet++; else if (kind === 'raise' || kind === '3bet') t.pf4bet++;
         }

@@ -10577,8 +10577,9 @@
   // else there.
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
   // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), table:
-  // only at tables of at most this many players, limp / open: fields that hold over a limp / first in }. With `lone` false the
-  // policy is asked for nothing else there.
+  // only at tables of at most this many players, folds [p, k, max]: over a limp, the usual raise again for a friend whose folds to
+  // these raises so far (tally.limpBigF of limpBigN, with k more at p) are above max, limp / open: fields that hold over a limp /
+  // first in }. With `lone` false the policy is asked for nothing else there.
   // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
   // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
   // the policy puts it that many big blinds or more above folding.
@@ -10622,6 +10623,8 @@
     if (k < 2) {
       const O = policyOne(cfg, tc); if (!O || !was || (was.kind !== 'bet' && was.kind !== 'raise')) return out;
       if (O.table > 0 && !(Array.isArray(input.seats) && input.seats.length <= O.table)) return out;
+      // `folds` [p, k, max]: his own folds to such raises over his limp so far (tally.limpBig*), with k of them at p before the first; above max he gets the usual raise again.
+      const F = tc > 1e-9 ? null : O.folds, own = F && input.opponents[0].tally || {}; if (F && ((+own.limpBigF || 0) + F[0] * F[1]) / ((+own.limpBigN || 0) + F[1]) > F[2]) return out;
       for (const t of [].concat(O.to || [])) {
         const a = roundChips(t * bb - hb, bb), have = up.find((o) => Math.abs(o.amount - a) < 1e-6);
         if (a < 0.9 * stack && hb + a > O.min * (hb + was.amount) + 1e-9 && !out.some((o) => Math.abs(o.amount - a) < 1e-6)) { if (have) out.push(have); else add(a); }

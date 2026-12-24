@@ -8868,8 +8868,19 @@
       const all = q.acts.map((a) => {
         const x = menu.find(like(a)) || bigs.find(like(a)) || lim, u = r.ranked.find(like(a)), ue = u && isFinite(u.ev) ? u.ev : null;
         return { kind: a.kind, amount: a.amount, label: x.label, sizeLabel: x.sizeLabel, big: bigs.includes(x), ev: ue == null ? (w >= 1 && !bigs.includes(x) ? a.ev : null) : w * a.ev + (1 - w) * ue, se: 0, foldP: a.foldP, foldPct: a.foldP || 0, policyEv: a.ev, usualEv: ue };
-      }), acts = all.filter((a) => a.ev != null);
-      const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind);
+      });
+      let acts = all.filter((a) => a.ev != null);
+      const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual);
+      let pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind), stepped = null;
+      // The policy alone between a bet and a check (FRIEND_POLICY.step), or on the flop what that would change.
+      if (opps.length === 1 && street && pick.best && w < 1) {
+        const x = cfg.step && cfg.step[street], on = x != null, x2 = on ? +x : street === 3 ? 1 : null;
+        if (x2 != null) {
+          const moved = policyStep(acts, was, eqLow, street, cfg, toCall, 1, x2), alt = moved === acts ? pick : policyPick(moved, was, eqLow, street, cfg, toCall, 1, bigBlind);
+          if (alt.best && (alt.best.kind !== pick.best.kind || Math.abs(alt.best.amount - pick.best.amount) > 1e-6)) stepped = { kind: alt.best.kind, amount: alt.best.amount, mix: [pick.best.kind, pick.best.amount], by: alt.best.policyEv - pick.best.policyEv, on };
+          if (on) { acts = moved; pick = alt; }
+        }
+      }
       if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
       // A first raise beyond the usual menu (FRIEND_POLICY.big) in place of the pick.
       const vote = policyVote(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind, pick.best, inPosition, pot, !!(q.modes && q.modes.cont)), say = cfg.vote && cfg.vote[street], voted = !!(vote && say && (say === true || say === (toCall > 0 ? 'call' : 'check')));
@@ -8899,6 +8910,7 @@
           // Where the policy alone would call or check behind and the mix bets or raises (flop), or would call and the mix folds
           // (river): that choice, what the mix picks and how much more the policy puts it at; on: it was the advice
           // (FRIEND_POLICY.vote).
+          ...(stepped ? { step: Object.assign(stepped, { by: r3(stepped.by) }) } : {}),
           ...(vote ? { vote: { kind: vote.act.kind, amount: vote.act.amount, mix: [pick.best.kind, pick.best.amount], by: r3(vote.act.policyEv - pick.best.policyEv), on: voted, ...(vote.more ? { more: true } : {}) } } : {}),
         },
       });
@@ -10564,8 +10576,10 @@
   // in the big blind over limps, where the usual advice raises; where the policy stays out (`many`) it is asked for nothing
   // else there.
   // `big.one` (off): the same with one friend left: { to: raise-to sizes in big blinds, min: 1.15 x the pick's raise-to at
-  // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), limp /
-  // open: fields that hold over a limp / first in }. With `lone` false the policy is asked for nothing else there.
+  // least, over (null: the size is taken whatever the policy says), eq: hero's share at least (never under the guard), table:
+  // only at tables of at most this many players, folds [p, k, max]: over a limp, the usual raise again for a friend whose folds to
+  // these raises so far (tally.limpBigF of limpBigN, with k more at p) are above max, limp / open: fields that hold over a limp /
+  // first in }. With `lone` false the policy is asked for nothing else there.
   // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
   // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
   // the policy puts it that many big blinds or more above folding.
@@ -10578,7 +10592,12 @@
   // checked fold less to Marwin's flop bet, alone with him, than the policy says: 0.353 of 380 where it says 0.433 with their
   // own offsets on (0.36 fits hands 500 to 2,499, 0.39 the later ones, 0.27 to 0.43 by size, no friend outside the noise).
   // The result's policy.vote says where that is, on or off.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, pf: null };
+  // `step` (off): with one friend left, the policy's own share in the step from the quiet choice (a check, a call) to the best bet
+  // or raise, by street ({ 3: 1 }: on the flop the policy alone); null: `w`, as everywhere else. The sizes among each other and a
+  // call against a fold stay with the mix. The usual advice values a check or a call on the flop by its own later play, which he no
+  // longer follows. With hero's share under the guard it can only take a bet away. The result's policy.step says where it
+  // changes the pick, or would.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10603,6 +10622,9 @@
     const most = Math.max(...up.map((o) => o.amount)), stack = input.stack > 0 ? +input.stack : Infinity, add = (a) => out.push({ kind: up[0].kind, amount: a, label: up[0].label, sizeLabel: up[0].kind === 'bet' ? Math.round(a / input.pot * 100) + '% pot' : 'very big raise' });
     if (k < 2) {
       const O = policyOne(cfg, tc); if (!O || !was || (was.kind !== 'bet' && was.kind !== 'raise')) return out;
+      if (O.table > 0 && !(Array.isArray(input.seats) && input.seats.length <= O.table)) return out;
+      // `folds` [p, k, max]: his own folds to such raises over his limp so far (tally.limpBig*), with k of them at p before the first; above max he gets the usual raise again.
+      const F = tc > 1e-9 ? null : O.folds, own = F && input.opponents[0].tally || {}; if (F && ((+own.limpBigF || 0) + F[0] * F[1]) / ((+own.limpBigN || 0) + F[1]) > F[2]) return out;
       for (const t of [].concat(O.to || [])) {
         const a = roundChips(t * bb - hb, bb), have = up.find((o) => Math.abs(o.amount - a) < 1e-6);
         if (a < 0.9 * stack && hb + a > O.min * (hb + was.amount) + 1e-9 && !out.some((o) => Math.abs(o.amount - a) < 1e-6)) { if (have) out.push(have); else add(a); }
@@ -10714,6 +10736,17 @@
     if (g > 0 && eq < g && up(top) && top.amount > most) { const q = by.find((o) => !up(o) || o.amount <= most); if (q) return { best: stay(q), guard: top }; }
     return { best: top && stay(top), guard: null };
   }
+  // FRIEND_POLICY.step: the options with the step from the quiet choice to the best bet or raise (the mix's, among those the guard
+  // leaves) at the policy's share `x` instead of the mix's; every bet and raise moves by the same amount. acts as for
+  // policyPick, each with policyEv and usualEv. The same list back where there is nothing to weigh.
+  function policyStep(acts, main, eq, n, cfg, toCall, k, x) {
+    const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (toCall || 0) + 1e-9);
+    const quiet = acts.find((o) => o.kind === 'check' || o.kind === 'call'), low = eq < policyGuard(cfg, n, k), most = main && up(main) ? main.amount + 1e-6 : 0;
+    const top = acts.filter((o) => up(o) && (!low || o.amount <= most)).sort((a, b) => b.ev - a.ev)[0];
+    if (!quiet || !top || quiet.usualEv == null || top.usualEv == null) return acts;
+    const by = quiet.ev + x * (top.policyEv - quiet.policyEv) + (1 - x) * (top.usualEv - quiet.usualEv) - top.ev;
+    return low && by > 0 ? acts : acts.map((o) => (up(o) ? Object.assign({}, o, { ev: o.ev + by }) : o));
+  }
   // FRIEND_POLICY.vote's option (a call, or a check behind him: ip) for a decision whose pick is `best`, null where the policy
   // alone agrees with the mix or the switch has no say. acts: the options with both EVs (ev the mix, policyEv the policy's), the
   // rest as policyPick; pot: before hero acts; known: his own answers to hero's flop bets are in the policy already (Tada mode's
@@ -10776,7 +10809,7 @@
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyVote, policyBig, policyLimp, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyVote, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),

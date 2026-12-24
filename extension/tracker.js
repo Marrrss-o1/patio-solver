@@ -87,6 +87,9 @@
       limpOpp: 0, limp: 0, f3betOpp: 0, f3bet: 0, pf4bet: 0,
       // Limpers facing a raise: how often they fold.
       limpFaceN: 0, limpFold: 0,
+      // At a table of two, their answers to hero's first raise to 5.5bb or more over their limp, with chips behind: times, and
+      // folds (FRIEND_POLICY.big.one's `folds`: a friend who folds too often to them gets the usual raise again).
+      limpBigN: 0, limpBigF: 0,
       // The small blind's first decision with no raise in yet (v1.8.65, CALL_WIDTH's small-blind read): chances, completes,
       // raises. Friends play about 83% of their small blinds where their VPIP says 58%.
       sbOpp: 0, sbCall: 0, sbRaise: 0,
@@ -2201,7 +2204,11 @@
           t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; }
           // The small blind's play with no raise in (CALL_WIDTH): complete, raise or fold.
           if (p.postedSb) { t.sbOpp = (t.sbOpp || 0) + 1; if (kind === 'call') t.sbCall = (t.sbCall || 0) + 1; else if (kind === 'raise' || kind === '3bet') t.sbRaise = (t.sbRaise || 0) + 1; }
-        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
+        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) {
+          p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++;
+          const bb = h.bigBlind || 0;
+          if (h.preRaises === 1 && bb > 0 && facing >= 4.5 * bb && p.start >= bb + 1.5 * facing && this.seatOrder().length === 2) { t.limpBigN = (t.limpBigN || 0) + 1; if (kind === 'fold') t.limpBigF = (t.limpBigF || 0) + 1; }
+        }
         if (h.preRaises >= 2 && facing > 0 && !p.faced3bet && p.seq.pre.slice(0, -1).some((k) => k === 'raise' || k === '3bet')) {
           p.faced3bet = true; t.f3betOpp++; if (kind === 'fold') t.f3bet++; else if (kind === 'raise' || kind === '3bet') t.pf4bet++;
         }
@@ -2358,7 +2365,8 @@
           r.policy.modes ? { modes: r.policy.modes } : {}, // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
           r.policy.big ? { big: [r.policy.big.kind, r2(r.policy.big.amount || 0), r2(r.policy.big.by)] } : {}, // the pick a bigger first raise replaced (FRIEND_POLICY.big) and how much more it is worth
           r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}, // just calling the big blind first in (FRIEND_POLICY.limp): what the policy puts it at, taken or (with `off`) not
-          r.policy.vote ? { vote: [r.policy.vote.kind, r2(r.policy.vote.amount || 0), r2(r.policy.vote.by), r.policy.vote.on ? 1 : 0] } : {}); // the policy's own call or check where the mix bets or raises on the flop, or its call where the mix folds a river (FRIEND_POLICY.vote), how much more it puts it at, and whether it was the advice
+          r.policy.vote ? { vote: [r.policy.vote.kind, r2(r.policy.vote.amount || 0), r2(r.policy.vote.by), r.policy.vote.on ? 1 : 0] } : {}, // the policy's own call or check where the mix bets or raises on the flop, or its call where the mix folds a river (FRIEND_POLICY.vote), how much more it puts it at, and whether it was the advice
+          r.policy.step ? { step: [r.policy.step.kind, r2(r.policy.step.amount || 0), r2(r.policy.step.by), r.policy.step.on ? 1 : 0, r.policy.step.mix[0], r2(r.policy.step.mix[1] || 0)] } : {}); // the policy alone between a bet and a check on the flop where that is another pick than the mix's (FRIEND_POLICY.step): that pick, how much more the policy puts it at, whether it was the advice, and the mix's pick
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));

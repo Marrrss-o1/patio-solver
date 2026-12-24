@@ -524,12 +524,17 @@ test('policy before the flop: bigger first raises with one friend left (big.one,
       assert.ok(E.policyBig(x, E.policyOf({ policy: Object.assign({}, PF, { big: { one } }) }), menuOf(x), off.best).every((o) => ev(on.best) >= ev(o) - 2e-3), 'the best of them');
       assert.deepStrictEqual(pick(go(x, { one: Object.assign({}, one, { over: 1e6 }) })), pick(off), 'worth too little more'); assert.deepStrictEqual(pick(go(x, { one: Object.assign({}, one, { eq: 0.99 }) })), pick(off), 'a share asked for');
       assert.deepStrictEqual(pick(go(x, { one: Object.assign({}, one, { [x.toCall > 0 ? 'open' : 'limp']: { to: [] } }) })), pick(off), 'by spot');
-      for (const m of [2, 3]) assert.deepStrictEqual(pick(go(x, { one: Object.assign({}, one, { table: m }) })), x.seats.length <= m ? pick(on) : pick(off), 'only at tables of at most that many'); for (const seats of [undefined, x.seats.concat([Object.assign({}, x.seats[0], { name: 'Z9' })])]) { const y = Object.assign({}, x, { seats }); assert.deepStrictEqual(pick(go(y, { one: Object.assign({}, one, { table: 2 }) })), pick(go(y, null)), 'a third seat, or no list of seats'); }
+      for (const m of [2, 3]) assert.deepStrictEqual(pick(go(x, { one: Object.assign({}, one, { table: m }) })), x.seats.length <= m ? pick(on) : pick(off), 'only at tables of at most that many'); if (!(x.toCall > 0)) {
+        // folds [p, k, max]: a friend whose own folds to such raises are above max gets the usual raise again; first in it asks for nothing.
+        const w = (n, f) => pick(go(Object.assign({}, x, { opponents: [Object.assign({}, x.opponents[0], { tally: Object.assign({}, x.opponents[0].tally, { limpBigN: n, limpBigF: f }) })] }), { one: Object.assign({}, one, { folds: [0.2, 10, 0.36] }) }));
+        assert.deepStrictEqual([w(0, 0), w(10, 5), w(10, 6), w(3, 3), w(40, 14)], [pick(on), pick(on), pick(off), pick(off), pick(on)], 'his own folds'); n.own++;
+      }
+      for (const seats of [undefined, x.seats.concat([Object.assign({}, x.seats[0], { name: 'Z9' })])]) { const y = Object.assign({}, x, { seats }); assert.deepStrictEqual(pick(go(y, { one: Object.assign({}, one, { table: 2 }) })), pick(go(y, null)), 'a third seat, or no list of seats'); }
     }
     // One size whatever the policy says (over: null): taken with half the pot, where it is more than 1.15 x today's; it may be the menu's own.
     for (const t of [5, 8]) { const f = go(x, { one: { to: [t], over: null } }), a = Math.round((t * bb - hb) / step) * step, ok = bet(off.best) && !(Math.min(off.equity.share, f.policy.used ? f.equity.share : 1) < 0.5) && hb + a > 1.15 * (hb + off.best.amount) && a < 0.9 * x.stack; if (f.policy.used) { n.fixed++; assert.ok(ok); close(f.best.amount, a, step + 1e-9); if (menuOf(x).some((o) => bet(o) && o.amount === f.best.amount)) n.own++; } else assert.deepStrictEqual(pick(f), pick(off)); }
   }
-  assert.strictEqual(E.FRIEND_POLICY.big, null); if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.grown >= 6 && n.same + n.weak >= 3 && n.other >= 6 && n.limp >= 2 && n.open >= 2 && n.fixed >= 6, JSON.stringify(n));
+  assert.strictEqual(E.FRIEND_POLICY.big, null); if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.grown >= 6 && n.same + n.weak >= 3 && n.other >= 6 && n.limp >= 2 && n.open >= 2 && n.fixed >= 6 && n.own >= 2, JSON.stringify(n));
 });
 
 test('policy before the flop: a friend with chips in hardly folds to a few chips more', () => {
