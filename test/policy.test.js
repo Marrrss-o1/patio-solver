@@ -640,17 +640,25 @@ test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vo
   assert.strictEqual(E.FRIEND_POLICY.vote, null);
   // The rule on made-up options: [kind, amount, the mix's EV, the policy's EV]; the pick is the mix's best.
   const cfg = E.policyOf({}), up = [['fold', 0, 0, 0], ['call', 10, 5, 6], ['raise', 40, 7, 4]], out = [['fold', 0, 0, 0], ['call', 10, -1, 2], ['raise', 40, -3, -2]];
-  const v = (l, o) => { const acts = l.map(([kind, amount, ev, policyEv]) => ({ kind, amount, ev, policyEv })), q = Object.assign({ n: 3, eq: 0.6, k: 1, tc: 10, main: { kind: 'raise', amount: 40 } }, o), best = acts.slice().sort((x, y) => y.ev - x.ev)[0], r = E.policyVote(acts, q.main, q.eq, q.n, cfg, q.tc, q.k, 1, best, q.ip); assert.ok(!r || acts.includes(r)); return r && r.kind + ' ' + r.amount; };
+  const v = (l, o) => { const acts = l.map(([kind, amount, ev, policyEv, foldP]) => ({ kind, amount, ev, policyEv, foldP })), q = Object.assign({ n: 3, eq: 0.6, k: 1, tc: 10, main: { kind: 'raise', amount: 40 } }, o), best = acts.slice().sort((x, y) => y.ev - x.ev)[0], r = E.policyVote(acts, q.main, q.eq, q.n, q.behind ? E.policyOf({ policy: { vote: { 3: true, behind: q.behind } } }) : cfg, q.tc, q.k, 1, best, q.ip, 10, q.known); assert.ok(!r || acts.includes(r.act)); return r && r.act.kind + ' ' + r.act.amount + (r.more ? ' more' : ''); };
   assert.deepStrictEqual([v(up), v(up, { n: 4 }), v(up, { n: 5 }), v(up, { k: 2 }), v(up, { tc: 0 }), v([up[0], up[1], ['raise', 40, 7, 6.5]])], ['call 10', null, null, null, null, null]);
   assert.deepStrictEqual([v(out, { n: 5 }), v(out), v(out, { n: 4 }), v(out, { n: 5, k: 2 }), v([out[0], ['call', 10, -1, -0.5], out[2]], { n: 5 })], ['call 10', null, null, null, null]);
   assert.strictEqual(v([up[0], up[1], ['allin', 40, 7, 4]]), 'call 10'); assert.strictEqual(v([out[0], ['allin', 8, -1, 2]], { n: 5 }), 'allin 8', 'a call that takes the stack'); assert.strictEqual(v([up[0], ['call', 10, 5, -1], up[2]]), null, 'never a fold');
   const free = [['check', 0, 3, 5], ['bet', 10, 4, 4.5], ['bet', 5, 3.5, 4]], open = (o, l) => v(l || free, Object.assign({ tc: 0, main: { kind: 'bet', amount: 10 }, ip: true }, o));
   assert.deepStrictEqual([open(), open({ ip: false }), open({ n: 4 }), open({ n: 5 }), open({ k: 2 }), open({}, [free[0], ['bet', 10, 4, 5.5], free[2]]), open({}, [['check', 0, 6, 5], free[1], free[2]]), v(up, { ip: true })], ['check 0', null, null, null, null, null, null, 'call 10']);
+  // vote.behind: fewer folds to a bet behind his check. Half the folds of a bet worth 3.2 in a pot of 10 gone to 0.411: 1.99, less than the check's 3.
+  const near = (p, ev, f) => [['check', 0, 3, 3], ['bet', 10, 4, ev, f]].concat(p ? [p] : []);
+  assert.deepStrictEqual([open({}, near(null, 3.2, 0.5)), open({ behind: 0.36 }, near(null, 3.2, 0.5)), open({ behind: 0.36 }, near(null, 4.3, 0.5)), open({ behind: 0.36 }, near(null, 12, 0.5)), open({ behind: 0.36 }, near(null, 3.2, 0)), open({ behind: 0.36 }), open({ behind: 0.36, ip: false }, near(null, 3.2, 0.5)), open({ behind: 0.36, k: 2 }, near(null, 3.2, 0.5)), open({ behind: 0.36, known: true }, near(null, 3.2, 0.5)),
+    open({ behind: 0.36 }, near(['bet', 5, 3.5, 3.3, 0.01], 3.2, 0.5)), v([up[0], up[1], ['raise', 40, 7, 6.1, 0.5]], { behind: 0.36 })], [null, 'check 0 more', null, null, null, 'check 0', null, null, null, null, null]);
   // At the table: off, the advice is the one without it and says where the vote would change it; on, that choice is played, nothing else changes.
-  const go = (x, vote) => E.analyzeSync(Object.assign({}, x, small, { policy: { vote } })), list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0].join()).sort(), n = { flop: 0, behind: 0, river: 0, no: 0 };
+  const go = (x, vote) => E.analyzeSync(Object.assign({}, x, small, { policy: { vote } })), list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0].join()).sort(), n = { flop: 0, behind: 0, more: 0, river: 0, no: 0 };
   const facing = (s, k, m, L) => (L || at(s, k)).filter((x) => x.board.length === s && x.opponents.length === k && x.toCall > 0).slice(0, m), more = inputs([10413, 11836, 12272, 12415], loose), open3 = (L, m, ip) => L.filter((x) => x.board.length === 3 && x.opponents.length === 1 && !(x.toCall > 0) && (x.inPosition !== false) === ip).slice(0, m); // (hands that show it on the river, and below behind him)
-  for (const [s, k, L] of [[3, 1, facing(3, 1, 60)], [5, 1, facing(5, 1, 9, more).concat(facing(5, 1, 4))], [4, 1, facing(4, 1, 4)], [3, 2, facing(3, 2, 3)], [3, 1, open3(inputs([12000, 15073, 15204, 15234], loose).concat(ALL), 12, true)], [3, 1, open3(ALL, 8, false)]]) for (const x of L) {
+  for (const [s, k, L] of [[3, 1, facing(3, 1, 60)], [5, 1, facing(5, 1, 9, more).concat(facing(5, 1, 4))], [4, 1, facing(4, 1, 4)], [3, 2, facing(3, 2, 3)], [3, 1, open3(inputs([12000, 12061, 12172, 15073, 15204, 15234], loose).concat(ALL), 12, true)], [3, 1, open3(ALL, 8, false)]]) for (const x of L) {
     const off = go(x, null), on = go(x, { 3: true, 5: true }), w = off.policy.used ? off.policy.vote : null;
+    // With vote.behind: the same choices, and behind his check some more of them, marked.
+    const wide = go(x, { 3: true, 5: true, behind: 0.36 }), z = wide.policy.used ? wide.policy.vote : null, now = [wide.best.kind, wide.best.amount]; assert.deepStrictEqual(list(wide), list(off)); assert.deepStrictEqual(adviceProblems(x, wide), []);
+    if (w || !z) { assert.deepStrictEqual(z, on.policy.vote); assert.deepStrictEqual(now, [on.best.kind, on.best.amount]); }
+    else { n.more++; assert.ok(s === 3 && k === 1 && !(x.toCall > 0) && x.inPosition !== false && z.on && z.more && z.kind === 'check'); assert.deepStrictEqual(now, ['check', 0]); assert.deepStrictEqual([off.best.kind, off.best.amount], z.mix); }
     assert.deepStrictEqual(list(on), list(off)); assert.deepStrictEqual(adviceProblems(x, on), []);
     if (!w) { n.no++; assert.ok(!on.policy.vote); assert.deepStrictEqual([on.best.kind, on.best.amount, on.margin], [off.best.kind, off.best.amount, off.margin]); continue; }
     n[s === 3 ? (x.toCall > 0 ? 'flop' : 'behind') : 'river']++; assert.ok(k === 1 && s !== 4 && !w.on && on.policy.vote.on && w.by >= 0 && (x.toCall > 0 || (x.inPosition !== false && w.kind === 'check')), JSON.stringify(w));
@@ -658,7 +666,7 @@ test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vo
     const only = go(x, { [s === 3 ? 5 : 3]: true }); assert.deepStrictEqual([only.best.kind, only.best.amount], w.mix, 'each street has its own switch');
     const t = new T({ players: {} }); t.hand = { board: [], finished: false }; t.noteAdvice('Call', 1, on, (sc) => sc.kind); const a = t.hand.advice[0].policy.vote; assert.ok(a[0] === w.kind && a[3] === 1); close(a[2], w.by, 0.01, 'the hand log');
   }
-  if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.flop >= 2 && n.behind >= 3 && n.river >= 2 && n.no >= 30, JSON.stringify(n));
+  if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.flop >= 2 && n.behind >= 3 && n.more >= 2 && n.river >= 2 && n.no >= 30, JSON.stringify(n));
 });
 
 test('tracker: each decision of a friend goes on his lists with the prediction before it, once the hand is over', () => {

@@ -8872,8 +8872,8 @@
       const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual), pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind);
       if (!pick.best) return Object.assign(r, { policy: { used: false, why: 'options' } });
       // A first raise beyond the usual menu (FRIEND_POLICY.big) in place of the pick.
-      const vote = policyVote(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind, pick.best, inPosition), voted = !!(vote && cfg.vote && cfg.vote[street]);
-      let best = voted ? vote : pick.best, grown = null;
+      const vote = policyVote(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind, pick.best, inPosition, pot, !!(q.modes && q.modes.cont)), voted = !!(vote && cfg.vote && cfg.vote[street]);
+      let best = voted ? vote.act : pick.best, grown = null;
       if (bigs.length && (best.kind === 'bet' || best.kind === 'raise') && !(eqLow < Math.max(policyGuard(PLC, 0, opps.length), one ? one.eq || 0 : 0))) {
         const c = all.filter((a) => a.big && a.amount > 1.03 * best.amount).sort((a, b) => b.policyEv - a.policyEv)[0], over = one ? one.over : PLC.big.over;
         if (c && (over == null || c.policyEv - best.policyEv >= Math.max(over * bigBlind, 1e-9))) { c.ev = best.ev + c.policyEv - best.policyEv; grown = best; best = c; }
@@ -8899,7 +8899,7 @@
           // Where the policy alone would call or check behind and the mix bets or raises (flop), or would call and the mix folds
           // (river): that choice, what the mix picks and how much more the policy puts it at; on: it was the advice
           // (FRIEND_POLICY.vote).
-          ...(vote ? { vote: { kind: vote.kind, amount: vote.amount, mix: [pick.best.kind, pick.best.amount], by: r3(vote.policyEv - pick.best.policyEv), on: voted } } : {}),
+          ...(vote ? { vote: { kind: vote.act.kind, amount: vote.act.amount, mix: [pick.best.kind, pick.best.amount], by: r3(vote.act.policyEv - pick.best.policyEv), on: voted, ...(vote.more ? { more: true } : {}) } } : {}),
         },
       });
     }
@@ -10572,6 +10572,9 @@
   // `vote` (off): with one friend left, where the mix and the policy's own EVs disagree in one of these ways, the policy alone
   // decides. { 3: true } the flop, where the mix bets or raises and the policy would take the quiet choice that ends the
   // street's betting: call his bet, or check behind him; { 5: true } the river, where the mix folds and the policy would call.
+  // `vote.behind` (with 3): for the check behind him the policy's folds to the bet are this much fewer in log-odds. Friends who
+  // checked fold less to Marwin's flop bet, alone with him, than the policy says: 0.353 of 380 where it says 0.433 with their
+  // own offsets on (0.36 fits hands 500 to 2,499, 0.39 the later ones, 0.27 to 0.43 by size, no friend outside the noise).
   // The result's policy.vote says where that is, on or off.
   const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
@@ -10711,13 +10714,22 @@
   }
   // FRIEND_POLICY.vote's option (a call, or a check behind him: ip) for a decision whose pick is `best`, null where the policy
   // alone agrees with the mix or the switch has no say. acts: the options with both EVs (ev the mix, policyEv the policy's), the
-  // rest as policyPick.
-  function policyVote(acts, main, eq, n, cfg, toCall, k, bb, best, ip) {
+  // rest as policyPick; pot: before hero acts; known: his own answers to hero's flop bets are in the policy already (Tada mode's
+  // T2), so vote.behind stays out. Returns { act, more: true where only vote.behind makes it }.
+  function policyVote(acts, main, eq, n, cfg, toCall, k, bb, best, ip, pot, known) {
     if (k !== 1 || !best || (n !== 3 && n !== 5) || (!(toCall > 0) && !(n === 3 && ip))) return null;
     const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > toCall + 1e-9);
     if (n === 3 ? !up(best) : best.kind !== 'fold') return null;
-    const own = policyPick(acts.map((a) => Object.assign({}, a, { ev: a.policyEv, of: a })), main, eq, n, cfg, toCall, k, bb).best;
-    return own && own.kind !== 'fold' && !up(own) ? own.of : null;
+    const ask = (ev) => { const own = policyPick(acts.map((a) => Object.assign({}, a, { ev: ev(a), of: a })), main, eq, n, cfg, toCall, k, bb).best; return own && own.kind !== 'fold' && !up(own) ? own.of : null; };
+    const act = ask((a) => a.policyEv), less = !(toCall > 0) && !known && cfg.vote && cfg.vote.behind > 0 ? +cfg.vote.behind : 0;
+    if (act || !less) return act && { act, more: false };
+    // Fewer folds to a bet behind his check: what the bet loses on them, the rest of its answers as they were.
+    const q = ask((a) => {
+      if (!up(a) || !(a.foldP > 0)) return a.policyEv;
+      const f = Math.min(a.foldP, 0.98), g = fpSig(Math.log(f / (1 - f)) - less);
+      return a.policyEv - (f - g) * (pot - a.policyEv) / (1 - f);
+    });
+    return q && { act: q, more: true };
   }
   // For the tracker (tracker.policy): one friend's action as the policy sees it, for his own recent offsets (FP_OWN). style
   // and pool as for makePredictor (functions). hand: an object the tracker keeps for the hand (his ranges so far, the
