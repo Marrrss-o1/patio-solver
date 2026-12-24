@@ -56,7 +56,8 @@
 //   --fork-share       --fork, for two arms that read the table alike (same code, no option that changes a read): B's
 //                      solver asks A's tracker instead of watching the table too. The same results in less time
 //   --fork-spot NAME   --fork, for a B that can differ only at hero's first decision of the hand, in one kind of spot (SPOTS
-//                      below: option, the big blind over two or more limps; first, first in with two or more to act).
+//                      below: option, the big blind over two or more limps; first, first in with two or more to act; limp2, the
+//                      big blind over the limp at a two-player table).
 //                      Each hand is dealt up to that decision, and only one that reaches such a spot is played: both arms
 //                      are asked there, and when they agree the hand stops. Every spot starts from the block's reads after
 //                      the warm-up. All other hands count as no difference, which they are, so B - A is still per hand
@@ -524,6 +525,7 @@ const PRICE = { members: 300, turns: 8, rivers: 2, cards: 48, ctl: false, reply:
 const SPOTS = {
   option: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp >= 2 },
   first: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall > 0 && v.limpers === 0 && v.nOpp >= 2 },
+  limp2: { here: (v) => v.n === 2 && v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp === 1 },
   flop: { here: () => true, street: 3 },
 };
 const STOP = new Error('the hand is over for --fork-spot');

@@ -256,7 +256,24 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   }
   const none = playBlock(noRoll({ 'fork-flops': '[[0,4]]', 'b-opts': '{}' }), 16); ok(none.fork.flops === 3 && !none.fork.forked && none.deals[0].B.adj === 0, 'a version against itself has a price difference');
   ok(pr.forked === 3 && pr.flops >= 6, 'too few hands for --fork-price: ' + JSON.stringify(pr));
+  // limp2: the big blind over the limp at a two-player table, both sides priced before the flop; only a raise over the limp changes, to a bigger one.
+  const lq = Object.assign({}, base, { hands: '40', block: '20', players: '2', bots: 'home:f5', 'bot-params': '{"sbPlay":{"hu":[0.82,0.09]},"huLimp":[-2.94,1.7]}', 'a-opts': '{}', 'b-opts': '{"policy":{"big":{"one":{"to":[8],"over":-1000,"table":2,"open":{"to":[]}}}}}', 'fork-spot': 'limp2', 'fork-share': true, 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1,"reply":{"iterations":100,"turnSolver":false}}' }); delete lq['fork-rollouts']; delete lq['fork-hands'];
+  const ls = playBlock(buildConfig(lq), 0), lrows = ls.deals.flatMap((x) => x.A.rots.map((r, i) => [r[4][0], x.B.rots[i][4][0]])).filter((x) => x[0]), lp = ls.fork.priced || [];
+  ok(ls.fork.spots >= 6 && lrows.length === ls.fork.spots && lrows.every(([a]) => a[0] === 0 && !(a[1] > 0) && a[8] === 1), 'limp2 played another kind of spot: ' + JSON.stringify([ls.fork.spots, lrows.length]));
+  ok(lp.length >= 2 && lp.length === ls.fork.forked && lp.every((r) => r[2] === 0 && r[3] === 'raise' && r[6] === 'raise' && r[7] > r[4] && Math.abs(r[7] - 7) < 0.6) && !(ls.stats || []).some((s) => s.errors), 'limp2: a change that is not a bigger raise: ' + JSON.stringify(lp.map((r) => r.slice(2, 8))));
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  console.log(`over the limp at a two-player table: ${ls.fork.spots} of ${ls.fork.hands} hands, ${lp.length} raises made bigger`);
+  // huLimp: of the hands the bot limps there, the share it folds to hero's raise by its size; off, the bot is the old one.
+  {
+    const { makeBot } = require('./bots.js'), P5 = require('./profiles-v19r.json').f5.params, bot = (o) => makeBot('home:f5', { f5: { params: Object.assign({}, P5, o) } }), sb = { sbPlay: { hu: [0.82, 0.09] } }, bb = 20;
+    const v0 = { seat: 0, n: 2, board: [], street: 0, bb, sb: 10, nLive: 2, nOpp: 1, liveSeats: [0, 1], btn: 0, isBtn: true, pos: 'late', potAtStreet: 0, behind: 0, callsNow: 0, foldsNow: 0, toAnswer: 0, rk: 1, nAct: 0, heroSeat: 1, heroIn: true, heroChecked: false, actedNow: 0, prevAgg: -1, prevAggActed: false, hist: [], pot: 30, toCall: 10, cur: 20, myBet: 10, stack: 1990, put: 10, lastRaise: 20, raises: 0, pfAgg: -1, lastAgg: -1, limpers: 0, limped: false, maxOppStack: 1990, seq: { pre: [], flop: [], turn: [], river: [] } };
+    const facing = (X) => Object.assign({}, v0, { pot: 20 + X * bb, toCall: (X - 1) * bb, cur: X * bb, myBet: 20, stack: 1980, put: 20, lastRaise: (X - 1) * bb, raises: 1, pfAgg: 1, lastAgg: 1, limpers: 1, limped: true, maxOppStack: 1980, actedNow: 2, nAct: 2, seq: { pre: ['call'], flop: [], turn: [], river: [] } });
+    const chance = (b, v, hand, what) => b.policy(Object.assign({}, v, { hand })).reduce((s, d) => s + (what.includes(d.t) ? d.p : 0), 0), hands = []; for (let a = 0; a < 52; a += 1) for (let c = a + 1; c < 52; c += 3) hands.push([a, c]);
+    const folds = (b, X) => { let f = 0, w = 0; for (const h of hands) { const l = chance(b, v0, h, ['call', 'check']); if (l > 0) { w += l; f += l * chance(b, facing(X), h, ['fold']); } } return f / w; };
+    const on = bot(Object.assign({ huLimp: [-2.94, 1.7] }, sb)), old = bot(sb), off = bot(Object.assign({ huLimp: null }, sb)), want = (X) => 1 / (1 + Math.exp(2.94 - 1.7 * Math.log(X / 4)));
+    for (const X of [4, 8, 10]) ok(Math.abs(folds(on, X) - want(X)) < 0.02, `huLimp: folds ${folds(on, X)} of its limps to ${X}bb, wanted ${want(X)}`);
+    ok(hands.every((h) => JSON.stringify(old.policy(Object.assign({}, facing(8), { hand: h }))) === JSON.stringify(off.policy(Object.assign({}, facing(8), { hand: h })))), 'huLimp off changed the bot'); ok(folds(old, 8) > 0.4, 'the bot without huLimp folds ' + folds(old, 8));
+  }
   console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn; ${pr.forked} hands priced, ${pr.flops} more flops with ${pr.more} changes`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
