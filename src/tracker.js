@@ -2357,7 +2357,8 @@
           acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {},
           r.policy.modes ? { modes: r.policy.modes } : {}, // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
           r.policy.big ? { big: [r.policy.big.kind, r2(r.policy.big.amount || 0), r2(r.policy.big.by)] } : {}, // the pick a bigger first raise replaced (FRIEND_POLICY.big) and how much more it is worth
-          r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}); // just calling the big blind first in (FRIEND_POLICY.limp): what the policy puts it at, taken or (with `off`) not
+          r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}, // just calling the big blind first in (FRIEND_POLICY.limp): what the policy puts it at, taken or (with `off`) not
+          r.policy.vote ? { vote: [r.policy.vote.kind, r2(r.policy.vote.amount || 0), r2(r.policy.vote.by), r.policy.vote.on ? 1 : 0] } : {}); // the policy's own call or check where the mix bets or raises on the flop, or its call where the mix folds a river (FRIEND_POLICY.vote), how much more it puts it at, and whether it was the advice
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
