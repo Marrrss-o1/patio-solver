@@ -110,6 +110,13 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
      deals over many blocks. A block's first hand is the plain same-reads run's to the chip (selftest.js). For bigger raises from
      the big blind, 4-handed at the live budget: 60 deals of one block in 138 s on one core, 6 changed hands among 29
      spots; about 18 s of it a changed hand (K 8), 8 s the warm-up. The plain run needs about 1,800 s for the same 240 hands.
+     `--fork-spot flop` (24 Dec): for a B that can differ only on the flop. Copies of both arms play every hand from the reads of the
+     warm-up, B is asked on the flop alone (with `--fork-skip vote` only where A's result carries `policy.vote`, the option
+     FRIEND_POLICY.vote would take), and a hand without a change stops at hero's first decision on the turn: that saves its turn
+     and river solves. A changed hand is played out, the plain same-reads run's to the chip (selftest.js). At the live budget on 4
+     cores with K 16: about 100 hands a minute at 2, 4 and 5 players and 60 at 3, a changed hand (one or two in 100) about 12 s.
+     With `vote.behind` give A `{"policy":{"vote":{"behind":0.36}}}` too: it plays as without it and marks those spots, so that B is
+     asked there (about 7, 3 and 3 changed hands in 100 at 2, 3 and 5 players).
    - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
      must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
      tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,

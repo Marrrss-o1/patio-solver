@@ -174,8 +174,8 @@ node test/sim/run.js ... # THE simulator: duplicate deals, luck-corrected, paire
                          # budget is for quick checks only, --budget phone for changes that touch flops or turns.
     --fork --fork-rollouts 8 --fork-hands   # same reads: both versions from the same decision on, far less noise. It leaves out what a
                          # version learns from playing differently, so the classic run has to agree
-    --fork-skip tada | mark | post, --fork-share   # ask B only where the switch can act: the same result for less work
-    --fork-spot option | first   # play only the hands that reach one rare spot before the flop
+    --fork-skip tada | mark | post | vote, --fork-share   # ask B only where the switch can act: the same result for less work
+    --fork-spot option | first | flop   # play only the hands that reach one rare spot before the flop; flop: a change on flops only
     --session N          # sessions of N hands; profiles-v19r-drift.json lets the regulars drift by session
     --oracle             # the option map: what each option was worth against the bots, by spot. For leads, not a test
     --bot-params JSON    # one habit for all bots. Since v1.9.3, where the advice limps, in every run with three or more players:
@@ -207,7 +207,7 @@ On and off are as shipped in v1.9.3; numbers are bb/100 in the simulator unless 
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
-- **Friend policy**: **On** (v1.9.0; several friends v1.9.1; Tada's own numbers v1.9.2; before the flop v1.9.3). Picks hero's play after the flop against 1-4 friends, and before it where he faces a raise with two or more left, or just calls the big blind first in where the older solver folds (+8.8 ± 1.4 on the same reads). In the section: the model (`FP_PARAMS`), each player's own offsets (`FP_OWN`), the walk over the tree (`fpEval`, `fpWalk`, its clock `policyMs`), the pick (`policyPick`), the no-bluff guard, every test, what is left in it. Off inside it: habits by situation (+568 nats, 0bb), Mark's half of `modes` (lost), bigger first raises (`big`) and bigger raises over limps from the big blind (`big.option`, its own test written). Tried and out on 23 Dec: raise sizes the menu doesn't have, facing a bet after the flop (-0.6 ± 0.5bb a changed pick), opens of 7-12bb with several friends left, raises of 6-15bb at two-player tables, the policy everywhere before the flop.
+- **Friend policy**: **On** (v1.9.0; several friends v1.9.1; Tada's own numbers v1.9.2; before the flop v1.9.3). Picks hero's play after the flop against 1-4 friends, and before it where he faces a raise with two or more left, or just calls the big blind first in where the older solver folds (+8.8 ± 1.4 on the same reads). In the section: the model (`FP_PARAMS`), each player's own offsets (`FP_OWN`), the walk over the tree (`fpEval`, `fpWalk`, its clock `policyMs`), the pick (`policyPick`), the no-bluff guard, every test, what is left in it. Off inside it: habits by situation (+568 nats, 0bb), Mark's half of `modes` (lost), bigger first raises (`big`) and bigger raises over limps from the big blind (`big.option`, -0.3 ± 0.3 in its test), a flop call instead of a raise (`vote`, +0.8 ± 0.4, just short of its bar) and a check behind instead of a bet (-0.2 ± 0.4). Tried and out on 23 Dec: raise sizes the menu doesn't have, facing a bet after the flop (-0.6 ± 0.5bb a changed pick), opens of 7-12bb with several friends left, raises of 6-15bb at two-player tables, the policy everywhere before the flop. On 24 Dec: each friend's own bet sizes (+422 nats, 0bb), his answers by who raised before the flop (waits for new hands), Tada's leads by seat, newer hands counting more in the fit, the board's texture.
 - **Logged-hand prices**: The second yardstick: every option of his logged decisions priced against friends learned from their hands; the strict judge.
 - **A learned correction and played-out picks**: `evFix` dropped: it won on bots and lost on his hands. Playing each option out adds nothing to the friend policy's picks. The heads-up flop edge at 0.10 again: no.
 
@@ -342,6 +342,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Luck-corrected log results**: `test/log-luck.js`: how the card luck comes out of the real results.
 - **Blinds in the simulator**: Announced before the chips move, as at the table.
 - **Simulator caveat**: Bots that fold too much flatter big bets and bluffs.
+- **Which seat to take**: Worth nothing that shows (0 ± 2.5 bb/100): no tip about seats.
 - **Older ideas**: Written in November.
 
 ## Testing limits in the cloud sandbox

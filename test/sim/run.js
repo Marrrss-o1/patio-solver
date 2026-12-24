@@ -53,6 +53,9 @@
 //                      are asked there, and when they agree the hand stops. Every spot starts from the block's reads after
 //                      the warm-up. All other hands count as no difference, which they are, so B - A is still per hand
 //                      dealt; the arms' own results mean nothing. 5 to 10 times the changed hands for the same compute
+//                      flop: for a B that can differ only on the flop. Every hand is played by A up to there, B is asked on the
+//                      flop alone (with --fork-skip vote only where that part has a say), and without a change the hand stops
+//                      at hero's first decision on the turn
 //   --oracle [RATES]   the option map (playBlockOracle below; test/sim/README.md): one solver plays; at a sample of its
 //                      decisions every one of its top options is played out from a copy of the agent as it stood there,
 //                      over the same futures, so each option gets a value against the bots' real play and cards.
@@ -196,7 +199,7 @@ function buildConfig(args) {
     fork: !!(args.fork || args['fork-check'] || args['fork-rollouts']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
     forkHands: !!args['fork-hands'], forkPost: String(args['fork-skip'] || '').split(',').includes('post'), forkShare: !!args['fork-share'],
     forkSpot: args['fork-spot'] ? String(args['fork-spot']) : null,
-    forkSkip: ((x) => (x.length ? x.map((y) => y + 'Mode') : null))(String(args['fork-skip'] || '').split(',').filter((x) => x && x !== 'post')),
+    forkSkip: ((x) => (x.length ? x.map((y) => (y === 'vote' ? y : y + 'Mode')) : null))(String(args['fork-skip'] || '').split(',').filter((x) => x && x !== 'post')),
     // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
     oracle: args.oracle || args['oracle-check'] ? oracleRates(args.oracle || true) : null,
     oracleRollouts: Math.max(1, Math.round(+(args['oracle-rollouts'] || 6))), oracleOpts: Math.max(2, Math.round(+(args['oracle-opts'] || 5))),
@@ -282,13 +285,14 @@ function diagRow(cfg, vw, input, res) {
   // The friend policy (input.policy) under `pol`, where it decided: [the usual pick's kind, its chips (bb), its equity, 1 if
   // the pick is a bet or raise the guard forbids (hero under half the pot by either model, and the usual pick bets less or
   // not at all), the option the guard took away]. No times here: the same run must give the same rows (selftest.js).
+  // `vote`: 1 where FRIEND_POLICY.vote changes the pick or would, 2 where only its fewer folds (vote.behind) do.
   const po = res.policy && res.policy.used ? res.policy : null, r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
   const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && (o.amount || 0) > (input.toCall || 0) + 1e-6);
   const low = po ? Math.min(res.equity ? res.equity.share : 1, po.main.eq == null ? 1 : po.main.eq) : 1;
   const pol = po ? [po.main.kind, Math.round((po.main.amount || 0) / cfg.bb * 10) / 10, r3(po.main.eq),
     low < 0.5 && up(res.best) && !(up(po.main) && (res.best.amount || 0) <= (po.main.amount || 0) + 1e-6) ? 1 : 0,
     po.guard ? po.guard.kind : 0] : null;
-  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}) : null;
+  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}, po && po.vote ? { vote: po.vote.more ? 2 : 1 } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
     Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
     res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(used ? [used] : res.sidePot || res.mcRiverFloor ? [null] : [])
@@ -498,10 +502,13 @@ function otherHands(fork, seats, dl, k) {
 // the hand and must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and
 // B's tracker state. Counted in the block's `fork` { hands, forked, checked, bad }.
 const FORK_VERSION = 1;
-// --fork-spot: what hero sees at his first decision of a hand that is played, and how such a hand is left once both agree.
+// --fork-spot. here: what hero sees at his first decision of a hand that is played. street: the one street B is asked on; a hand
+// without a change stops at hero's first decision after it. Without a street B is asked at that first decision only, and the
+// hand stops there once both agree.
 const SPOTS = {
-  option: (v) => v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp >= 2,
-  first: (v) => v.street === 0 && v.raises === 0 && v.toCall > 0 && v.limpers === 0 && v.nOpp >= 2,
+  option: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp >= 2 },
+  first: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall > 0 && v.limpers === 0 && v.nOpp >= 2 },
+  flop: { here: () => true, street: 3 },
 };
 const STOP = new Error('the hand is over for --fork-spot');
 // Hero's view at his first decision of a hand, or null when he never has one. Nobody watches the hand.
@@ -525,7 +532,7 @@ function playBlockFork(cfg, block) {
   const seats = botSets[0], rolls = Math.max(1, cfg.forkRollouts || 1);
   const fk = { hands: 0, forked: 0, checked: 0, bad: 0, badAt: [], rolled: 0, rollVar: 0 };
   const here = cfg.forkSpot ? SPOTS[cfg.forkSpot] : null, warmed = here ? [A.snapshot(), B.shared ? null : B.snapshot()] : null;
-  if (cfg.forkSpot && (!here || cfg.forkCheck || cfg.forkSkip)) throw new Error('--fork-spot: one of ' + Object.keys(SPOTS).join(', ') + ', and not with --fork-check or a mode in --fork-skip');
+  if (cfg.forkSpot && (!here || cfg.forkCheck || (cfg.forkSkip && !here.street) || (cfg.forkPost && here.street))) throw new Error('--fork-spot: one of ' + Object.keys(SPOTS).join(', ') + ', and not with --fork-check, before the flop not with a part in --fork-skip, on the flop not with post');
   // B's solver work in copies, added to its own counts at the end (and with --fork-spot, whose arms are copies too, A's).
   const extra = { decisions: 0, errors: 0, ms: 0, solved: {} }, ofA = { decisions: 0, errors: 0, ms: 0, solved: {} };
   const addStats = (st, to = extra) => { to.decisions += st.decisions; to.errors += st.errors; to.ms += st.ms; for (const [k, c] of Object.entries(st.solved)) to.solved[k] = (to.solved[k] || 0) + c; };
@@ -567,7 +574,7 @@ function playBlockFork(cfg, block) {
       };
       if (here) {
         const v = firstView(Object.assign({}, base, { seats: [null].concat(seats) }, dl));
-        if (!v || !here(v)) { fk.hands++; for (const r of [rA, rB]) r.rots.push(row({ adj: 0, net: 0 }, [])); continue; }
+        if (!v || !here.here(v)) { fk.hands++; for (const r of [rA, rB]) r.rots.push(row({ adj: 0, net: 0 }, [])); continue; }
         // Each spot is played by copies of the two arms as the warm-up left them.
         fk.spots = (fk.spots || 0) + 1;
         A = heroes[0].fromSnapshot(warmed[0]); B = heroes[1].fromSnapshot(warmed[1], heroes[1].shared ? A : null);
@@ -579,10 +586,11 @@ function playBlockFork(cfg, block) {
       const trace = cfg.forkHands && rolls > 1 ? [] : null;
       const spot = (v) => [v.nAct, v.street, v.pot, v.toCall, v.stack];
       const seatA = { act(v) {
+        if (here && here.street && !fork && v.street > here.street) throw STOP;
         const a = A.act(v);
         if (!fork) {
           let b = a;
-          if ((cfg.forkPost && v.street > 0) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => A.last[key] && A.last[key].used))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
+          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'vote' ? A.last.policy && A.last.policy.vote : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
           const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
           const na = normalizeWith(st, a), nb = normalizeWith(st, b);
           if (na.t !== nb.t || na.add !== nb.add) {
@@ -590,7 +598,7 @@ function playBlockFork(cfg, block) {
             // --fork-rollouts: A's side of the fork is played again too (unless A folds: nothing left to play).
             if (rolls > 1 && na.t !== 'fold') { fork.actA = a; fork.snapA = A.snapshot(); }
           } else {
-            if (here) throw STOP;
+            if (here && !here.street) throw STOP;
             if (cfg.forkCheck && !chk) chk = { k, snap: B.snapshot(), from: cB.sig.length - 1, spot: spot(v) };
             prefix.push(a);
           }
@@ -604,7 +612,7 @@ function playBlockFork(cfg, block) {
       fk.hands++;
       if (here) addStats(A.stats, ofA);
       // --fork-spot, both arms of one mind: no difference, and the hand is not played on.
-      if (!resA) { addStats(B.stats); rA.rots.push(row({ adj: 0, net: 0 }, cA.diag)); rB.rots.push(row({ adj: 0, net: 0 }, cB.diag)); continue; }
+      if (here && !fork) { addStats(B.stats); rA.rots.push(row({ adj: 0, net: 0 }, cA.diag)); rB.rots.push(row({ adj: 0, net: 0 }, cB.diag)); continue; }
       // The hand again from decision `at.k` on a copy: A's actions before it, then `first` (B's pick) or the copy's own
       // pick, then the copy's solver. The copy has heard everything up to that decision, so it listens from there on.
       // (warm: the bots' BOT_DUMP lines stay those of the hand as A played it.)

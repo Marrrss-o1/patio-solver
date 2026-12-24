@@ -227,10 +227,23 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   const more = (h, o) => playBlock(buildConfig(Object.assign({}, base, { 'fork-spot': 'option', 'fork-share': true, 'fork-skip': 'post', block: String(h), hands: String(h), seed: '6' }, o || {})), 0), few = more(7), many = more(15);
   ok(many.fork.hands === 15 && many.fork.spots > 1 && few.deals.every((r, i) => JSON.stringify(r) === JSON.stringify(many.deals[i])), 'a hand of --fork-spot depends on those before it');
   ok(blockKey(spot) !== blockKey(buildConfig(Object.assign({ 'fork-share': true, 'fork-skip': 'post' }, base))), '--fork-spot not in the block key');
-  let threw = 0; for (const o of [{ 'fork-spot': 'other' }, { 'fork-check': true }]) try { more(1, o); } catch (e) { if (/--fork-spot/.test(e.message)) threw++; }
-  ok(threw === 2, '--fork-spot accepted an unknown spot or --fork-check');
+  let threw = 0; for (const o of [{ 'fork-spot': 'other' }, { 'fork-check': true }, { 'fork-spot': 'flop' }]) try { more(1, o); } catch (e) { if (/--fork-spot/.test(e.message)) threw++; }
+  ok(threw === 3, '--fork-spot accepted an unknown spot, --fork-check, or flop with --fork-skip post');
+  // flop: every hand is A's up to the turn, B is asked on the flop alone, and a hand without a change stops there. The plain run, asking
+  // B everywhere, changes the same hands to the chip: for a B without the policy on the flop, and for one whose vote (FRIEND_POLICY.vote)
+  // is asked only where A's result carries it.
+  const fl = { forked: 0, stopped: 0 };
+  for (const [opts, skip, list] of [['{"policy":{"streets":[4,5]}}', null, [0, 1, 2, 3, 4, 5, 6, 7]], ['{"policy":{"vote":{"3":true}}}', 'vote', [0, 16, 98, 266, 332]]]) for (const b of list) {
+    const q = Object.assign({}, base, { hands: '600', players: '2', 'a-opts': '{}', 'b-opts': opts }), s = playBlock(buildConfig(Object.assign({ 'fork-spot': 'flop', 'fork-share': true }, skip ? { 'fork-skip': skip } : {}, q)), b);
+    const x = playBlock(buildConfig(q), b), y = s.deals[0], z = x.deals[0];
+    ok(s.fork.forked === x.fork.forked, '--fork-spot flop missed a change on the flop, or made one up');
+    if (s.fork.forked) { fl.forked++; ok(z.A.adj === y.A.adj && z.B.adj === y.B.adj && z.d0 === y.d0 && JSON.stringify([z.A.rots, z.B.rots]) === JSON.stringify([y.A.rots, y.B.rots]), '--fork-spot flop gave a changed hand another result'); } else {
+      fl.stopped++; ok(y.A.adj === 0 && y.B.adj === 0 && JSON.stringify(z.A.rots[0][4].filter((r) => r[0] <= 3)) === JSON.stringify(y.A.rots[0][4]), "--fork-spot flop changed A's play before the turn");
+    }
+  }
+  ok(fl.forked >= 5 && fl.stopped >= 4, 'too few hands for --fork-spot flop: ' + JSON.stringify(fl));
   if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
-  console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run`);
+  console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
 // them (hands in one fixed order) is uniform.
