@@ -206,6 +206,7 @@ function handWeights(seat, rows, dead) {
 // cfg: { n, btn, hands, boardAll, stacks, sb, bb, seats, hero, emit(ev, data, snapFn), seed, aivat: { pending, pfSamples } | null,
 //        names, ids, log: true to build a hand-log entry, reseed: { at, seed } (the bots' draws from action `at` on),
 //        trace: [] (filled with every bot decision), forced: [action by number] (the bots' past, replayed),
+//        rprice: { at(v, price), ... } range prices at hero's decisions (rprice.js),
 //        watchers: [{ seat, onEvent(ev, data, snapFn) }] for other seats with their own tracker (solver opponents):
 //        each gets the events as that seat's overlay would, with its own hole cards and itself as hero }
 function playHand(cfg) {
@@ -275,6 +276,28 @@ function playHand(cfg) {
     return { put, bet, stack, folded, cur };
   }
   const stateNow = () => ({ put: g.put, bet: g.bet, stack: g.stack, folded: g.folded, cur: g.cur });
+  // Range prices (cfg.rprice, rprice.js): what options of hero's decision are worth against the bots' whole ranges. These two
+  // step the hand forward and back without its log.
+  function snapG() {
+    return { stack: g.stack.slice(), bet: g.bet.slice(), put: g.put.slice(), folded: g.folded.slice(), cur: g.cur, lastRaise: g.lastRaise,
+      raises: g.raises, callsNow: g.callsNow, foldsNow: g.foldsNow, lastAgg: g.lastAgg, nAct: g.nAct, pfAgg: g.pfAgg, limpers: g.limpers, limped: g.limped.slice(),
+      seq: g.seq.map((q) => ({ pre: q.pre.slice(), flop: q.flop.slice(), turn: q.turn.slice(), river: q.river.slice() })) };
+  }
+  function applyAct(actor, na) {
+    const nb = g.board.length;
+    let kind = na.t;
+    if (na.t === 'raise') kind = nb === 0 ? (g.raises >= 1 ? '3bet' : 'raise') : (g.cur > 0 ? 'raise' : 'bet');
+    if (na.t === 'raise') { g.callsNow = 0; g.foldsNow = 0; } else if (na.t === 'call') g.callsNow++; else if (na.t === 'fold') g.foldsNow++;
+    if (na.t === 'fold') g.folded[actor] = true;
+    else {
+      if (nb === 0 && na.t === 'call' && g.raises === 0) { g.limpers++; g.limped = g.limped.slice(); g.limped[actor] = true; }
+      g.stack[actor] -= na.add; g.bet[actor] += na.add; g.put[actor] += na.add;
+      if (na.t === 'raise') { g.lastRaise = Math.max(g.lastRaise, na.to - g.cur); g.cur = na.to; g.raises++; g.lastAgg = actor; if (nb === 0) g.pfAgg = actor; }
+    }
+    g.seq[actor][STREET_KEY[nb]].push(kind);
+    g.nAct++;
+  }
+  const rp = cfg.rprice ? require('./rprice.js')({ g, cfg, hero, n, bb, view, actState, normalize, normalizeWith, snapFor, live, payouts, E, keyed, STREET_KEY, cardData, snapG, applyAct }) : null;
 
   function view(i) {
     const lv = live();
@@ -354,7 +377,7 @@ function playHand(cfg) {
         if (!cfg.warm) v.real = true;
         const dist = seat.policy(v);
         delete v.real;
-        const ns = seat.rangeAware ? actState(actor) : null;
+        const ns = seat.rangeAware || rp ? actState(actor) : null;
         const outs = [];
         for (const d of dist) {
           if (!(d.p > 0)) continue;
@@ -387,6 +410,9 @@ function playHand(cfg) {
         }
       } else {
         na = normalize(actor, seat.act(v));
+        // cfg.rprice.at (run.js --fork-price): after each of hero's decisions, with a function that prices a list of options
+        // ([{ kind, amount }], reply: hero's later decisions, agents.js replyAt) from here.
+        if (rp && actor === hero && cfg.rprice.at) cfg.rprice.at(v, (menu, reply, over) => rp.price(actor, { ranked: menu }, v, reply, over));
       }
       // Tracker-style kind and the log entry (pot and stack before the action).
       const facing = Math.max(0, g.cur - g.bet[actor]);

@@ -156,6 +156,8 @@ function openLine(v) {
 }
 // The REF entry a decision maps through: betting spots by line when the table has them (v8b), else 'open'.
 const refSpot = (v) => { const s = spotOf(v); if (s !== 'open') return s; const l = openLine(v); return REF && REF[v.street - 3] && REF[v.street - 3][l] ? l : 'open'; };
+// No range yet (every hand alike), and the quantiles worked out so far, by range and board (postCtx).
+const ONES = new Float64Array(NC).fill(1), qCache = new WeakMap();
 // Each combo's quantile in range W by made-hand percentile on this board (ties split), live combos only.
 function rangeQuantiles(W, tbl) {
   const L = tbl.live.filter((k) => W[k] > 0);
@@ -883,7 +885,7 @@ function homeBot(params) {
     const hist = v.hist || [];
     let j = hist.length - 1;
     while (j >= 0 && !hist[j].W) j--;
-    let W = j >= 0 ? hist[j].W : new Float64Array(NC).fill(1);
+    let W = j >= 0 ? hist[j].W : ONES;
     for (let i = j + 1; i < hist.length; i++) { W = stepRange(W, hist[i]); hist[i].W = W; }
     return W;
   }
@@ -897,7 +899,11 @@ function homeBot(params) {
   function postCtx(v, W) {
     const tbl = boardTable(v.board);
     const lam = v.toCall > 0 ? P.rel || 0 : P.relBet || 0;
-    return { tbl, q: lam > 0 ? rangeQuantiles(W, tbl) : null };
+    if (!(lam > 0)) return { tbl, q: null };
+    // Range prices (rprice.js) ask one node's policy for hundreds of hands: a range's quantiles on a board are kept (same numbers).
+    let c = qCache.get(W); if (!c) { c = new Map(); qCache.set(W, c); }
+    let q = c.get(tbl); if (!q) { q = rangeQuantiles(W, tbl); c.set(tbl, q); }
+    return { tbl, q };
   }
   function stepRange(W, e) {
     const v = e.v, out = new Float64Array(NC);

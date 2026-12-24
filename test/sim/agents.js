@@ -126,6 +126,20 @@ function solverAgent(opts = {}) {
       }
       tracker.handle(ev, data, snapFn());
     },
+    // Hero's advice at a point the hand did not reach (rprice.js): a copy of the tracker hears the path's events and is asked
+    // as act() asks, with replyBudget's budgets; the live tracker is untouched. The best option is played, without the mix.
+    replyAt(events, v) {
+      const c = structuredClone({ db: Object.assign({}, tracker.db, { history: [] }), hand: tracker.hand, snap: tracker.snap, pendingRaw: tracker.pendingRaw, rawStart: tracker.rawStart, settingsBB: tracker.settingsBB });
+      const t2 = Object.assign(Object.create(Object.getPrototypeOf(tracker)), tracker, c, { listeners: [] }, agent.replyLists ? {} : { policy: null });
+      try { for (const x of events) t2.handle(x.e, x.d, x.snap); } catch (e) { stats.freshErr = (stats.freshErr || 0) + 1; return null; }
+      const b = t2.solverInput(style);
+      if (b.error) { stats.freshErr = (stats.freshErr || 0) + 1; return null; }
+      const input = Object.assign({}, b.input, budget, agent.replyBudget || {}, { seed: Math.floor(keyed(v.rk, v.nAct, 4242) * 4294967296) >>> 0, mix: false }, extra);
+      if (bpObj) input.blueprintObj = bpObj;
+      const best = E.analyzeSync(input).best;
+      stats.fresh = (stats.fresh || 0) + 1;
+      return best.kind === 'fold' || best.kind === 'check' || best.kind === 'call' ? { t: best.kind } : { t: 'raise', to: v.myBet + best.amount };
+    },
     act(v) {
       const b = tracker.solverInput(style);
       if (b.error) { stats.errors++; return fallback.act(v); }
