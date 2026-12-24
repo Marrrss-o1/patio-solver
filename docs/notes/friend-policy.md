@@ -176,8 +176,10 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       folds 0.17 of Marwin's opens, read 0.36, n 188; Mark 0.17 against 0.28); a fix from each friend's own answers predicts
       them better and changes 70 of 666 picks, all near ties, so it isn't built. 48% of Marwin's hands since 30 Nov were at
       two-player tables.
-    - Open: `big.option`, bigger raises (to about 10bb) from the big blind over two or more limps where the usual advice raises:
-      a hint of about 1bb each on 41 hands, its own simulator test is written (sims/2026-12-23-preflop/sim-bb/).
+    - `big.option`, bigger raises (to about 10bb) from the big blind over two or more limps where the usual advice raises, **off**: a
+      hint of about 1bb each on 41 hands, and the simulator says no (24 Dec, rule set before the runs, read once): -0.31 ± 0.33 bb/100 by
+      his table sizes on the same reads (needed above +2 SE; 912 bigger raises, about -0.25bb each), -0.24 ± 0.54 with friends who
+      call more, +0.54 ± 0.49 on v18r. No other size gets a look before new hands (sims/2026-12-23-preflop/sim-bb/).
     - Checked on the way: Marwin followed the advice at 97 to 98% of his decisions; 572 hands friends showed after he folded had
       him ahead 0.247 of the time, read 0.256, so his folds are right; neither stack depth nor any one friend stands out in his
       luck-corrected results; how long a friend thinks does tell strength out of sample but would change 41 of 2,290 picks, all
@@ -193,6 +195,44 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       hands since #2500, so FP_TILT stays as it is (sims/2026-12-23-chiptilt/).
     - Not gaps: the live solve of a flop against several friends picks as one several times finer does (35 of 35), and on his
       2,645 priced flops the pick is the right kind of play in nearly every group.
+  - `vote`, flops with one friend left, **off** (24 Dec, sims/2026-12-24-flopvote/, 159 pieces, rule set before the runs, read once): where
+    the mix bets or raises and the policy's own EVs prefer the quiet choice that ends the street's betting, play that. By Marwin's table
+    sizes on the same reads:
+    - Call his bet instead of raising: +0.77 ± 0.44 bb/100 on v19r (+1.74 SE, needed above +2; 170 changed hands of 34,328, about +1.7bb
+      each; 2 / 3 / 4 / 5 players +0.2 / +0.9 / +1.9 / 0.0 SE), +1.43 ± 0.84 on v18r. Close, and out: it had its one try. A later test of
+      anything near it has to say that it is a second one, with fresh cards and without these pieces.
+    - Check behind him instead of betting, the policy's folds made 0.36 fewer in log-odds first (`vote.behind`): -0.21 ± 0.38 (987 changed
+      hands), -0.65 ± 1.07 on v18r; the part that needs no correction +0.01 ± 0.17. Worth nothing: the logged-hand prices that asked for
+      it had the older solver playing his turns and rivers.
+    - The result's `policy.vote` and the hand log keep saying where either would act, so new hands collect its spots.
+  - After the flop, looked at on 24 Dec and not built (private: scripts/2026-12-24-ownplay/README.md). All of it is the friend model made
+    sharper, and none of it changes what is worth playing:
+    - Each friend's own bet sizes. The size steps (`tiny`, `big`, `over`, `bigR`, `overR`, `bigO`, `hugeO`, `bigQ`, `hugeQ`) are the only
+      ones without anything of the player's own, and the friends size very differently (a third of Tada's bets are a fifth of the pot or
+      less, Mark bets half or the whole pot). Own offsets there (newest 150, sd 0.8) predict +422 ± 27 nats in time order, more than the
+      own offsets on what they do, and are worth nothing: turns and rivers +0.047 ± 0.033bb a decision since #2500 and -0.055 ± 0.029
+      before it, flops +0.022 ± 0.065; 2% of the picks change. A strength slope per player adds nothing to it.
+    - Each friend's answers to Marwin's bets in pots he did not raise last before the flop (`toHero`): +0.058 ± 0.022bb a decision on 14
+      and 15 Dec, nothing before. Two friends on two days, so it waits for new hands (kit/newhands Q7).
+    - Tada's leads by seat: he bets 0.65 / 0.74 / 0.68 first to act alone with Marwin (0.54 / 0.51 / 0.58 said), but not with weaker
+      hands; own numbers there +0.035 ± 0.050bb (556 turns and rivers) with Tada mode's part on.
+    - The fit with newer hands counting more (half-lives of 500 / 1,000 / 2,000 hands: -89 ± 22, -4 ± 13, +12 ± 7 nats), with the board
+      (flushes, pairs, straights, what the last card did: -5 ± 3 and -5 ± 6), with who raised before the flop in his bets (-6 to +1).
+    - What a friend already called in the hand (how much, how often, on which street, with strength slopes: -5 to +0.1 nats) and the
+      number of players at the table (+4.1 ± 2.1, all of it since #3500). 482 kinds of answers to his bets scanned with the shipped
+      coefficients: 6% are beyond 2 SE, none beyond 3.
+    - More sizes in the tree of hero's later play: at most 0.005bb a decision.
+    - The ranges are on target: 1,900 hands shown at a showdown sit at 0.523 ± 0.007 of the range the model leaves, and by absolute
+      strength (17 bins, the nuts apart) and by last action nothing stands out but a few too many hands of no value checked down (20.5 said,
+      12 seen).
+    - A trap: predictions from coefficients fitted on earlier hands only (`policy10.json`'s cuts) expect too many folds in later hands,
+      because the friends fold less than they did. A check of the live solver has to use the shipped coefficients, with Tada mode in the base.
+    - The simulator is kinder to calls and limps before the flop than the logs. Facing a raise with several friends left, calls the mix
+      put at 0 to 0.25bb brought +2.0 ± 0.6 there (154); by the corrected price, the one closer to his real results, they are worth
+      +0.2 ± 0.4 (30) and calls said -0.5 to 0 are worth 0.0 ± 0.3 (53), so the line between call and fold is where it should be. A
+      looser line would win in the simulator without the logs behind it: only new hands decide that (Q2).
+    - Not gaps: advice was there at 5,701 of his 5,718 decisions after the flop; a known friend on an account not linked yet was 0.6% of
+      the friends' decisions, so ranking "Who is this?" by how an account plays is worth nothing.
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 2.4 ± 0.5bb
     high (3.3 with v1.8.81 playing the later streets), mostly Tada's bets after Marwin's check
@@ -214,6 +254,13 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - The strict judge (`out3/`): the nets fitted only on hands since #2500 (30 Nov), for versions that learned from the
     friends' earlier hands, so version and judge share no hand. Turns and rivers -0.31 ± 0.91bb (1,333), flops -0.18 ±
     0.91 (1,257; the slope on heads-up flops facing a bet is low, 0.23 ± 0.32).
+  - Who plays his later streets matters as much as the friends do. All prices made to 23 Dec had the solver before the friend
+    policy there. Priced again with v1.9.3 (24 Dec, 455 rivers with one friend left and both options): his checks first to act, which
+    those prices put 1.7 to 2.1bb below what the policy said, are right (said -1.73 and -1.68 against the bet; worth -1.76 ± 0.63 on
+    hands to #2499, -1.40 ± 0.43 since), and so are his river bets (+2.50 said, +2.65 ± 0.67; +1.59 said, +1.46 ± 0.31). The mix's weight
+    is right there too: 0.85 on the friend policy the same, all of it or none of it no better in either half. What an older price says
+    about a check, or about a flop bet, needs a look with the live version playing on (sims/2026-12-24-flopmap/ does that for his flops
+    and turns with one friend left).
   - Why it matters: v19r's bots fold 0.410 of Marwin's heads-up turn bets where the friends fold 0.283 (like for like
     in size, pot and place, z -4.3; pot-size bets 0.597 against 0.422). A simulator win on turn bets alone says little.
   - Simulator players made of the same nets (fb1 to fb3, sims/2026-12-22-friendbots/): none passed its own rule. fb3

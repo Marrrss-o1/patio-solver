@@ -10569,10 +10569,11 @@
   // `limp` (a number of big blinds, null for none): first in without a blind, with two or more friends to act, the usual advice only
   // folds or raises. Where it folds and the policy stays out (`many`), just calling the big blind replaces the fold when
   // the policy puts it that many big blinds or more above folding.
-  // `vote` (off): with one friend left, where the mix and the policy's own EVs disagree in one of these ways, the policy alone
-  // decides. { 3: true } the flop, where the mix bets or raises and the policy would take the quiet choice that ends the
-  // street's betting: call his bet, or check behind him ('call', 'check': only that one); { 5: true } the river, where the mix
-  // folds and the policy would call.
+  // `vote` (off; its test on 24 Dec: the call +0.77 +- 0.44 bb/100, under its bar, the check behind -0.21 +- 0.38): with one
+  // friend left, where the mix and the policy's own EVs disagree in one of these ways, the policy alone decides. { 3: true }
+  // the flop, where the mix bets or raises and the policy would take the quiet choice that ends the street's betting: call
+  // his bet, or check behind him ('call', 'check': only that one); { 5: true } the river, where the mix folds and the policy
+  // would call.
   // `vote.behind` (with 3): for the check behind him the policy's folds to the bet are this much fewer in log-odds. Friends who
   // checked fold less to Marwin's flop bet, alone with him, than the policy says: 0.353 of 380 where it says 0.433 with their
   // own offsets on (0.36 fits hands 500 to 2,499, 0.39 the later ones, 0.27 to 0.43 by size, no friend outside the noise).

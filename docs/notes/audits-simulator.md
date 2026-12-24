@@ -216,6 +216,14 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
   simulator flatters big bets, river bluffs and anything that wins by bots folding to raises.
 
+## Which seat to take
+
+- 24 Dec: the friends pick their own seats (one of them takes the same one nearly every time, others move when they come back), so Marwin
+  could choose whom he acts after. It earns nothing that shows. Hero's luck-corrected result in 61,000 different deals of the classic runs on
+  v19r, by who sits on his left and right: per standard deviation of a friend's style, on his left rather than his right, raising before
+  the flop -1.6 ± 2.7 bb/100, playing many hands -1.6 ± 2.4, re-raising -0.3 ± 3.1, betting flops +0.1 ± 2.2, folding turns -3.9 ± 2.6.
+  One friend at a time the noise is 11 to 20 bb/100. So the panel says nothing about seats.
+
 ## Older ideas
 
 - Ideas: hero's story (`credibility`) is measured against uniform random hands, so the shift is almost always
