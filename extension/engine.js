@@ -8832,7 +8832,7 @@
     // usual pick stays in the result (policy.main, with the policy's EV for it) and so do both EVs of every option
     // (policy.acts), so later hands can judge the two against each other. Where the policy can't be used (policy.why) the
     // usual advice stands.
-    const PLC = policyOf(input);
+    let PLC = policyOf(input);
     const policyRun = (options, extra) => policySolve(input, PLC, options, Object.assign({ strengths, modes: modeRates,
       until: input.policyMs > 0 ? Date.now() + input.policyMs : 0,
       pre: PLC.pre === 'main' ? input.opponents.map((oi, i) => buildRange(opps[i].stats, { pre: opps[i].actions.pre }, strengths, [], oi.sizes, oi.pfAggressor, oi.position)) : null }, extra));
@@ -9173,7 +9173,10 @@
     }
 
     const solvedOut = () => (solved ? Object.assign({ kind: solved.kind, iterations: solved.iterations, field: solved.field || solved.multiway || 0, actions: solved.actions.map((a) => Object.assign({}, a)) }, solved.ac ? { ac: true } : {}) : null);
-    return { step, result, partial, solvedOut, policyPart, target, scenarios };
+    // The result under other friend policy settings, on the usual advice already worked out (simulator only: agents.js, two versions
+    // that differ in nothing else).
+    const again = (policy) => { const keep = [PLC, policyDone, limpDone]; PLC = policyOf(Object.assign({}, input, { policy })); policyDone = limpDone = null; try { return result(); } finally { [PLC, policyDone, limpDone] = keep; } };
+    return { step, result, again, partial, solvedOut, policyPart, target, scenarios };
   }
 
   // Average the solves of several workers (same spot, different random river cards).

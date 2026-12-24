@@ -53,8 +53,10 @@
 //   --fork-skip NAMES  B's solver is asked only where A's result says one of these parts acted (e.g. tada: result.tadaMode.
 //                      used), for a B that by its own tests answers bit for bit like A everywhere else. Saves nearly half.
 //                      post: B is not asked after the flop (a change that acts before the flop only)
+//                      pre: B is not asked before the flop (a change that acts after it only)
 //   --fork-share       --fork, for two arms that read the table alike (same code, no option that changes a read): B's
-//                      solver asks A's tracker instead of watching the table too. The same results in less time
+//                      solver asks A's tracker instead of watching the table too, and where the two differ in the friend
+//                      policy's settings alone, A's analysis for its own pick. The same results in less time
 //   --fork-spot NAME   --fork, for a B that can differ only at hero's first decision of the hand, in one kind of spot (SPOTS
 //                      below: option, the big blind over two or more limps; first, first in with two or more to act; limp2, the
 //                      big blind over the limp at a two-player table).
@@ -208,7 +210,7 @@ function buildConfig(args) {
     fork: !!(args.fork || args['fork-check'] || args['fork-rollouts'] || args['fork-price']), forkCheck: !!args['fork-check'], forkRollouts: args['fork-rollouts'] ? Math.max(1, Math.round(+args['fork-rollouts'])) : 1,
     forkHands: !!args['fork-hands'], forkPost: String(args['fork-skip'] || '').split(',').includes('post'), forkShare: !!args['fork-share'],
     forkSpot: args['fork-spot'] ? String(args['fork-spot']) : null,
-    forkSkip: ((x) => (x.length ? x.map((y) => (y === 'vote' || y === 'step' ? y : y + 'Mode')) : null))(String(args['fork-skip'] || '').split(',').filter((x) => x && x !== 'post')),
+    forkSkip: ((x) => (x.length ? x.map((y) => (['vote', 'step', 'pre'].includes(y) ? y : y + 'Mode')) : null))(String(args['fork-skip'] || '').split(',').filter((x) => x && x !== 'post')),
     forkFlops: args['fork-flops'] ? JSON.parse(args['fork-flops']) : null,
     forkPrice: args['fork-price'] ? Object.assign({}, PRICE, args['fork-price'] === true ? {} : JSON.parse(args['fork-price'])) : null,
     // --oracle: the option map (playBlockOracle): the share of decisions sampled by street, futures and options each.
@@ -298,13 +300,14 @@ function diagRow(cfg, vw, input, res) {
   // not at all), the option the guard took away]. No times here: the same run must give the same rows (selftest.js).
   // `vote`: 1 where FRIEND_POLICY.vote changes the pick or would, 2 where only its fewer folds (vote.behind) do.
   // `step`, where FRIEND_POLICY.step changes the pick or would: 1 first to act, 2 behind his check, 3 facing a bet.
+  // `seat`, where the friend has his own level of betting by seat (FRIEND_POLICY.seat): the same three.
   const po = res.policy && res.policy.used ? res.policy : null, r3 = (x) => (x == null ? null : Math.round(x * 1000) / 1000);
   const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && (o.amount || 0) > (input.toCall || 0) + 1e-6);
   const low = po ? Math.min(res.equity ? res.equity.share : 1, po.main.eq == null ? 1 : po.main.eq) : 1;
   const pol = po ? [po.main.kind, Math.round((po.main.amount || 0) / cfg.bb * 10) / 10, r3(po.main.eq),
     low < 0.5 && up(res.best) && !(up(po.main) && (res.best.amount || 0) <= (po.main.amount || 0) + 1e-6) ? 1 : 0,
     po.guard ? po.guard.kind : 0] : null;
-  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}, po && po.vote ? { vote: po.vote.more ? 2 : 1 } : {}, po && po.step ? { step: input.toCall > 0 ? 3 : input.inPosition === false ? 1 : 2 } : {}) : null;
+  const used = mu || tu || pol ? Object.assign({}, mu || {}, tu ? { tada: tu } : {}, pol ? { pol } : {}, po && po.vote ? { vote: po.vote.more ? 2 : 1 } : {}, po && po.step ? { step: input.toCall > 0 ? 3 : input.inPosition === false ? 1 : 2 } : {}, po && po.seat ? { seat: input.toCall > 0 ? 3 : input.inPosition === false ? 1 : 2 } : {}) : null;
   return [vw.street, input.toCall > 0 ? 1 : 0, res.best.kind, Math.round((res.best.amount || 0) / cfg.bb * 10) / 10, res.solver ? res.solver.kind : '',
     Math.round((res.best.ev || 0) / cfg.bb * 1000) / 1000, Math.round(vw.put / cfg.bb * 1000) / 1000, Math.round(vw.pot / cfg.bb * 1000) / 1000, vw.nOpp,
     res.equity ? Math.round(res.equity.share * 1000) / 1000 : null].concat(used ? [used] : res.sidePot || res.mcRiverFloor ? [null] : [])
@@ -555,7 +558,7 @@ function playBlockFork(cfg, block) {
   if (cfg.forkSpot && (!here || cfg.forkCheck || (cfg.forkSkip && !here.street) || (cfg.forkPost && here.street))) throw new Error('--fork-spot: one of ' + Object.keys(SPOTS).join(', ') + ', and not with --fork-check, before the flop not with a part in --fork-skip, on the flop not with post');
   // B's solver work in copies, added to its own counts at the end (and with --fork-spot, whose arms are copies too, A's).
   const extra = { decisions: 0, errors: 0, ms: 0, solved: {} }, ofA = { decisions: 0, errors: 0, ms: 0, solved: {} };
-  const addStats = (st, to = extra) => { to.decisions += st.decisions; to.errors += st.errors; to.ms += st.ms; for (const [k, c] of Object.entries(st.solved)) to.solved[k] = (to.solved[k] || 0) + c; };
+  const addStats = (st, to = extra) => { to.decisions += st.decisions; to.errors += st.errors; to.ms += st.ms; if (st.twins) fk.twins = (fk.twins || 0) + st.twins; for (const [k, c] of Object.entries(st.solved)) to.solved[k] = (to.solved[k] || 0) + c; };
   // What an agent's decisions leave behind in a hand: --diag rows, the dumps' lines, and an exact signature for the check.
   const collect = (agent, name, d, rot, dl) => {
     const c = { diag: [], sig: [], river: [], truth: [] };
@@ -615,7 +618,7 @@ function playBlockFork(cfg, block) {
         if (v.street === 0) pre.push(a);
         if (!fork) {
           let b = a;
-          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
+          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'pre' ? v.street > 0 : key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
           const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
           const na = normalizeWith(st, a), nb = normalizeWith(st, b);
           if (na.t !== nb.t || na.add !== nb.add) {

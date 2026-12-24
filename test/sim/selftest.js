@@ -205,6 +205,18 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(one.fork.skipped > 0 && two.fork.forked > 0 && JSON.stringify(two.deals) === JSON.stringify(one.deals), '--fork-share or --fork-skip post changed the block');
   try { playBlock(buildConfig(Object.assign({}, pk, { 'fork-share': true, 'b-opts': '{"raiseMix":false}' })), 0); } catch (e) { refused = /do not read the table alike/.test(e.message); }
   ok(refused, '--fork-share took two arms with different reads');
+  // Two arms of --fork-share that differ in the friend policy alone: B asks A's analysis for its pick (agents.js). The same block as with
+  // two full solves and as with two trackers; here Tada's own betting by seat (FRIEND_POLICY.seat) on a tagged bot.
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
+  const tk = Object.assign({}, base, { hands: '8', block: '8', dup: '0', players: '2', bots: 'home:f5', tada: 'f5', warm: '120', seed: '12', 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{}', 'b-opts': '{"policy":{"seat":{"tada":true}}}' });
+  const own = playBlock(buildConfig(tk), 0), twin = playBlock(buildConfig(Object.assign({ 'fork-share': true }, tk)), 0);
+  // --fork-skip pre: B not asked before the flop, at a table of three.
+  const t3 = Object.assign({}, tk, { hands: '6', block: '6', players: '3', bots: 'home:f5,friends', seed: '22', 'fork-share': true }), al = playBlock(buildConfig(t3), 0), al2 = playBlock(buildConfig(Object.assign({ 'fork-skip': 'pre' }, t3)), 0);
+  process.env.PATIO_SIM_TWIN = '0'; const twice = playBlock(buildConfig(Object.assign({ 'fork-share': true }, tk)), 0); delete process.env.PATIO_SIM_TWIN;
+  if (was == null) delete process.env.BOTPROFILES; else process.env.BOTPROFILES = was;
+  ok(own.fork.forked > 0 && twin.fork.twins > 0 && !twice.fork.twins && !own.fork.twins, 'no hand forked, or B did not ask A: ' + JSON.stringify([own.fork, twin.fork, twice.fork]));
+  ok(JSON.stringify(own.deals) === JSON.stringify(twin.deals) && JSON.stringify(own.deals) === JSON.stringify(twice.deals), "B's pick from A's analysis changed the block");
+  ok(al.fork.forked > 0 && al2.fork.skipped > 0 && al2.fork.twins < al.fork.twins && al2.fork.twins > 0 && JSON.stringify(al.deals) === JSON.stringify(al2.deals), '--fork-skip pre changed the block: ' + JSON.stringify([al.fork, al2.fork]));
   console.log(`fork check: ${fk.fork.forked} of ${fk.fork.hands} hands replayed for B, ${same.fork.checked + fk.fork.checked} copies proved, ${ro.fork.rolled} hands rolled out (${oh.fork.rolled} with other hands), ${all.fork.forked} of ${all.fork.hands} forked on Mark's part, ${few.fork.skipped} decisions skipped`);
 }
 // --fork-spot: only hands whose first decision is of one kind are played. A block's first hand starts from the same reads as in
