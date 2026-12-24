@@ -70,7 +70,7 @@ Also works with Tampermonkey / Violentmonkey on desktop browsers and Firefox for
    to Files or Share… once the file is ready). `node test/merge-logs.js all.json <exports or folders>` joins several
    exports into one.
 
-See `docs/protocol.md` for the game's message format and `CLAUDE.md` for developer notes.
+See `docs/protocol.md` for the game's message format and `CLAUDE.md` (short) and `docs/notes/` (everything) for developer notes.
 
 ## Develop
 
