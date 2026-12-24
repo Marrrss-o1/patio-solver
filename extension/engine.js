@@ -8905,6 +8905,7 @@
           main: { kind: was.kind, amount: was.amount, label: was.label, ev: mine ? mine.policyEv : null, was: was.ev, eq: eqUsual },
           acts: all.map((a) => [a.kind, r3(a.amount), r3(a.policyEv), r3(a.usualEv), r3(a.foldP)]),
           ...(q.modes ? { modes: q.modes } : {}),
+          ...(q.seat ? { seat: q.seat } : {}),
           ...(grown ? { big: { kind: grown.kind, amount: grown.amount, by: r3(best.policyEv - grown.policyEv) } } : {}),
           ...(lim ? { limp: r3(best.policyEv) } : {}),
           // Where the policy alone would call or check behind and the mix bets or raises (flop), or would call and the mix folds
@@ -9457,6 +9458,17 @@
     }
     return u;
   }
+  // His own level of opening the betting alone with hero after the flop, by where he sits (f: first to act, l: after hero's
+  // check) and by street, on top of uO (FRIEND_POLICY.seat): the best fit on his remembered decisions of that kind (fpBet's
+  // entries with `s`), the memory as FP_OWN's, prior none (sd FP_SEAT.sd). One level for all of it hides a player who leads
+  // a lot and hardly ever bets when checked to. { f3, f4, f5, l3, l4, l5 }, null without such decisions.
+  const FP_SEAT = { sd: 1 };
+  function fpSeat(tally, now, uO) {
+    const L = ((tally && tally.fpBet) || []).filter((e) => e.s); if (!L.length) return null;
+    const o = {};
+    for (const s of ['f3', 'f4', 'f5', 'l3', 'l4', 'l5']) o[s] = fpOffset(L.filter((e) => e.s === s).map((e) => ({ l: e.l + uO, y: e.y, t: e.t })), now, FP_SEAT.sd);
+    return o;
+  }
   // As the model's features: { uF, uR, uO, uPF, uPR }, all of them "does it more" (continues, raises, bets).
   function fpOwn(tally, now) {
     const o = {}; if (!tally) return o;
@@ -9465,11 +9477,13 @@
   }
 
   // ---- A player's own reads, as the engine makes them, for the situations the policy asks about (cached) ----
-  function fpReads(o, input, own) {
+  // seat (FRIEND_POLICY.seat): { tada: true } for the friend with that tag.
+  function fpReads(o, input, own, seat) {
     const style = input.tableStyle || 'typical', pool = input.pool, cache = new Map();
     const base = computeStats(o.tally || {}, style, pool);
     const at = (n, mw, line, rr) => { const k = n + '|' + (mw ? 1 : 0) + '|' + line + '|' + (rr ? 1 : 0); let s = cache.get(k); if (!s) { s = computeStats(o.tally || {}, style, pool, { street: n, reraised: !!rr, line, multiway: !!mw }); cache.set(k, s); } return s; };
-    return { base, at, pos: o.position || null, own: own === false ? {} : o.fpOwn || fpOwn(o.tally, input.handT) };
+    const mine = own === false ? {} : o.fpOwn || fpOwn(o.tally, input.handT), cells = own !== false && seat && o.profile && seat[o.profile] ? fpSeat(o.tally, input.handT, mine.uO || 0) : null;
+    return { base, at, pos: o.position || null, own: cells ? Object.assign({}, mine, { seat: cells }) : mine };
   }
 
   // ---- The situation as the policy's features ----
@@ -9498,7 +9512,7 @@
     } else {
       c.spr = Math.log(fpClip(Math.max(0, eff - sb) / Math.max(0.5, pot), 0.05, 30) / 3);
       const cbet = n === 3 && S.pfr === i && !S.csn[i] && !S.fbet;
-      c.uO = rd.own.uO || 0;
+      c.uO = (rd.own.uO || 0) + (rd.own.seat && k === 2 ? rd.own.seat[(last ? 'l' : 'f') + n] || 0 : 0);
       c.rdo = fpLg(predictAction(rd.base, { kind: 'open', n, cbet, mw: !!mw }).bet) + 0.5;
     }
     return c;
@@ -9587,7 +9601,7 @@
     const { S, hero, opp } = G, board = input.board || [], N = NUM_COMBOS, bins = {}, opps = [], at = {};
     for (let i = 0; i < G.P; i++) {
       if (opp[i] < 0) continue;
-      const from = A.pre && A.pre[opp[i]], w = from ? Float64Array.from(from) : new Float64Array(N).fill(1), o = { i, j: opp[i], w, rd: fpReads(input.opponents[opp[i]], input, A.own) };
+      const from = A.pre && A.pre[opp[i]], w = from ? Float64Array.from(from) : new Float64Array(N).fill(1), o = { i, j: opp[i], w, rd: fpReads(input.opponents[opp[i]], input, A.own, A.seat) };
       for (let k = 0; k < N; k++) if (input.hero.includes(COMBO_HI[k]) || input.hero.includes(COMBO_LO[k])) w[k] = 0;
       opps.push(o); at[i] = o;
     }
@@ -10597,7 +10611,10 @@
   // call against a fold stay with the mix. The usual advice values a check or a call on the flop by its own later play, which he no
   // longer follows. With hero's share under the guard it can only take a bet away. The result's policy.step says where it
   // changes the pick, or would.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: null, pf: null };
+  // `seat` (off): { tada: true }: the friend tagged Tada opens the betting alone with hero at his own level for each street, first to
+  // act and after hero's check apart (FP_SEAT), wherever the policy asks: this street, the later ones, and what his checks and
+  // bets so far say about his cards. `modes` gives it his own rate only after hero's check on this street, and only with a made hand.
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: null, seat: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));
@@ -10681,7 +10698,7 @@
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
     if (!n && k === 1 && cfg.lone !== true && !A.alone && !(cfg.lone === 'raised' && (input.history || []).some((e) => fpAggr(e.act)))) return { why: 'lone' };
     if (!n && k > 1 && cfg.many !== true && !A.alone && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
-    const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
+    const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, seat: cfg.seat, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
     // A player who left the table mid-hand has no logged fold.
@@ -10722,7 +10739,8 @@
       delete o.k; delete o.a;
     }
     if (A.share) return { part: { k: A.share.k, of: A.share.of, out: split.out } };
-    return { acts, eq, R, nodes: X.n, ms: Date.now() - t0, ...(X.md && Object.keys(X.md.used).length ? { modes: X.md.used } : {}) };
+    const own = k === 1 ? R.opps[0].rd.own.seat : null;
+    return { acts, eq, R, nodes: X.n, ms: Date.now() - t0, ...(X.md && Object.keys(X.md.used).length ? { modes: X.md.used } : {}), ...(own ? { seat: Object.fromEntries(Object.entries(own).map(([s, u]) => [s, Math.round(u * 100) / 100])) } : {}) };
   }
   // The pick: the best option by EV; with hero's share (the lower of the two models') under the street's guard, a bet or
   // raise only where the usual advice (main: { kind, amount }) makes one, and no bigger than that one. Before the flop
@@ -10770,7 +10788,8 @@
   // and pool as for makePredictor (functions). hand: an object the tracker keeps for the hand (his ranges so far, the
   // table's counts when it started); q: { seats, seatStacks, heroName, hero, board, bigBlind, history (this action last),
   // who, tally, position }. Returns [[step, log-odds of the policy's prediction without his own offsets, 1 when he did it]]
-  // over the steps this decision had, or null when the hand can't be followed.
+  // over the steps this decision had (opening the betting alone with hero: the seat and street too, as 'l4'), or null when the
+  // hand can't be followed.
   function makePolicyRecorder(style, pool, params) {
     const m = fpParams(params), lg = (p) => { const x = p < 0.004 ? 0.004 : p > 0.996 ? 0.996 : p; return Math.log(x / (1 - x)); };
     return (hand, q) => {
@@ -10794,7 +10813,11 @@
       let z = 0, y = 0, x = 0; for (let k = 0; k < N; k++) { if (!(w[k] > 0)) continue; const b = bins[k]; z += w[k]; y += w[k] * a[b]; if (r) x += w[k] * a[b] * r[b]; }
       if (z > 0) {
         if (facing) { out.push([pre ? 'pfold' : 'fold', lg(1 - y / z), e.act === 'fold' ? 1 : 0]); if (e.act !== 'fold' && x > 0) out.push([pre ? 'praise' : 'raise', lg(x / y), up ? 1 : 0]); }
-        else if (!pre || e.act !== 'fold') out.push([pre ? 'praise' : 'bet', lg(y / z), up ? 1 : 0]);
+        else if (!pre || e.act !== 'fold') {
+          // Alone with hero: first to act (f) or after hero's check (l), and the street (FP_SEAT).
+          const h = G.hero, two = !pre && h >= 0 && !S.out[h] && S.out.reduce((a, x) => a + (x ? 0 : 1), 0) === 2;
+          out.push([pre ? 'praise' : 'bet', lg(y / z), up ? 1 : 0].concat(two ? [(S.act[h] > 0 ? 'l' : 'f') + n] : []));
+        }
       }
       fpLike(m, S, i, e.act, +e.amt || 0, rd, w, pre ? null : bins);
       z = 0; for (let k = 0; k < N; k++) z += w[k];
@@ -10809,12 +10832,12 @@
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
     MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
-    FRIEND_POLICY, FP_OWN, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyVote, policyBig, policyLimp, makePolicyRecorder,
+    FRIEND_POLICY, FP_OWN, FP_SEAT, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyVote, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
     useKernels: (on) => { wkEnabled = on !== false; }, kernelsActive: () => !!kernels(),
     // For tests.
-    _fp: { deals: fpDeals, flopEdge: fpFlopEdge, preDefaults: FP_PF, params: FP_PARAMS, model: fpModel, start: fpStart, copy: fpCopy, street: fpStreet, act: fpAct, reads: fpReads, offset: fpOffset, own: fpOwn, facePost: fpFacePost, facePre: fpFacePre,
+    _fp: { deals: fpDeals, flopEdge: fpFlopEdge, preDefaults: FP_PF, params: FP_PARAMS, model: fpModel, start: fpStart, copy: fpCopy, street: fpStreet, act: fpAct, reads: fpReads, offset: fpOffset, own: fpOwn, seat: fpSeat, facePost: fpFacePost, facePre: fpFacePre,
       post: fpPost, pre: fpPre, bins: fpBins, like: fpLike, ranges: fpRanges, boards: fpBoards, refEval: fpRefEval, eval: fpEval, walk: fpWalk, act1: fpDo, down: fpDown, tree: FP_TREE, tilt: FP_TILT },
     _pf: { classMass, preflopCompat, preflopEquityTable, fieldMax, preflopMulti, classIndex: (n) => CLASS_NAMES.indexOf(n), fieldStats, foldAtSize, computeStats, sortByValue, sortByScore },
   };

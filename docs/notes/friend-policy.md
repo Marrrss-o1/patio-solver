@@ -180,6 +180,16 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       hint of about 1bb each on 41 hands, and the simulator says no (24 Dec, rule set before the runs, read once): -0.31 ± 0.33 bb/100 by
       his table sizes on the same reads (needed above +2 SE; 912 bigger raises, about -0.25bb each), -0.24 ± 0.54 with friends who
       call more, +0.54 ± 0.49 on v18r. No other size gets a look before new hands (sims/2026-12-23-preflop/sim-bb/).
+    - Looked at on 24 Dec and left alone, all on prices made before and the friend nets (no new runs):
+      - Bigger opens on the button against Tada alone. Bigger opens lost 1.1 ± 0.3bb each on hands before #2500, but only 5 of those 269
+        buttons were against him, and since then he folds 0.07 / 0.17 / 0.21 to opens of 2.5 / 4 / 6bb and re-raises 3%. If the hand were
+        checked down from the flop, 10bb instead of 6bb would earn 0.45bb each with the 49 of 209 hands that hold 0.55 or more against his
+        calls. But what the later streets add to a hand with half the pot does not grow with the pot after an open (about +1.4bb at pots of
+        8 to 30bb; after a limp it does, 1.5bb at 8bb to 4.6bb at 30bb), so each fold gives that away: about +0.25bb is left, for a hand in four.
+      - Folds behind limpers: a call there is worth -0.19 ± 0.29bb behind one (54) and -0.91 ± 0.69 behind two (10) by the corrected price.
+        The small blind behind limpers never folds, and the button at a two-player table doesn't either (0 of 359 against Tada and Mark).
+      - The weakest first-in raises at three players and more are worth making: the lowest quarter +0.9 ± 0.3 / +0.5 ± 0.5 / +2.2 ± 0.7bb at 3 / 4 /
+        5+ players against folding (corrected price).
     - Checked on the way: Marwin followed the advice at 97 to 98% of his decisions; 572 hands friends showed after he folded had
       him ahead 0.247 of the time, read 0.256, so his folds are right; neither stack depth nor any one friend stands out in his
       luck-corrected results; how long a friend thinks does tell strength out of sample but would change 41 of 2,290 picks, all

@@ -1293,13 +1293,13 @@ function slim(r) {
   // at a time so the page keeps running. A page closed before it is done starts over next time.
   function fillPolicy() {
     var t = tracker, d = t.db;
-    if (d.fpTagged) return;
+    if (d.fpTagged >= 2) return;
     (handLog ? handLog.exportAll(d).catch(function () { return d.history || []; }) : Promise.resolve(d.history || [])).then(function (hands) {
       if (tracker !== t || t.db !== d) return null;
       return PatioTracker.fillPolicy(t, hands, { setup: setupTracker, heroAuth: t.snap && t.snap.heroAuthId, yieldEvery: 1 });
     }).then(function (r) {
       if (!r || tracker !== t || t.db !== d) return;
-      d.fpTagged = 1;
+      d.fpTagged = 2;
       saveDb(true);
     }).catch(function () { /* the lists fill from new hands */ });
   }
