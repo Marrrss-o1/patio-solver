@@ -87,6 +87,9 @@
       limpOpp: 0, limp: 0, f3betOpp: 0, f3bet: 0, pf4bet: 0,
       // Limpers facing a raise: how often they fold.
       limpFaceN: 0, limpFold: 0,
+      // At a table of two, their answers to hero's first raise to 5.5bb or more over their limp, with chips behind: times, and
+      // folds (FRIEND_POLICY.big.one's `folds`: a friend who folds too often to them gets the usual raise again).
+      limpBigN: 0, limpBigF: 0,
       // The small blind's first decision with no raise in yet (v1.8.65, CALL_WIDTH's small-blind read): chances, completes,
       // raises. Friends play about 83% of their small blinds where their VPIP says 58%.
       sbOpp: 0, sbCall: 0, sbRaise: 0,
@@ -186,8 +189,9 @@
       lineShows: [],
       // The friend policy's view of each decision (engine.js FP_OWN, the player's own recent offsets): folding, raising
       // when continuing and opening the betting after the flop, folding and raising before it. { l: the log-odds the policy
-      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start }. A hand's decisions go on
-      // the lists when it ends. Newest MAX_FP of each.
+      // gave it without the player's own offsets, y: 1 when they did it, t: the hand's start, s: opening the betting alone
+      // with hero: first to act (f) or after hero's check (l) and the street, as 'l4' }. A hand's decisions go on the lists
+      // when it ends. Newest MAX_FP of each.
       fpFold: [], fpRaise: [], fpBet: [], fpPfold: [], fpPraise: [],
     };
   }
@@ -1252,14 +1256,14 @@
           bigBlind: h.bigBlind, history: h.log, who: p.name, tally: this.readTally(p.auth) || r.tally, position: this.posGroup(p.id),
         });
       } catch (e) { h.fp = { bad: true }; }
-      for (const [k, l, y] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y]);
+      for (const [k, l, y, s] of got || []) (h.fpActs || (h.fpActs = [])).push([p.auth, k, l, y, s]);
     }
     // One decision on its list (tally.fpFold and the others).
-    static addPolicy(t, step, l, y, time) {
+    static addPolicy(t, step, l, y, time, seat) {
       const k = FP_LISTS[step];
       if (!k || !isFinite(l)) return;
       if (!t[k]) t[k] = [];
-      t[k].push({ l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 });
+      t[k].push(Object.assign({ l: Math.round(l * 1000) / 1000, y: y ? 1 : 0, t: time || 0 }, seat ? { s: seat } : null));
       if (t[k].length > MAX_FP) t[k].splice(0, t[k].length - MAX_FP);
     }
 
@@ -1267,7 +1271,7 @@
       const h = this.hand;
       if (!h || h.finished) return;
       h.finished = true;
-      if (h.started) for (const [id, k, l, y] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now()); }
+      if (h.started) for (const [id, k, l, y, s] of h.fpActs || []) { const r = this.db.players[id]; if (r) PatioTracker.addPolicy(r.tally, k, l, y, h.t0 || this.now(), s); }
       h.fp = h.fpActs = null;
       if (h.started) {
         const heroId = this.heroId();
@@ -2201,7 +2205,11 @@
           t.limpOpp++; if (kind === 'call') { t.limp++; p.limped = true; }
           // The small blind's play with no raise in (CALL_WIDTH): complete, raise or fold.
           if (p.postedSb) { t.sbOpp = (t.sbOpp || 0) + 1; if (kind === 'call') t.sbCall = (t.sbCall || 0) + 1; else if (kind === 'raise' || kind === '3bet') t.sbRaise = (t.sbRaise || 0) + 1; }
-        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) { p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++; }
+        } else if (p.limped && !p.limpFaced && h.preRaises >= 1 && facing > 0) {
+          p.limpFaced = true; t.limpFaceN++; if (kind === 'fold') t.limpFold++;
+          const bb = h.bigBlind || 0;
+          if (h.preRaises === 1 && bb > 0 && facing >= 4.5 * bb && p.start >= bb + 1.5 * facing && this.seatOrder().length === 2) { t.limpBigN = (t.limpBigN || 0) + 1; if (kind === 'fold') t.limpBigF = (t.limpBigF || 0) + 1; }
+        }
         if (h.preRaises >= 2 && facing > 0 && !p.faced3bet && p.seq.pre.slice(0, -1).some((k) => k === 'raise' || k === '3bet')) {
           p.faced3bet = true; t.f3betOpp++; if (kind === 'fold') t.f3bet++; else if (kind === 'raise' || kind === '3bet') t.pf4bet++;
         }
@@ -2356,9 +2364,11 @@
         if (r.policy) a.policy = !r.policy.used ? Object.assign({ off: r.policy.why }, r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}) : Object.assign({ w: r.policy.w, was: [r.policy.main.kind, r2(r.policy.main.amount || 0), r.policy.main.ev == null ? null : r2(r.policy.main.ev), r.policy.main.was == null ? null : r2(r.policy.main.was)], eq: r.policy.main.eq == null ? null : r2(r.policy.main.eq),
           acts: r.policy.acts.map((x) => x.map((v) => (typeof v === 'number' ? r2(v) : v))) }, r.policy.guard ? { guard: [r.policy.guard.kind, r2(r.policy.guard.amount || 0)] } : {},
           r.policy.modes ? { modes: r.policy.modes } : {}, // Tada mode's or Mark mode's numbers in it (FRIEND_POLICY.modes): [from, to] of each step they moved
+          r.policy.seat ? { seat: r.policy.seat } : {}, // his own level of opening the betting by seat and street (FRIEND_POLICY.seat), log-odds
           r.policy.big ? { big: [r.policy.big.kind, r2(r.policy.big.amount || 0), r2(r.policy.big.by)] } : {}, // the pick a bigger first raise replaced (FRIEND_POLICY.big) and how much more it is worth
           r.policy.limp != null ? { limp: r2(r.policy.limp) } : {}, // just calling the big blind first in (FRIEND_POLICY.limp): what the policy puts it at, taken or (with `off`) not
-          r.policy.vote ? { vote: [r.policy.vote.kind, r2(r.policy.vote.amount || 0), r2(r.policy.vote.by), r.policy.vote.on ? 1 : 0] } : {}); // the policy's own call or check where the mix bets or raises on the flop, or its call where the mix folds a river (FRIEND_POLICY.vote), how much more it puts it at, and whether it was the advice
+          r.policy.vote ? { vote: [r.policy.vote.kind, r2(r.policy.vote.amount || 0), r2(r.policy.vote.by), r.policy.vote.on ? 1 : 0] } : {}, // the policy's own call or check where the mix bets or raises on the flop, or its call where the mix folds a river (FRIEND_POLICY.vote), how much more it puts it at, and whether it was the advice
+          r.policy.step ? { step: [r.policy.step.kind, r2(r.policy.step.amount || 0), r2(r.policy.step.by), r.policy.step.on ? 1 : 0, r.policy.step.mix[0], r2(r.policy.step.mix[1] || 0)] } : {}); // the policy alone between a bet and a check on the flop where that is another pick than the mix's (FRIEND_POLICY.step): that pick, how much more the policy puts it at, whether it was the advice, and the mix's pick
         // Hero-pot tilt in use (learned from the table's shows; n of them) and how much of it this pot gets.
         if (r.heroPot && r.heroPot.ramp > 0) a.heroPot = { tilt: r2(r.heroPot.tilt), n: r.heroPot.n, ramp: r2(r.heroPot.ramp) };
         if (fmt && r.ranked) a.options = r.ranked.slice(0, 5).map((sc) => ({ a: fmt(sc), ev: r2(sc.ev || 0) }));
@@ -3091,7 +3101,8 @@
   }
   // The friend policy's lists (tally.fpFold and the others; engine.js FP_OWN) from hands stored before there were any, once:
   // the stored hands are replayed from nothing as rebuildReads does, a few at a time (yieldEvery), so each decision is seen
-  // with the read of its day, and every account's lists come from that replay, followed by what the panel has counted since.
+  // with the read of its day, and every account's lists come from that replay, with what the panel counted from other hands.
+  // Again for lists filled before the seat code (`s`, FRIEND_POLICY.seat) was kept: db.fpTagged 2 is with it.
   // t: the panel's tracker; setup(tracker): what the panel gives every tracker (setupTracker, as for Import): the recorder
   // (tracker.policy) and the show scorer (the shows' fits move the folds a player is read with a little). Returns the
   // entries added.
@@ -3104,9 +3115,12 @@
       const cur = t.db.players[id]; if (!cur || !r) continue;
       if (!cur.tally) cur.tally = blankTally();
       for (const k of Object.values(FP_LISTS)) {
-        const live = cur.tally[k] || [], from = live.length ? live[0].t : Infinity, old = (r.tally[k] || []).filter((x) => x.t < from);
-        if (!old.length) continue;
-        cur.tally[k] = old.concat(live).slice(-MAX_FP); n += old.length; seen[id] = 1;
+        // The same hand: a replay puts its start within a moment of the time it had live.
+        const live = cur.tally[k] || [], again = r.tally[k] || [], same = (x) => again.some((y) => Math.abs(y.t - x.t) < 5000);
+        if (!again.length) continue;
+        const list = again.concat(live.filter((x) => !same(x))).sort((a, b) => a.t - b.t).slice(-MAX_FP), key = (x) => x.t + '|' + x.l + '|' + x.y + '|' + (x.s || ''), had = new Set(live.map(key)), more = list.filter((x) => !had.has(key(x))).length;
+        if (!more) continue;
+        cur.tally[k] = list; n += more; seen[id] = 1;
       }
     }
     return { added: n, players: Object.keys(seen).length, hands: res.replayed };

@@ -93,6 +93,11 @@ function solverAgent(opts = {}) {
   const fallback = bots.baseline();
   const stats = { decisions: 0, errors: 0, ms: 0, solved: {} };
   const extra = Object.assign({}, opts.solver || {});
+  // An agent that shares another's tracker and differs from it in the friend policy's settings alone (run.js --fork-share) asks the
+  // other's analysis of the same decision for its own pick: the usual advice is worked out once (engine.js `again`). PATIO_SIM_TWIN=0
+  // works it out twice, with the same results (selftest.js).
+  const others = JSON.stringify([src, Object.assign({}, extra, { policy: null }), opts.budget || null, opts.iters || 0, opts.riverIters || 0, opts.blueprint || null]);
+  if (shared && process.env.PATIO_SIM_TWIN !== '0' && shared.others === others) shared.keepRun = true;
   // The friend policy (input.policy, FRIEND_POLICY): { file } reads its coefficients from a JSON file { KN, KP, Q, Sp, sub }.
   // The tracker keeps each player's newest decisions for it (tally.fpFold and the others, FP_OWN) when the variant plays it,
   // or with _policyLists (measurement only: the lists fill in, the advice stays main's).
@@ -112,7 +117,7 @@ function solverAgent(opts = {}) {
     ? Object.assign({}, BUDGETS[opts.budget], opts.iters ? { iterations: opts.iters } : {}, opts.riverIters ? { riverIterations: opts.riverIters } : {})
     : { iterations: opts.iters || 3000, riverIterations: opts.riverIters || 120 };
   const agent = {
-    E, T, tracker, stats, shared: !!shared,
+    E, T, tracker, stats, shared: !!shared, others,
     // The agent's whole state, and a second agent that starts from it (same code and options, its own tracker): run.js
     // --fork plays a hand's other branch on a copy while the original goes on watching the hand as it was played.
     snapshot() { return shared ? shared.snapshot() : { tracker: trackerData(tracker), pred: { seen: pred.seen, pool: pred.seen ? structuredClone(pred.pool) : undefined }, handsSeen }; },
@@ -126,6 +131,20 @@ function solverAgent(opts = {}) {
       }
       tracker.handle(ev, data, snapFn());
     },
+    // Hero's advice at a point the hand did not reach (rprice.js): a copy of the tracker hears the path's events and is asked
+    // as act() asks, with replyBudget's budgets; the live tracker is untouched. The best option is played, without the mix.
+    replyAt(events, v) {
+      const c = structuredClone({ db: Object.assign({}, tracker.db, { history: [] }), hand: tracker.hand, snap: tracker.snap, pendingRaw: tracker.pendingRaw, rawStart: tracker.rawStart, settingsBB: tracker.settingsBB });
+      const t2 = Object.assign(Object.create(Object.getPrototypeOf(tracker)), tracker, c, { listeners: [] }, agent.replyLists ? {} : { policy: null });
+      try { for (const x of events) t2.handle(x.e, x.d, x.snap); } catch (e) { stats.freshErr = (stats.freshErr || 0) + 1; return null; }
+      const b = t2.solverInput(style);
+      if (b.error) { stats.freshErr = (stats.freshErr || 0) + 1; return null; }
+      const input = Object.assign({}, b.input, budget, agent.replyBudget || {}, { seed: Math.floor(keyed(v.rk, v.nAct, 4242) * 4294967296) >>> 0, mix: false }, extra);
+      if (bpObj) input.blueprintObj = bpObj;
+      const best = E.analyzeSync(input).best;
+      stats.fresh = (stats.fresh || 0) + 1;
+      return best.kind === 'fold' || best.kind === 'check' || best.kind === 'call' ? { t: best.kind } : { t: 'raise', to: v.myBet + best.amount };
+    },
     act(v) {
       const b = tracker.solverInput(style);
       if (b.error) { stats.errors++; return fallback.act(v); }
@@ -134,8 +153,11 @@ function solverAgent(opts = {}) {
         seed: Math.floor(keyed(v.rk, v.nAct, 4242) * 4294967296) >>> 0,
       }, extra);
       if (bpObj) input.blueprintObj = bpObj;
-      const res = agent.last = E.analyzeSync(input);
-      stats.ms += Date.now() - t0; stats.decisions++;
+      const twin = shared && shared.keepRun && shared.others === others && shared.run && shared.run.v === v ? shared.run.a : null;
+      let a = null;
+      if (agent.keepRun && !twin && typeof E.createAnalysis === 'function') { a = E.createAnalysis(input); while (a.step(5000) < 1); if (typeof a.again !== 'function') a = null; else agent.run = { v, a }; }
+      const res = agent.last = twin ? twin.again(extra.policy) : a ? a.result() : E.analyzeSync(input);
+      stats.ms += Date.now() - t0; stats.decisions++; if (twin) stats.twins = (stats.twins || 0) + 1;
       const bump = (k) => { stats.solved[k] = (stats.solved[k] || 0) + 1; };
       if (res.solver) bump(res.solver.kind || 'river');
       if (res.blueprint) bump(res.blueprint.used ? 'bp' : 'bp-off:' + res.blueprint.why);

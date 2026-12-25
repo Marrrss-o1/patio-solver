@@ -117,6 +117,22 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
      cores with K 16: about 100 hands a minute at 2, 4 and 5 players and 60 at 3, a changed hand (one or two in 100) about 12 s.
      With `vote.behind` give A `{"policy":{"vote":{"behind":0.36}}}` too: it plays as without it and marks those spots, so that B is
      asked there (about 7, 3 and 3 changed hands in 100 at 2, 3 and 5 players).
+     `--fork-spot limp2` (24 Dec): the big blind over the limp at a table of two, before the flop.
+   - `--fork-skip step` (24 Dec): B is asked only where A's result says FRIEND_POLICY.step would change the pick (`policy.step`, there with the
+     switch off too). `--fork-skip pre`: B is not asked before the flop, for a change that acts after it only.
+   - `--fork-share` where the two versions differ in the friend policy's settings alone (24 Dec): B asks A's analysis of the same decision for its own pick
+     (engine.js `again`), so the usual advice is worked out once. The same blocks to the digit (selftest.js, `PATIO_SIM_TWIN=0` works it out
+     twice); at a table of two at the live budget B's half costs a third of A's.
+   - `--fork-price [JSON]` (24 Dec, rprice.js; in place of `--fork-rollouts` and `--fork-hands`): both sides of a forked hand are priced at the fork
+     against every hand the bots still in it could hold: their own policies for what they do next, each version's own advice for hero's later
+     decisions, all-ins exact, a sample of turn and river cards (more of them in bigger pots, `byPot`) with the check-down value over all cards as control.
+     B - A of the hand is the difference of the two prices. On the 16 forks of one piece priced minus rolled out +1.9 ± 1.9bb with a third of
+     the variance of `--fork-rollouts 16 --fork-hands` in about the same time. `fork.priced` in the blocks file holds each fork: deal, rotation, street, A's
+     action, chips (bb) and price, B's three, the time. Before the flop it takes a sample of flops shared by both sides (`alloc`, `maxFlops`).
+     Never read a sum of them early: a run's few big pots make most of its noise.
+   - `--fork-flops '[[0,1],[4,3],[9,6]]'` (with `--fork-price` and `--fork-spot flop`): a hand with hero and one bot left when the flop comes gets several
+     flops, as many as the pot asks for (here 3 from 4bb and 6 from 9bb on), each a fair draw with the same cards in hand and the same play before it;
+     the hand's B - A is their mean. 3 to 6 times less noise at 1.9 to 2.2 times the time.
    - `--fork-check`: every hand also proves the copy. A copy of B taken at hero's first decision replays the hand and
      must decide exactly as B did at every decision up to the fork, and with no fork end with A's result and B's whole
      tracker state (`sum.fork.bad` must be 0). selftest.js runs it, with a version against itself (no hand forks,
@@ -737,6 +753,16 @@ bots, seed and block size), so a third arm can be added later without replaying 
   0.37 / 0.47 / 0.68 over a limp at 4 / 6 / 7.5 / 11bb, and to opens 0.44 at 3bb but only 0.13 at 8-10bb. With it 0.08 / 0.11 /
   0.13 / 0.16 and 0.13-0.34 (2.5 to 9bb). Use it for anything that changes first raises at two-player tables. Beyond 8bb with chips behind
   the friends have answered five raises, so a test of bigger sizes needs a second bot set with a steeper slope as well.
+  Corrected on 24 Dec: `huFold`'s share is of all hands, and a bot that limped holds none of the worst third, so its 0.08 at 4bb came out as 0.001 to 0.05 of the limps. For folds after
+  limping use `huLimp`.
+* Folds after limping at two-player tables (24 Dec, `--bot-params '{"huLimp":[-2.94,1.7]}'`; off by default and then bit-identical): facing hero's first raise over its own limp
+  with chips behind, the bot keeps the best sigmoid(-(x + slope x ln(raise-to / 4bb))) of the hands it limps, exact over all hands. Plain v19r bots fold 0.36 / 0.60 / 0.80 to 4 / 8 / 10bb.
+  The friends since 30 Nov at 4bb: Tada 0.04 of 114, Mark 0 of 21 (0.11 of 98 over all logs), the others 0.39 of 31. `[-2.94, 1.7]` folds 0.05 / 0.10 / 0.15 / 0.20 to 4 / 6 / 8 / 10bb (Tada, Mark),
+  `[-2.94, 2.53]` 0.05 / 0.13 / 0.23 / 0.35 (a Tada who folds more to big ones), `[-0.45, 2.07]` 0.39 / 0.60 / 0.73 / 0.81 (everybody else).
+* Two-player tables, whose bots (24 Dec): 65% of Marwin's newest hands are at a table of two, 490 of 572 since 30 Nov against Tada and 70 against Mark, and the usual v19r regulars play those
+  unlike either (flop folds to hero's first bet 0.41 against Tada's 0.20). For anything decided there use `home:tada` of `profiles-v19r-tada.json` with the settings in
+  sims/2026-12-24-limpsim/bot-tada.json, and `home:f1` of v19r with bot-mark.json: every row compared (first in, folds by street, bets after hero's check, Tada's leads) is within 2 SE of
+  the real one on 320 to 480 bot hands. `--tada tada`, `--mark f1` tag them. Known gap: after a turn that was checked through the Tada bot folds 0.38 to hero's river bet, he 0.20 (30).
 * Limpers facing a raise to 8-12bb (23 Dec, `--bot-params '{"limpBig":12}'`; off by default and then bit-identical): after limping,
   a bot answers the first raise with less than 12bb to call as it answers one of 5.5 to 8bb, not by the rule for big raises that
   starts at 8bb. Without it (`limpRR` and `overLimp` on) limpers fold 0.48 / 0.49 / 0.45 to a raise to 8bb at 3 / 4 / 5 players and

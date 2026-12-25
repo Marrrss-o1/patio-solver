@@ -62,16 +62,18 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
 - Refit the friend policy when the logs have grown by about a third (from 4,425 hands to 15 Dec).
 
 **Watch with new hands** (`kit/newhands/` in the private folder checks these and scores how the friends played against what the policy expected)
-- Tada checks back far more than the policy expects after hero's check; strong heads-up turn checks still read about 2.4bb too high.
+- Tada checks back far more than the policy expects after hero's check; strong heads-up turn checks still read about 2.4bb too high. `policy.seat` (off, its simulator test is next) is about that.
 - Mark's bets after hero's check on the turn (Mark mode, part 2). His big river bets, if they turn value-heavy again (part 3).
 - 3-handed flops with all three still in are the policy's weakest spot (even by every measure). Limped flops with three or more in.
 - Hero's 4-bets over a friend's re-raise; friends calling his big bets into three or more; thin value bets into a side pot.
+- The flop's checks and calls in place of bets and raises (v1.9.4, `policy.step` in the log): tables of five, where the simulator showed no gain, and his checks
+  first to act against Tada at tables of two (-1.4 ± 0.4 bb/100 on Tada's bot, the whole change there +2.3 ± 0.9).
 - Open limps (v1.9.3): at 40 of them, more raised than 0.40 / 0.46 / 0.74 (3 / 4 / 5+ players) plus 2 SE, or their results well under the
   price (`kit/newhands/limps.js`). The calls that became folds facing a raise, the weak part of v1.9.3.
 - Older ones: `grep -rniE "\bwatch\b|revisit" docs/notes`.
 - `--fork` on a change known to be neutral has never been checked (AFTER_CALL_TREE's first changed hands came out 2.1 SE worse in the classic run).
 
-## How a decision is made (v1.9.3)
+## How a decision is made (v1.9.4)
 
 1. **Hook and tracker.** `extension/hook.js` (or the userscript's hook) forwards the game's socket events. `src/tracker.js` keeps the hand, the
    chips and every player's tally by account (linked accounts read as one, counts fade by 0.3% a hand), and builds `solverInput`.
@@ -82,8 +84,8 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
    policy picks (`policyPre`, 0.7 of the mix), and first in it may just call the big blind where the older solver folds (`limp`).
 4. **After the flop, up to four friends in**: the older solver (Monte Carlo with a lookahead, turn and river solvers) gives each option an EV. The
    **friend policy** gives another: one model of how each friend plays every hand he could hold, his own numbers in it, and hero's best
-   play against it. The pick is by the mix of the two, 0.7 policy heads-up and 0.85 against several, under the no-bluff guard. Five or more friends: the older
-   solver alone.
+   play against it. The pick is by the mix of the two, 0.7 policy heads-up and 0.85 against several, under the no-bluff guard; on the flop with one friend
+   left the policy alone says whether the best bet or raise beats the check or call (`step`). Five or more friends: the older solver alone.
 5. **On the computer** the offscreen page shares the work over its workers (`offscreen.js`), adds it up in one final pass, and the panel shows it about 1.6 s
    after the turn starts, 3.8 s at most. The phone does the same with fewer cores.
 
@@ -174,12 +176,16 @@ node test/sim/run.js ... # THE simulator: duplicate deals, luck-corrected, paire
                          # budget is for quick checks only, --budget phone for changes that touch flops or turns.
     --fork --fork-rollouts 8 --fork-hands   # same reads: both versions from the same decision on, far less noise. It leaves out what a
                          # version learns from playing differently, so the classic run has to agree
-    --fork-skip tada | mark | post | vote, --fork-share   # ask B only where the switch can act: the same result for less work
-    --fork-spot option | first | flop   # play only the hands that reach one rare spot before the flop; flop: a change on flops only
+    --fork-skip tada | mark | post | pre | vote | step, --fork-share   # ask B only where the switch can act: the same result for less work
+    --fork-price         # with --fork: both picks of a changed hand priced against every hand the bots could hold, in place of rollouts: a third
+                         # of the noise. With --fork-spot flop also --fork-flops '[[0,1],[4,3],[9,6]]': more flops for big pots
+    --fork-spot option | first | limp2 | flop   # play only the hands that reach one rare spot before the flop; flop: a change on flops only
     --session N          # sessions of N hands; profiles-v19r-drift.json lets the regulars drift by session
     --oracle             # the option map: what each option was worth against the bots, by spot. For leads, not a test
     --bot-params JSON    # one habit for all bots. Since v1.9.3, where the advice limps, in every run with three or more players:
                          # {"limpRR":[0.21,0.25],"overLimp":{"odds":{"3":0.65,"5":1.3},"size":0.8}} (limps answered as the friends do)
+                         # Two-player tables (65% of his newest hands, most against Tada): the regulars play those unlike the friends. Use
+                         # home:tada of profiles-v19r-tada.json and f1 with the settings in sims/2026-12-24-limpsim (test/sim/README.md)
 node test/sim/selftest.js   # the simulator's own checks, about 10 minutes: after every change to test/sim
 node test/sim/table-check.js --real <logs> --sim <entries.json...>   # does a bot set play like the friends, row by row
 TRUTHDUMP=<file> node test/sim/run.js ...   # every decision with everyone's real cards (truth.js, truth-answers.js)
@@ -203,12 +209,12 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Everything built or tried, one line each
 
-On and off are as shipped in v1.9.3; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
+On and off are as shipped in v1.9.4; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
-- **Friend policy**: **On** (v1.9.0; several friends v1.9.1; Tada's own numbers v1.9.2; before the flop v1.9.3). Picks hero's play after the flop against 1-4 friends, and before it where he faces a raise with two or more left, or just calls the big blind first in where the older solver folds (+8.8 ± 1.4 on the same reads). In the section: the model (`FP_PARAMS`), each player's own offsets (`FP_OWN`), the walk over the tree (`fpEval`, `fpWalk`, its clock `policyMs`), the pick (`policyPick`), the no-bluff guard, every test, what is left in it. Off inside it: habits by situation (+568 nats, 0bb), Mark's half of `modes` (lost), bigger first raises (`big`) and bigger raises over limps from the big blind (`big.option`, -0.3 ± 0.3 in its test), a flop call instead of a raise (`vote`, +0.8 ± 0.4, just short of its bar) and a check behind instead of a bet (-0.2 ± 0.4). Tried and out on 23 Dec: raise sizes the menu doesn't have, facing a bet after the flop (-0.6 ± 0.5bb a changed pick), opens of 7-12bb with several friends left, raises of 6-15bb at two-player tables, the policy everywhere before the flop. On 24 Dec: each friend's own bet sizes (+422 nats, 0bb), his answers by who raised before the flop (waits for new hands), Tada's leads by seat, newer hands counting more in the fit, the board's texture.
-- **Logged-hand prices**: The second yardstick: every option of his logged decisions priced against friends learned from their hands; the strict judge.
+- **Friend policy**: **On** (v1.9.0; several friends v1.9.1; Tada's own numbers v1.9.2; before the flop v1.9.3; bet or check on the flop v1.9.4). Picks hero's play after the flop against 1-4 friends, and before it where he faces a raise with two or more left, or just calls the big blind first in where the older solver folds (+8.8 ± 1.4 on the same reads). On the flop with one friend left it alone says whether the best bet or raise beats the check or call (`step`: +2.35 ± 0.49 in the simulator, nothing seen at tables of five; +0.16 ± 0.06bb a flop decision on the logs). In the section: the model (`FP_PARAMS`), each player's own offsets (`FP_OWN`), the walk over the tree (`fpEval`, `fpWalk`, its clock `policyMs`), the pick (`policyPick`), the no-bluff guard, every test, what is left in it. Off inside it: habits by situation (+568 nats, 0bb), Mark's half of `modes` (lost), bigger first raises (`big`) and bigger raises over limps from the big blind (`big.option`, -0.3 ± 0.3 in its test), a flop call instead of a raise (`vote`, +0.8 ± 0.4, just short of its bar) and a check behind instead of a bet (-0.2 ± 0.4). Tested and off: bigger raises over a limp at two-player tables (`big.one` with `table: 2`): +0.6 ± 0.2bb each on the logs, but -0.8 ± 0.3 against a friend who folds 0.35 to 10bb after limping, so out until that number is known (break-even 0.29). Tried and out on 23 Dec: raise sizes the menu doesn't have, facing a bet after the flop (-0.6 ± 0.5bb a changed pick), opens of 7-12bb with several friends left, raises of 6-15bb at two-player tables, the policy everywhere before the flop. On 24 Dec: flop bets of 2 to 3 pots (-0.9 ± 0.1bb each), `step` on the turn (0), each friend's own bet sizes (+422 nats, 0bb), his answers by who raised before the flop (waits for new hands), Tada's leads by seat, newer hands counting more in the fit, the board's texture; with two to four friends left on the flop the policy alone between a bet and a check (29 picks +0.7 ± 0.3bb each, but its four new bets lose; the one way, bets that become checks, is the first question for new hands).
+- **Logged-hand prices**: The second yardstick: every option of his logged decisions priced against friends learned from their hands; the strict judge. Checked on 5,700 real answers and bets, before and after the flop: right everywhere but Tada's turn after Marwin's check (2 of 71 bet, 0.30 said). Re-dealt hands (other cards for him in the same real spots) stretch it for his first decision before the flop.
 - **A learned correction and played-out picks**: `evFix` dropped: it won on bots and lost on his hands. Playing each option out adds nothing to the friend policy's picks. The heads-up flop edge at 0.10 again: no.
 
 **`docs/notes/preflop.md`**, before the flop: the solver, the reads it uses, every variant tried
@@ -304,7 +310,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Mark mode**: **On** for the read tagged Mark. Part 2 (his bets after hero's check) on. Part 1 went off on a simulator re-check, part 3 on his later hands. Parts 4 to 7 researched, not built.
 
 **`docs/notes/tada-mode.md`**, tada mode
-- **Tada mode**: **On** for the read tagged Tada: T1 and T2 on the flop, each from 20 of his own answers on. T3 (`lines`) and T4 (`huPre`) off.
+- **Tada mode**: **On** for the read tagged Tada: T1 and T2 on the flop, each from 20 of his own answers on. T3 (`lines`) and T4 (`huPre`) off. His betting by seat and street in the friend policy (`policy.seat`): off, its prices passed, its simulator test is next.
 
 **`docs/notes/tracker-logs.md`**, the tracker, hand logs, imports, linked accounts
 - **Log captures**: Copy every solver input with JSON the moment it is taken. Inputs kept and written later carry the counts of later hands.

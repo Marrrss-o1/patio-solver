@@ -156,6 +156,8 @@ function openLine(v) {
 }
 // The REF entry a decision maps through: betting spots by line when the table has them (v8b), else 'open'.
 const refSpot = (v) => { const s = spotOf(v); if (s !== 'open') return s; const l = openLine(v); return REF && REF[v.street - 3] && REF[v.street - 3][l] ? l : 'open'; };
+// No range yet (every hand alike), and the quantiles worked out so far, by range and board (postCtx).
+const ONES = new Float64Array(NC).fill(1), qCache = new WeakMap();
 // Each combo's quantile in range W by made-hand percentile on this board (ties split), live combos only.
 function rangeQuantiles(W, tbl) {
   const L = tbl.live.filter((k) => W[k] > 0);
@@ -456,6 +458,12 @@ const HOME_DEFAULT = {
   // 0.34. Beyond 8bb nobody has been asked with chips behind but 5 times (3 called 12.5 to 25.5bb), so a test of bigger
   // raises there needs a steeper slope too.
   huFold: null,
+  // huLimp [x, slope] (24 Dec; null: off, bit-identical): at a two-player table, facing hero's first raise over its own limp with
+  // chips behind, the bot folds sigmoid(x + slope x ln(raise-to / 4bb)) of the hands it limps. (huFold's share is of all hands, and
+  // a limper holds none of the worst third: its 0.08 at 4bb came out as 0.001 to 0.05 of the limps.) Friends since #2500: 5 folds
+  // in 138 raises to 4bb; to 8-10bb nobody has been asked there, the friends learned from their logs fold 0.15 / 0.20. [-2.94, 1.7]
+  // gives 0.05 / 0.15 / 0.20 at 4 / 8 / 10bb, [-2.94, 2.53] a friend who folds 0.23 / 0.35 to the big ones.
+  huLimp: null,
   // limpBig n (23 Dec; null: off, bit-identical): a bot that limped and faces the first raise with less than n big blinds to
   // call answers it by the ordinary rule and its size row for 5.5 to 8bb, in place of the big-raise rule that starts at 8bb to
   // call. That rule makes a limper's folds jump from 0.49 at 8bb to 0.57-0.64 at 9 to 10bb (limpRR and overLimp on); the friends
@@ -568,6 +576,26 @@ function homeBot(params) {
   const P = Object.assign({}, HOME_DEFAULT, params || {});
   const pfMap = P.pfRank ? pfRankMap(P.pfRank) : null;
   const posMul = { early: 0.85, late: 1.15, blinds: 1.0 };
+  // Nobody raised yet: how likely the bot plays a hand, and raises it. sbRow: P.sbPlay's shares in the small blind; olx: P.overLimp's.
+  function unraised(pct, pm, sbRow, olx) {
+    const w = 0.04;
+    let rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
+    if (P.pfU) { playTop = Math.min(0.97, 1 - oddsS(1 - playTop, Math.exp(P.pfU.f))); rTop = Math.min(playTop * 0.99, oddsS(rTop, Math.exp(P.pfU.r))); }
+    if (olx != null) rTop = Math.min(playTop * 0.99, oddsS(rTop, olx));
+    let pR = sig((rTop - pct) / w);
+    const pPlay = Math.max(pR, sig((playTop - pct) / w));
+    if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
+    if (P.pfTrap > 0) pR = (1 - P.pfTrap) * pR + P.pfTrap * Math.min(1, softShare(rTop, playTop, w) / Math.max(1e-6, softShare(1, playTop, w))) * pPlay;
+    return [pPlay, pR];
+  }
+  // huLimp: the cut that keeps a share s of the hands the bot limps in the small blind of a two-player table.
+  const limpCuts = new Map();
+  function limpCut(s, pm) {
+    const key = [Math.round(s * 2000), pm, P.pfU ? P.pfU.f : 0, P.pfU ? P.pfU.r : 0].join(); let c = limpCuts.get(key); if (c !== undefined) return c;
+    const L = []; let T = 0, lo = 0, hi = 1.4; for (let j = 0; j < 200; j++) { const p = (j + 0.5) / 200, [play, raise] = unraised(p, pm, P.sbPlay ? P.sbPlay.hu : null, null); L.push([p, play - raise]); T += play - raise; }
+    for (let k = 0; k < 30; k++) { c = (lo + hi) / 2; let t = 0; for (const [p, q] of L) t += q * sig((c - p) / 0.04); if (t < s * T) lo = c; else hi = c; }
+    limpCuts.set(key, c); return c;
+  }
   const relOn = (P.rel || 0) > 0 || (P.relBet || 0) > 0;
   // The decision for a hand described by info: { pct } preflop, { hp, outs, hpC, hpB } after the flop (hpC / hpB: the
   // strength calls, raises and bets are judged by; hp itself in v7).
@@ -581,14 +609,8 @@ function homeBot(params) {
         if (v.raises === 0) {
           // First in or over limpers: raise, limp/check, or fold.
           const sbRow = P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null;
-          let rTop = sbRow ? sbRow[1] : P.pfr * pm, playTop = Math.min(0.97, sbRow ? sbRow[0] : P.vpip * pm);
-          if (P.pfU) { playTop = Math.min(0.97, 1 - oddsS(1 - playTop, Math.exp(P.pfU.f))); rTop = Math.min(playTop * 0.99, oddsS(rTop, Math.exp(P.pfU.r))); }
           const OL = P.overLimp && v.limpers > 0 ? P.overLimp : null, olx = OL && OL.odds ? OL.odds[Math.min(5, v.n)] : null;
-          if (olx != null) rTop = Math.min(playTop * 0.99, oddsS(rTop, olx));
-          let pR = sig((rTop - pct) / w);
-          const pPlay = Math.max(pR, sig((playTop - pct) / w));
-          if (P.pfRaiseW > 0) pR = Math.min(pPlay, sig((softCut(rTop, playTop, w, P.pfRaiseW) - pct) / P.pfRaiseW));
-          if (P.pfTrap > 0) pR = (1 - P.pfTrap) * pR + P.pfTrap * Math.min(1, softShare(rTop, playTop, w) / Math.max(1e-6, softShare(1, playTop, w))) * pPlay;
+          const [pPlay, pR] = unraised(pct, pm, sbRow, olx);
           const out = [];
           const open = (Math.max(2, P.openBB) * bb + bb * v.limpers) * (OL && OL.size > 0 ? OL.size : 1);
           // Open sizes spread around their usual size.
@@ -670,6 +692,7 @@ function homeBot(params) {
           if (row && row[pb]) cont = clamp(cont + row[pb], 0.02, 0.97);
         }
         if (P.huFold && v.n === 2 && vsHero && v.raises === 1 && v.stack >= 1.5 * toCall) cont = clamp(1 - sig(P.huFold[v.limped ? 0 : 1] + P.huFold[2] * Math.log(raiseBB / 4)), 0.02, 0.97);
+        if (P.huLimp && v.n === 2 && vsHero && v.raises === 1 && v.limped && v.stack >= 1.5 * toCall) cont = limpCut(1 - sig(P.huLimp[0] + P.huLimp[1] * Math.log(raiseBB / 4)), pm);
         if (smooth && LB[1] && raiseBB >= 7) cont = clamp(cont + LB[1], 0.02, 0.97);
         if (P.pfU) cont = clamp(1 - oddsS(1 - cont, Math.exp(P.pfU.f)), 0.02, 0.97);
         const orr = P.pfOthers && P.pfOthers.rr && v.raises === 1 && P.pfOthers.rr[pb] != null ? P.pfOthers.rr[pb] : 1;
@@ -883,7 +906,7 @@ function homeBot(params) {
     const hist = v.hist || [];
     let j = hist.length - 1;
     while (j >= 0 && !hist[j].W) j--;
-    let W = j >= 0 ? hist[j].W : new Float64Array(NC).fill(1);
+    let W = j >= 0 ? hist[j].W : ONES;
     for (let i = j + 1; i < hist.length; i++) { W = stepRange(W, hist[i]); hist[i].W = W; }
     return W;
   }
@@ -897,7 +920,11 @@ function homeBot(params) {
   function postCtx(v, W) {
     const tbl = boardTable(v.board);
     const lam = v.toCall > 0 ? P.rel || 0 : P.relBet || 0;
-    return { tbl, q: lam > 0 ? rangeQuantiles(W, tbl) : null };
+    if (!(lam > 0)) return { tbl, q: null };
+    // Range prices (rprice.js) ask one node's policy for hundreds of hands: a range's quantiles on a board are kept (same numbers).
+    let c = qCache.get(W); if (!c) { c = new Map(); qCache.set(W, c); }
+    let q = c.get(tbl); if (!q) { q = rangeQuantiles(W, tbl); c.set(tbl, q); }
+    return { tbl, q };
   }
   function stepRange(W, e) {
     const v = e.v, out = new Float64Array(NC);

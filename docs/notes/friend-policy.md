@@ -180,6 +180,16 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       hint of about 1bb each on 41 hands, and the simulator says no (24 Dec, rule set before the runs, read once): -0.31 ± 0.33 bb/100 by
       his table sizes on the same reads (needed above +2 SE; 912 bigger raises, about -0.25bb each), -0.24 ± 0.54 with friends who
       call more, +0.54 ± 0.49 on v18r. No other size gets a look before new hands (sims/2026-12-23-preflop/sim-bb/).
+    - Looked at on 24 Dec and left alone, all on prices made before and the friend nets (no new runs):
+      - Bigger opens on the button against Tada alone. Bigger opens lost 1.1 ± 0.3bb each on hands before #2500, but only 5 of those 269
+        buttons were against him, and since then he folds 0.07 / 0.17 / 0.21 to opens of 2.5 / 4 / 6bb and re-raises 3%. If the hand were
+        checked down from the flop, 10bb instead of 6bb would earn 0.45bb each with the 49 of 209 hands that hold 0.55 or more against his
+        calls. But what the later streets add to a hand with half the pot does not grow with the pot after an open (about +1.4bb at pots of
+        8 to 30bb; after a limp it does, 1.5bb at 8bb to 4.6bb at 30bb), so each fold gives that away: about +0.25bb is left, for a hand in four.
+      - Folds behind limpers: a call there is worth -0.19 ± 0.29bb behind one (54) and -0.91 ± 0.69 behind two (10) by the corrected price.
+        The small blind behind limpers never folds, and the button at a two-player table doesn't either (0 of 359 against Tada and Mark).
+      - The weakest first-in raises at three players and more are worth making: the lowest quarter +0.9 ± 0.3 / +0.5 ± 0.5 / +2.2 ± 0.7bb at 3 / 4 /
+        5+ players against folding (corrected price).
     - Checked on the way: Marwin followed the advice at 97 to 98% of his decisions; 572 hands friends showed after he folded had
       him ahead 0.247 of the time, read 0.256, so his folds are right; neither stack depth nor any one friend stands out in his
       luck-corrected results; how long a friend thinks does tell strength out of sample but would change 41 of 2,290 picks, all
@@ -233,6 +243,42 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       looser line would win in the simulator without the logs behind it: only new hands decide that (Q2).
     - Not gaps: advice was there at 5,701 of his 5,718 decisions after the flop; a known friend on an account not linked yet was 0.6% of
       the friends' decisions, so ranking "Who is this?" by how an account plays is worth nothing.
+  - The price map of 24 Dec, and what it led to (private: sims/2026-12-24-flopmap/). Every option of his logged flops and turns with one friend
+    left (559 and 310 decisions since #2500, 428 and 263 before) priced once more with v1.9.3 playing his later streets; the prices of 22 Dec had the
+    solver before the friend policy there, which plays them about four times worse.
+    - On the flop the mix holds its bets and raises too dear, because the older solver values a check or a call by its own later play: what it bets
+      behind his check it put 0.87bb above checking, worth +0.06 ± 0.12; first to act +0.88 said, +0.26 ± 0.10 worth; a raise over his bet +1.44 above the
+      call, worth -0.49 ± 0.75. On the turn the same bets are worth what they say (+0.95 ± 0.37 behind, +0.96 ± 0.27 first to act).
+    - `step` (`{ "3": 1 }`), flops with one friend left, **on since v1.9.4** (sims/2026-12-24-flopstep/ and flopstep2/): the policy alone weighs the best bet or raise (the size is still the
+      mix's) against the check or call, both ways; the guard, the sizes and call against fold stay. The same step on the turn is worth nothing (-0.007 ± 0.057), so not there.
+      - His logged flops: +0.156 ± 0.060bb a flop decision since #2500 (plain +0.150 ± 0.061; 113 of 559 picks change, 102 of them to a check or a call; behind +0.084 ± 0.062, first to
+        act +0.072 ± 0.055, facing a bet +0.632 ± 0.330; Tada +0.106 ± 0.074, Mark +0.269 ± 0.156, the others +0.202 ± 0.084), +0.106 ± 0.031 before.
+      - Simulator (same reads, rule set before the runs: v19r above +2.3 SE, because it is a second try at the idea behind `vote`, v18r not below -1 SE, not one change of another kind than a bet
+        or raise against a check or call). First run (224 pieces, 24 Dec) +2.73 ± 0.31 bb/100 and +2.96 ± 0.79 on v18r, but a **fail by its own rule**: 3 of its 4,459 changes turned an all-in into a
+        fold. The switch set a raise to the call's value plus the policy's difference, so where the call itself loses the raise could drop below the fold too.
+      - Fixed (`policyStepPick`): where either pick ends as a fold today's pick stays, and where the pick stays its numbers do too (before, the near-tie rule on all-ins could end differently at the table
+        from what the simulator played, 1 in 332 made-up spots). It keeps the other 4,456 changes.
+      - Second run (72 pieces on fresh cards, read once on 25 Dec): **passed**, v19r +2.35 ± 0.49 bb/100 (+4.8 SE; 2 / 3 / 4 / 5 players +1.61 ± 0.64, +4.32 ± 0.94, +3.09 ± 1.01, -0.12 ± 1.59), v18r +3.69 ± 0.92
+        (+4.0 SE), no forbidden bet, no wrong change, no solver error. Facing a bet +1.60 ± 0.38, behind his check +0.27 ± 0.13, first to act +0.48 ± 0.25; it is all in the bets and raises that become checks
+        and calls (+2.28 ± 0.49; the other way +0.07 ± 0.10).
+      - Against Tada at a table of two, on the bot built from those hands (40 more pieces, rule set before: not below -1 SE, or he keeps the old flop there): +2.27 ± 0.87 bb/100
+        (+2.6 SE, 1,277 changes, +0.40 ± 0.11bb each), so it is on against everybody. Facing his bet +2.00 ± 0.71, behind his check +1.72 ± 0.34, but first to act -1.44 ± 0.42 (727 bets that became
+        checks, -0.35 ± 0.07bb each). Nothing was picked out after that look; his flops first to act are a lead for a test of their own.
+      - The simulator has no clock in it: the same code gives the same prices to the last digit on another machine under another load, so a price that moves after a change of code is the code.
+    - Bigger flop bets with one friend left (2, 2.5 and 3 pots; sims/2026-12-24-flopover/): no, -0.88 ± 0.14bb a changed bet (107; the model said +0.87), for Tada -1.21 ±
+      0.26 and the others -0.66 ± 0.14, in both halves of the logs. They fold more to them than the model says (0.66 against 0.48 to today's bet), and what they call with
+      beats him. The same lesson as the raise sizes above: a best reply picks the sizes the model knows least about.
+    - Bigger raises over a limp at two-player tables (`big.one` with `table: 2`: 6, 8 or 10bb in place of 4bb with 0.55 of the pot or more by both models, where the policy puts it
+      0.5bb or more above), **off, closed until new hands** (sims/2026-12-24-limpraise/ for the prices, sims/2026-12-24-limpsim/ for the bots): +0.61 ± 0.19bb a changed raise on his logged hands
+      (53 of 259 such spots since #2500; plain +0.73 ± 0.20; Tada +0.50 ± 0.21 of 46, the others +1.39 ± 0.37 of 7). It hangs on how often they fold to 8 or 10bb after limping,
+      which nobody has seen: 10 points more folds +0.28 ± 0.18, 10 fewer +1.18 ± 0.22, nothing left at about 0.36. `folds: [sd, n, at]` stops it for a friend whose own answers at
+      tables of two say he folds more than that. Why after a limp and not after an open: what the later streets add grows with the pot there (1.5bb at 8bb, 4.6bb at 30bb).
+      Its simulator test failed on exactly that number: +1.09 ± 0.20bb a raise against a Tada who folds 0.05 / 0.15 / 0.20 to 4 / 8 / 10bb after limping, -0.81 ± 0.26 against one who folds 0.05 / 0.23 / 0.35 (Mark's bot +1.63 ± 0.30, bots
+      folding like everybody else -1.44 ± 0.27). Break-even is near 0.29 folds to 10bb. The logs hold five such answers of Tada's, and his own advice (4bb) will not add any.
+    - Flops with two to four friends left (sims/2026-12-24-flopmulti/): **no, closed until new hands**. The policy alone in place of the mix changes too much there on bots (raises that
+      become calls -15.9 ± 5.4bb each), so only the step with nothing to call was priced (rule set before, read once): the 29 picks it changes gain +0.74 ± 0.31bb each (plain +0.55 ± 0.27; the 11
+      since #2500 +0.58 ± 0.31), but its 4 new bets lose (-0.84 ± 0.79bb each) and the rule asked for neither kind below -1 SE. The other 25, bets that become checks, are worth +0.99 ±
+      0.31bb each. That one way alone is the first question for new hands with several friends left.
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 2.4 ± 0.5bb
     high (3.3 with v1.8.81 playing the later streets), mostly Tada's bets after Marwin's check
@@ -261,6 +307,19 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     is right there too: 0.85 on the friend policy the same, all of it or none of it no better in either half. What an older price says
     about a check, or about a flop bet, needs a look with the live version playing on (sims/2026-12-24-flopmap/ does that for his flops
     and turns with one friend left).
+  - The judge itself, checked on what the friends really did since #2500 (24 Dec; each hand by the nets that never saw it). Their answers to Marwin's bets with him alone:
+    1,320, folds and raises within 1.7 SE by street, friend and size. Their 1,906 chances to open the betting: 0.446 said, 0.439 done, and over 4,606 kinds of spot (friend,
+    street, seat, the street before, pot, board) one stands out: **after Marwin checks the turn Tada bet 2 of 71 times where the nets say 0.30** (-5.1 SE). They have a level per player
+    for the seat and one for the street, not for the two together. So what they say about Tada's turns behind a check is wrong and the rest stands, the verdict on the habits
+    package for everybody else too. Prices of anything that touches that spot need the corrected nets (`nets.strict.tada.json` in sims/2026-12-24-tadaseat/: six
+    levels of his by seat and street, each hand's from the others). What came of it: docs/notes/tada-mode.md, his betting by seat.
+    They are right before the flop too (2,486 answers to raises since #2500): folds to his first raises 0.328 said, 0.331 done (1,207); the first raiser facing his re-raise folds 0.174 / 0.129,
+    calls 0.750 / 0.774, raises again 0.076 / 0.097 (62); the friends among themselves 0.428 / 0.428 (871). And in pots he re-raised before the flop: folds to his bets 0.332 / 0.333 (45),
+    their own bets after his check 0.448 / 0.361 (36, -1.2 SE).
+  - Re-dealt hands (24 Dec), a way to more evidence without new hands: at his first decision before the flop nothing that happened depended on his cards, so the spot (the friend, the stacks, the
+    reads, the friend's raise) is as real with any other two cards. Dealing 40 hands into each real spot gives hundreds of a pick his own hands show twenty of. The spots stay the unit (errors by spot),
+    and the friends' model gets no fresher by it, so a pass only leads to the simulator. After the flop it would need cards that explain his earlier play. First use: his re-raises before the flop with one
+    friend left (sims/2026-12-24-reraise/).
   - Why it matters: v19r's bots fold 0.410 of Marwin's heads-up turn bets where the friends fold 0.283 (like for like
     in size, pot and place, z -4.3; pot-size bets 0.597 against 0.422). A simulator win on turn bets alone says little.
   - Simulator players made of the same nets (fb1 to fb3, sims/2026-12-22-friendbots/): none passed its own rule. fb3
