@@ -8872,7 +8872,7 @@
       let acts = all.filter((a) => a.ev != null);
       const eqUsual = r.equity ? r.equity.share : null, eqLow = eqUsual == null ? q.eq : Math.min(q.eq, eqUsual);
       let pick = policyPick(acts, was, eqLow, street, cfg, toCall, opps.length, bigBlind), stepped = null;
-      // The policy alone between a bet and a check (FRIEND_POLICY.step), or on the flop what that would change.
+      // The policy alone between a bet and a check, a raise and a call (FRIEND_POLICY.step), or with it off what it would change on the flop.
       if (opps.length === 1 && street && pick.best && w < 1) {
         const x = cfg.step && cfg.step[street], on = x != null, x2 = on ? +x : street === 3 ? 1 : null;
         if (x2 != null) {
@@ -10616,15 +10616,19 @@
   // checked fold less to Marwin's flop bet, alone with him, than the policy says: 0.353 of 380 where it says 0.433 with their
   // own offsets on (0.36 fits hands 500 to 2,499, 0.39 the later ones, 0.27 to 0.43 by size, no friend outside the noise).
   // The result's policy.vote says where that is, on or off.
-  // `step` (off): with one friend left, the policy's own share in the step from the quiet choice (a check, a call) to the best bet
-  // or raise, by street ({ 3: 1 }: on the flop the policy alone); null: `w`, as everywhere else. The sizes among each other and a
-  // call against a fold stay with the mix. The usual advice values a check or a call on the flop by its own later play, which he no
-  // longer follows. With hero's share under the guard it can only take a bet away. The result's policy.step says where it
-  // changes the pick, or would.
+  // `step` (on for the flop since v1.9.4): with one friend left, the policy's own share in the step from the quiet choice (a check, a
+  // call) to the best bet or raise, by street ({ 3: 1 }: on the flop the policy alone); null: `w`, as everywhere else. The usual
+  // advice values a check or a call on the flop by its own later play, which he no longer follows, so the mix held its bets and
+  // raises too dear. It only swaps the one for the other (policyStepPick): the sizes among each other stay with the mix, a fold is
+  // never touched, and where the pick stays its numbers stay. With hero's share under the guard it can only take a bet away. His
+  // logged flops, priced against friends learned from their hands: +0.156 +- 0.060bb a decision since #2500 (113 of 559 picks
+  // change, 102 to a check or a call). Simulator, same reads, fresh cards: +2.35 +- 0.49 bb/100 (v19r; v18r +3.69 +- 0.92; 2 / 3 / 4 / 5
+  // players +1.6, +4.3, +3.1, -0.1). On the turn the same step is worth 0. The result's policy.step says where it changed the pick
+  // (`on`), or on the flop would.
   // `seat` (off): { tada: true }: the friend tagged Tada opens the betting alone with hero at his own level for each street, first to
   // act and after hero's check apart (FP_SEAT), wherever the policy asks: this street, the later ones, and what his checks and
   // bets so far say about his cards. `modes` gives it his own rate only after hero's check on this street, and only with a made hand.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: null, seat: null, pf: null };
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: { 3: 1 }, seat: null, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));

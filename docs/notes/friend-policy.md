@@ -249,15 +249,21 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     - On the flop the mix holds its bets and raises too dear, because the older solver values a check or a call by its own later play: what it bets
       behind his check it put 0.87bb above checking, worth +0.06 ± 0.12; first to act +0.88 said, +0.26 ± 0.10 worth; a raise over his bet +1.44 above the
       call, worth -0.49 ± 0.75. On the turn the same bets are worth what they say (+0.95 ± 0.37 behind, +0.96 ± 0.27 first to act).
-    - `step`, flops with one friend left, **off, in its second simulator test** (sims/2026-12-24-flopstep/ and flopstep2/): the policy alone weighs the best bet or raise (the
-      size is still the mix's) against the check or call, both ways; the guard, the sizes and call against fold stay. +0.156 ± 0.060bb a flop decision since #2500
-      (plain +0.150 ± 0.061; 113 picks change, 102 of them to a check or a call; behind +0.084 ± 0.062, first to act +0.072 ± 0.055, facing a bet +0.632 ± 0.330;
-      Tada +0.106 ± 0.074, Mark +0.269 ± 0.156, the others +0.202 ± 0.084), +0.106 ± 0.031 before. The same step on the turn: -0.007 ± 0.057, so not there.
-      It is a second try at the idea behind `vote`, so its bar is higher. The result's `policy.step` says where it changes the pick or would.
-      - First simulator test (224 pieces, 24 Dec): +2.73 ± 0.31 bb/100 on v19r and +2.96 ± 0.79 on v18r, but a **fail by its own rule**: 3 of its 4,459 changes turned an all-in into a fold, and one change of another
-        kind than a bet or raise against a check or call was enough. The switch set a raise to the call's value plus the policy's difference, so where the call itself loses the raise could drop below the fold too.
-      - Fixed (`policyStepPick`): where either pick ends as a fold today's pick stays, and where the pick stays its numbers do too (before, the near-tie rule on all-ins could end differently at the table from what the
-        simulator played, 1 in 332 made-up spots). It keeps the other 4,456 changes. 72 fresh pieces decide it; a fail closes it until new hands.
+    - `step` (`{ "3": 1 }`), flops with one friend left, **on since v1.9.4** (sims/2026-12-24-flopstep/ and flopstep2/): the policy alone weighs the best bet or raise (the size is still the
+      mix's) against the check or call, both ways; the guard, the sizes and call against fold stay. The same step on the turn is worth nothing (-0.007 ± 0.057), so not there.
+      - His logged flops: +0.156 ± 0.060bb a flop decision since #2500 (plain +0.150 ± 0.061; 113 of 559 picks change, 102 of them to a check or a call; behind +0.084 ± 0.062, first to
+        act +0.072 ± 0.055, facing a bet +0.632 ± 0.330; Tada +0.106 ± 0.074, Mark +0.269 ± 0.156, the others +0.202 ± 0.084), +0.106 ± 0.031 before.
+      - Simulator (same reads, rule set before the runs: v19r above +2.3 SE, because it is a second try at the idea behind `vote`, v18r not below -1 SE, not one change of another kind than a bet
+        or raise against a check or call). First run (224 pieces, 24 Dec) +2.73 ± 0.31 bb/100 and +2.96 ± 0.79 on v18r, but a **fail by its own rule**: 3 of its 4,459 changes turned an all-in into a
+        fold. The switch set a raise to the call's value plus the policy's difference, so where the call itself loses the raise could drop below the fold too.
+      - Fixed (`policyStepPick`): where either pick ends as a fold today's pick stays, and where the pick stays its numbers do too (before, the near-tie rule on all-ins could end differently at the table
+        from what the simulator played, 1 in 332 made-up spots). It keeps the other 4,456 changes.
+      - Second run (72 pieces on fresh cards, read once on 25 Dec): **passed**, v19r +2.35 ± 0.49 bb/100 (+4.8 SE; 2 / 3 / 4 / 5 players +1.61 ± 0.64, +4.32 ± 0.94, +3.09 ± 1.01, -0.12 ± 1.59), v18r +3.69 ± 0.92
+        (+4.0 SE), no forbidden bet, no wrong change, no solver error. Facing a bet +1.60 ± 0.38, behind his check +0.27 ± 0.13, first to act +0.48 ± 0.25; it is all in the bets and raises that become checks
+        and calls (+2.28 ± 0.49; the other way +0.07 ± 0.10).
+      - Against Tada at a table of two, on the bot built from those hands (40 more pieces, rule set before: not below -1 SE, or he keeps the old flop there): +2.27 ± 0.87 bb/100
+        (+2.6 SE, 1,277 changes, +0.40 ± 0.11bb each), so it is on against everybody. Facing his bet +2.00 ± 0.71, behind his check +1.72 ± 0.34, but first to act -1.44 ± 0.42 (727 bets that became
+        checks, -0.35 ± 0.07bb each). Nothing was picked out after that look; his flops first to act are a lead for a test of their own.
       - The simulator has no clock in it: the same code gives the same prices to the last digit on another machine under another load, so a price that moves after a change of code is the code.
     - Bigger flop bets with one friend left (2, 2.5 and 3 pots; sims/2026-12-24-flopover/): no, -0.88 ± 0.14bb a changed bet (107; the model said +0.87), for Tada -1.21 ±
       0.26 and the others -0.66 ± 0.14, in both halves of the logs. They fold more to them than the model says (0.66 against 0.48 to today's bet), and what they call with

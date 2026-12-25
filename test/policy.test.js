@@ -657,7 +657,8 @@ test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vo
   assert.deepStrictEqual([open({}, near(null, 3.2, 0.5)), open({ behind: 0.36 }, near(null, 3.2, 0.5)), open({ behind: 0.36 }, near(null, 4.3, 0.5)), open({ behind: 0.36 }, near(null, 12, 0.5)), open({ behind: 0.36 }, near(null, 3.2, 0)), open({ behind: 0.36 }), open({ behind: 0.36, ip: false }, near(null, 3.2, 0.5)), open({ behind: 0.36, k: 2 }, near(null, 3.2, 0.5)), open({ behind: 0.36, known: true }, near(null, 3.2, 0.5)),
     open({ behind: 0.36 }, near(['bet', 5, 3.5, 3.3, 0.01], 3.2, 0.5)), v([up[0], up[1], ['raise', 40, 7, 6.1, 0.5]], { behind: 0.36 })], [null, 'check 0 more', null, null, null, 'check 0', null, null, null, null, null]);
   // At the table: off, the advice is the one without it and says where the vote would change it; on, that choice is played, nothing else changes.
-  const go = (x, vote) => E.analyzeSync(Object.assign({}, x, small, { policy: { vote } })), list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0].join()).sort(), n = { flop: 0, behind: 0, more: 0, river: 0, no: 0 };
+  // (Without the step, which decides the flop before the vote is asked.)
+  const go = (x, vote) => E.analyzeSync(Object.assign({}, x, small, { policy: { vote, step: null } })), list = (r) => r.ranked.map((o) => [o.kind, o.amount, o.ev + 0].join()).sort(), n = { flop: 0, behind: 0, more: 0, river: 0, no: 0 };
   const facing = (s, k, m, L) => (L || at(s, k)).filter((x) => x.board.length === s && x.opponents.length === k && x.toCall > 0).slice(0, m), more = inputs([10413, 11836, 12272, 12415], loose), open3 = (L, m, ip) => L.filter((x) => x.board.length === 3 && x.opponents.length === 1 && !(x.toCall > 0) && (x.inPosition !== false) === ip).slice(0, m); // (hands that show it on the river, and below behind him)
   for (const [s, k, L] of [[3, 1, facing(3, 1, 60)], [5, 1, facing(5, 1, 9, more).concat(facing(5, 1, 4))], [4, 1, facing(4, 1, 4)], [3, 2, facing(3, 2, 3)], [3, 1, open3(inputs([12000, 12061, 12172, 15073, 15204, 15234], loose).concat(ALL), 12, true)], [3, 1, open3(ALL, 8, false)]]) for (const x of L) {
     const off = go(x, null), on = go(x, { 3: true, 5: true }), w = off.policy.used ? off.policy.vote : null;
@@ -676,8 +677,8 @@ test('policy: the vote for a call or a check behind one friend (FRIEND_POLICY.vo
   if (process.env.SHOW) console.log(JSON.stringify(n)); assert.ok(n.flop >= 2 && n.behind >= 3 && n.more >= 2 && n.river >= 2 && n.no >= 30, JSON.stringify(n));
 });
 
-test('policy: on the flop with one friend left the policy alone between a bet or raise and the quiet choice (FRIEND_POLICY.step, off)', () => {
-  assert.strictEqual(E.FRIEND_POLICY.step, null);
+test('policy: on the flop with one friend left the policy alone between a bet or raise and the quiet choice (FRIEND_POLICY.step)', () => {
+  assert.deepStrictEqual(E.FRIEND_POLICY.step, { 3: 1 });
   // The rule on made-up options: [kind, amount, the policy's EV, the usual advice's]; the mix is 0.7 / 0.3, the pick after the step the best EV.
   const cfg = E.policyOf({ policy: {} }), s = (l, o) => {
     const q = Object.assign({ n: 3, eq: 0.6, tc: 0, main: { kind: 'bet', amount: 10 }, x: 1 }, o), acts = l.map(([kind, amount, policyEv, usualEv]) => ({ kind, amount, policyEv, usualEv, ev: 0.7 * policyEv + 0.3 * usualEv }));
