@@ -3205,6 +3205,13 @@
   // numbers; if it doesn't, hero calls. One way only: no new folds, no new or bigger raises, all-ins as they are. On Marwin's
   // real spots with other cards for him (24-25 Dec, 1,117 changed hands in 93 spots) the call was worth +0.95 +- 0.31bb more at 1.5.
   const PF_RERAISE_EDGE = 0;
+  // Smaller opens at a table of two (input.pfOpenCap; off, null): { tag: { to, under } }, that tagged friend's own numbers. First in on
+  // the button against them, with less than `under` of the pot (the chance the panel shows), an open to `to` big blinds or more becomes
+  // the biggest raise below that on the menu. One way only: no new raise, none bigger, all-ins as they are. What hero wins after the
+  // flop hardly grows with the pot there (about 3bb after a called open to 4 or to 6bb), where the older solver counts a share of it.
+  // On Marwin's real spots with other cards for him (24-25 Dec) 4bb in place of 6bb with less than 0.64 was worth +0.83 +- 0.15bb and,
+  // on the half nothing was picked from, +0.52 +- 0.14bb a hand against Tada; against everybody else nothing.
+  const PF_OPEN_CAP = null;
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
   // continueRule's committed-player rule (pfCommitCall) ramps in between these shares of the stack already in.
@@ -9188,6 +9195,22 @@
           runnerUp = best; best = call; margin = best.ev - runnerUp.ev; close = true;
         }
       }
+      // The big open against a tagged friend at a table of two (PF_OPEN_CAP): the biggest smaller raise instead, in the pick and in a mix.
+      let openCut = null;
+      const cap = openCapOf(input), chance = scenarios.find((o) => o.kind !== 'fold');
+      if (cap && chance && chance.showdowns && chance.shareSum / chance.showdowns < cap.under) {
+        const big = (o) => o.kind === 'raise' && (+input.heroBet || 0) + o.amount >= (cap.to - 0.05) * bigBlind;
+        const small = ranked.filter((o) => o.kind === 'raise' && !big(o)).sort((x, y) => y.amount - x.amount)[0];
+        if (small && mix && mix.some(big)) {
+          const n = mix.filter(big).reduce((x, o) => x + o.freq, 0), rest = mix.filter((o) => !big(o)), same = (o) => o.kind === 'raise' && Math.abs(o.amount - small.amount) < 1e-9;
+          mix = rest.some(same) ? rest.map((o) => (same(o) ? Object.assign({}, o, { freq: o.freq + n }) : o)) : rest.concat({ kind: 'raise', amount: small.amount, label: small.label, freq: n });
+          if (mix.length < 2) mix = null;
+        }
+        if (small && big(best)) {
+          openCut = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - small.ev };
+          runnerUp = best; best = small; margin = best.ev - runnerUp.ev; close = true;
+        }
+      }
       const passive = scenarios.find((s) => s.kind === 'check' || s.kind === 'call');
       const base = scenarios.find((s) => s.kind !== 'fold');
       const equity = base ? {
@@ -9219,6 +9242,7 @@
         ...(rvUse ? { riverValue: rvUse } : {}),
         ...(rlnUse ? { riverLine: rlnUse } : {}),
         ...(reraiseCut ? { reraiseCut } : {}),
+        ...(openCut ? { openCut } : {}),
         ...(rclUse ? { checkLine: rclUse } : {}),
         ...(acShown ? { afterCallShown: acShown } : {}),
         ...(acOwnUse ? { afterCallOwn: acOwnUse } : {}),
@@ -10739,6 +10763,13 @@
     if ((input.board || []).length || !(+input.toCall > 0) || (input.opponents || []).length !== 1 || !Array.isArray(input.history)) return false;
     const up = input.history.filter((e) => fpAggr(e.act));
     return up.length === 1 && up[0].who === input.opponents[0].name && !input.history.some((e) => e.who === input.heroName && e.act !== 'sb' && e.act !== 'bb');
+  }
+  // PF_OPEN_CAP's numbers for a decision, null where it doesn't apply: a table of two, hero first in, a friend with numbers of their own.
+  function openCapOf(input) {
+    const all = input.pfOpenCap === false ? null : input.pfOpenCap || PF_OPEN_CAP, o = (input.opponents || [])[0];
+    if (!all || !o || o.profile == null || !all[o.profile] || (input.board || []).length || !(+input.toCall > 0) || input.opponents.length !== 1) return null;
+    if (!Array.isArray(input.seats) || input.seats.length > 2 || !Array.isArray(input.history) || !input.history.every((e) => e.act === 'sb' || e.act === 'bb')) return null;
+    return all[o.profile];
   }
   // FRIEND_POLICY.big's sizes for a decision: [{ kind, amount, label, sizeLabel }], none where it doesn't apply. With one
   // friend left (big.one) they go by the pick `was`, and one of them may be the menu's own.

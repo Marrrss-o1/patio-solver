@@ -279,6 +279,12 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(r2.fork.spots >= 10 && rrows.length === r2.fork.spots && rrows.every(([a]) => a[0] === 0 && a[1] > 0 && a[8] === 1) && r2.fork.skipped > 0, 'reraise played another kind of spot: ' + JSON.stringify([r2.fork, rrows.length]));
   const first = (r) => (r[4][0] || []).slice(2, 4).join(), moved = (x) => x.deals.flatMap((y) => y.A.rots.map((r, i) => first(r) !== first(y.B.rots[i]) && [y.d, i, first(r), first(y.B.rots[i])])).filter(Boolean);
   ok(r2.fork.forked >= 3 && JSON.stringify(moved(r1)) === JSON.stringify(moved(r2)) && moved(r2).length === r2.fork.forked && moved(r2).every((x) => /^raise/.test(x[2]) && /^call/.test(x[3])), 'reraise changed other hands than the plain run, or not a raise to a call: ' + JSON.stringify([moved(r1), moved(r2)]));
+  // open2: hero first in on the button at a two-player table. B makes every open to 5bb or more against the tagged friend smaller (pfOpenCap), and only those. (No plain
+  // run next to it: the size of an open goes by reads that grow through a plain run and stay at the block's start here.)
+  const oq = Object.assign({}, rq, { bots: 'home:f5', tada: 'f5', warm: '200', 'bot-params': '{"huFold":[-2.9,-3.5,4]}', 'fork-spot': 'open2', 'b-opts': '{"policy":false,"pfOpenCap":{"tada":{"to":5,"under":2}}}' });
+  const o2 = playBlock(buildConfig(oq), 0), orows = o2.deals.flatMap((x) => x.A.rots.map((r) => r[4][0])).filter(Boolean), added = (t) => +t.split(',')[1];
+  ok(o2.fork.spots >= 10 && orows.length === o2.fork.spots && orows.every((a) => a[0] === 0 && a[1] > 0 && a[8] === 1) && o2.fork.skipped > 0, 'open2 played another kind of spot: ' + JSON.stringify([o2.fork, orows.length]));
+  ok(o2.fork.forked >= 3 && moved(o2).length === o2.fork.forked && moved(o2).every((x) => /^raise/.test(x[2]) && /^raise/.test(x[3]) && added(x[2]) >= 4.45 && added(x[3]) < 4.45) && orows.filter((a) => a[2] === 'raise' && a[3] >= 4.45).length === o2.fork.forked, 'open2: a change that is not a big open made smaller, or a big one left: ' + JSON.stringify([moved(o2), orows.map((a) => a.slice(2, 4))]));
   // jam: hero's answers to all-in re-raises. Every hand is A's up to the flop and stops there; the plain run changes the same hands at the same
   // price. Bots that shove over half of the raises they face (jamBy), and an A that reads every deep one as the tight kind.
   const jamP = '{"jamBy":{"at":50,"wide":[0,0],"tight":[0,0]}}', jq = Object.assign({}, base, { hands: '400', players: '3', 'bot-params': jamP, 'a-opts': '{"deepShove":{"byDepth":false,"prior":1,"low":false}}', 'b-opts': '{"deepShove":false}', 'fork-share': true, 'fork-skip': 'post', 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1}' });
@@ -328,6 +334,7 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
     const same = (a, b, R) => hands.every((h) => JSON.stringify(a.policy(Object.assign({}, facing(R), { hand: h }))) === JSON.stringify(b.policy(Object.assign({}, facing(R), { hand: h })))); ok(same(old, off, 15) && same(old, mw, 15), 'openRR off, or set for bigger tables only, changed the bot at a table of two');
   }
   console.log(`facing one bot's raise: ${r2.fork.spots} of ${r2.fork.hands} hands played, ${r2.fork.forked} re-raises called instead, as in the plain run`);
+  console.log(`first in at a two-player table: ${o2.fork.spots} of ${o2.fork.hands} hands played, ${o2.fork.forked} big opens made smaller`);
   console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn; ${pr.forked} hands priced, ${pr.flops} more flops with ${pr.more} changes`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in
