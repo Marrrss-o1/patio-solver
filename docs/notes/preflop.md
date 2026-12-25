@@ -526,12 +526,13 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   (`xp:shallowbluff`, plus 15% of the top half) heads-up 50bb -5.0 ± 5.8; plain regulars 4-handed 50bb -1.6 ± 2.0 (20 of
   4,000 hands differ), 4-handed 150bb 0 (every hand the same). Pooled about -0.5 ± 1.6: no real loss. Merged on the logs
   (merge bar). Files: /mnt/project-files/patio-solver/sims/2026-11-06-shove20/ (RESULTS.md).
-  By depth (25 Dec, `DEEP_SHOVE.byDepth`, **off, its simulator test is next**; `input.deepShove: { byDepth: true }`, an object replaces `DEEP_SHOVE_DEPTH`'s numbers; private: scripts/2026-12-25-deepshove/,
-  sims/2026-12-25-deepjam/). The trust counts every shown all-in from 20bb on alike, so the friends' wide short ones have taken it to 0: their 100bb+ all-ins now read as wide as
-  25bb ones (against Mark's 150bb all-in the advice would call with about 60% of Marwin's hands there; 15 to 20% is right against what he has shown), and a tight player's short ones
+  By depth (25 Dec, `DEEP_SHOVE.byDepth`, **on since v1.9.5**; `input.deepShove: { byDepth: false }` is the rule by trust above, v1.9.4 bit for bit; an object replaces `DEEP_SHOVE_DEPTH`'s numbers; private:
+  scripts/2026-12-25-deepshove/, sims/2026-12-25-deepjam/). The trust counts every shown all-in from 20bb on alike, so the friends' wide short ones had taken it to 0: their 100bb+ all-ins read as wide as
+  25bb ones (against Mark's 150bb all-in the advice would have called with about 60% of Marwin's hands there; 15 to 20% is right against what he has shown), and a tight player's short ones
   as tight as his deep ones.
-  - All 68 all-in re-raises in 4,425 hands, 51 shown. Under 45bb 29 shown, 3 of them 88+, AJ+ or KQs: the usual read is right there. 45-60bb: 6, half and half. From 60bb on 14 of 16 (Mark 8 of 8, the others 6 of 8),
-    and of those shown because somebody called, a fair sample, 9 of 9.
+  - All 68 all-in re-raises in the hands he was dealt in, to 4,425, 51 shown. Under 45bb 29 shown, 3 of them 88+, AJ+ or KQs: the usual read is right there. 45-60bb: 6, half and half. From 60bb on 14 of 16 (Mark 8 of 8,
+    the others 6 of 8), and of those shown because somebody called, a fair sample, 9 of 9. Found after the simulator test and not in these counts: three shown in hands he only watched (AKo at 102bb, AJo at 55, 76s at 49) and
+    Mark's 66 at 103bb with 1bb kept behind. With them 15 of 18 from 60bb on (Mark 8 of 9) and 4 of 8 at 45-60bb; the new read and the old one come out even on the four (-0.03 nats).
   - The new read: the share of the tight kind (the top 8%) is m x sigmoid(6 ln(depth / 55bb) + 1.5 u), about 0.02 at 25bb, 0.18 at 40, 0.52 at 60, 0.83 at 100. u (at what depth he turns tight) and m (how
     many of his deepest ones are) are the player's own, learned from his shown all-ins, each at its own depth. Two weak ones at 135bb take his 150bb share from 0.87 to 0.75, six at 25bb leave it alone.
   - Every shown hand scored with the read from before it: +8.7 ± 3.2 nats over today's rule on the 21 since #2500 (45bb+ +5.6 ± 2.4, shorter +3.1 ± 1.9), +0.3 ± 4.1 on the 30 before; +17.1 ± 5.8 over the usual
@@ -543,6 +544,15 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - The simulator can't judge it with its friends as they are: at the same 4,188 decisions with 60 to 200bb behind the v19r regulars go all-in over a raise 61 times where the friends did 21 times, and lighter (0.26 and 0.65
     of it 88+, AJ+ or KQs at 60-100bb and from 100bb). `jamBy` (bots.js) fits their all-ins to the logs: with it they go all-in 40 times where the friends did 25 (60bb and deeper, over any number of raises), 0.43 and
     0.73 of it that strong, so still a little too often and too light.
+  - Simulator (rule set before the runs, read once, 25 Dec; live budget, the table's stacks, same reads, both picks of a changed answer priced; by Marwin's table sizes): +0.78 ± 0.16 bb/100 with the v19r regulars' all-ins
+    fitted (+4.8 SE, needed above +2; 2 / 3 / 4 / 5 players +0.62 ± 0.17, +1.18 ± 0.38, +0.60 ± 0.39, +0.72 ± 0.41; 113 changed answers in 138,400 hands, about 10bb each), +0.86 ± 0.26 with v18r's (needed not below -1 SE).
+    Against the v19r regulars as they are, for information: **-0.53 ± 0.20**. That is what it costs against friends who go all-in deep three times as often as the real ones and much lighter, until their shown cards have
+    taught it. A win here shows the read works in play from the few cards a player gets to see; the bots' all-ins and the read come from the same logs, so the proof about the friends rests on the 51 shown hands.
+  - The gain is with one friend left: +12.1 ± 1.5bb a change (97) and +13.6 ± 3.1 (32, v18r). With several still in it isn't shown to help (looked at after the verdict): -5.7 ± 4.5 (16) and -3.3 ± 1.5 (6).
+  - Watch: answers to such all-ins with several friends still in, and any friend who shows weak hands in all-ins of 60bb or more (his own share follows, but slowly: two at 135bb take it from 0.87 to 0.75).
+    `kit/newhands/jams.js` lists both. Not covered by the test: decisions after the flop with the all-in friend still in for the main pot (once in 3,946 hands).
+  - His logged decisions, v1.9.5 against v1.9.4 from the same inputs (2,534: every one with such an all-in in the hand, and since #2500 all the others before the flop and a quarter of those after it): 55 have any other
+    number, all with an all-in over a raise in the hand, and 3 another pick: Q9 into Mark's 178bb all-in with 88 (call to fold, the only one since #2500), QJ and A3 into 48bb ones (fold to call). None with several friends in.
 
 ## Preflop flop edge
 

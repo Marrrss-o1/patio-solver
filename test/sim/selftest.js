@@ -275,7 +275,7 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(lp.length >= 2 && lp.length === ls.fork.forked && lp.every((r) => r[2] === 0 && r[3] === 'raise' && r[6] === 'raise' && r[7] > r[4] && Math.abs(r[7] - 7) < 0.6) && !(ls.stats || []).some((s) => s.errors), 'limp2: a change that is not a bigger raise: ' + JSON.stringify(lp.map((r) => r.slice(2, 8))));
   // jam: hero's answers to all-in re-raises. Every hand is A's up to the flop and stops there; the plain run changes the same hands at the same
   // price. Bots that shove over half of the raises they face (jamBy), and an A that reads every deep one as the tight kind.
-  const jamP = '{"jamBy":{"at":50,"wide":[0,0],"tight":[0,0]}}', jq = Object.assign({}, base, { hands: '400', players: '3', 'bot-params': jamP, 'a-opts': '{"deepShove":{"prior":1,"low":false}}', 'b-opts': '{"deepShove":false}', 'fork-share': true, 'fork-skip': 'post', 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1}' });
+  const jamP = '{"jamBy":{"at":50,"wide":[0,0],"tight":[0,0]}}', jq = Object.assign({}, base, { hands: '400', players: '3', 'bot-params': jamP, 'a-opts': '{"deepShove":{"byDepth":false,"prior":1,"low":false}}', 'b-opts': '{"deepShove":false}', 'fork-share': true, 'fork-skip': 'post', 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1}' });
   delete jq['fork-rollouts']; delete jq['fork-hands'];
   const j1 = buildConfig(jq), j2 = buildConfig(Object.assign({ 'fork-spot': 'jam' }, jq)), ja = { asked: 0, forked: 0, hands: 0 }, bare = (f) => JSON.stringify((f.priced || []).map((x) => x.slice(0, 9)));
   for (let b = 0; b < 60; b++) {
