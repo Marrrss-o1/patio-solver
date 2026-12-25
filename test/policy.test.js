@@ -731,6 +731,40 @@ test('policy: on the flop with one friend left the policy alone between a bet or
 // ---- His own betting numbers by seat and street (FRIEND_POLICY.seat, FP_SEAT) ----
 const NOW = 1.79e12, bets = (o) => Object.entries(o).flatMap(([s, [yes, no]]) => Array.from({ length: yes + no }, (_, i) => ({ l: 0, y: i < yes ? 1 : 0, t: NOW - 1e6 + i, s }))); // { l4: [bets, checks] }
 const tagged = (x, profile, list) => Object.assign({}, x, { handT: NOW, opponents: [Object.assign({}, x.opponents[0], { profile, tally: Object.assign({}, x.opponents[0].tally, { fpBet: list }) })] });
+test('small-edge re-raises (pfReraiseEdge, off): over one friend\'s raise a re-raise within the edge becomes the call, and nothing else moves', () => {
+  const up = (x) => x.history.filter((e) => e.act === 'raise' || /bet$/.test(e.act)), acted = (x) => x.history.some((e) => e.who === x.heroName && e.act !== 'sb' && e.act !== 'bb');
+  const first = (x) => x.toCall > 0 && up(x).length === 1 && up(x)[0].who === x.opponents[0].name && !acted(x), hands = [[50, 49], [35, 34], [22, 23], [46, 41], [48, 33], [40, 32]];
+  const spots = ALL.filter((x) => !x.board.length && x.toCall > 0), here = spots.filter((x) => x.opponents.length === 1 && first(x));
+  const not = [spots.find((x) => x.opponents.length === 2 && up(x).length === 1 && !acted(x)), spots.find((x) => x.opponents.length === 1 && up(x).length > 1), spots.find((x) => x.opponents.length === 1 && up(x).length === 1 && acted(x))].filter(Boolean);
+  const bare = (r) => JSON.stringify(r, (k, v) => (k === 'ms' ? undefined : v)), go = (x, e) => E.analyzeSync(Object.assign({}, x, small, e === undefined ? {} : { pfReraiseEdge: e }));
+  let cut = 0, kept = 0, jams = 0;
+  assert.ok(here.length >= 5 && not.length >= 2, here.length + ' ' + not.length);
+  for (const x0 of here) for (const h of hands) {
+    const x = Object.assign({}, x0, { hero: h }), off = go(x), on = go(x, 3), call = off.ranked.find((o) => o.kind === 'call'), b = off.best;
+    assert.strictEqual(bare(go(x, false)), bare(off)); assert.ok(!('reraiseCut' in off));
+    const thin = b.kind === 'raise' && call && b.ev - call.ev < 3 * x.bigBlind;
+    if (!thin) { assert.strictEqual(bare(on), bare(off), 'nothing moves'); if (b.kind === 'raise') kept++; if (b.kind === 'allin') jams++; continue; }
+    cut++;
+    assert.strictEqual(on.best.kind, 'call');
+    assert.ok(on.reraiseCut && on.reraiseCut.kind === 'raise' && on.reraiseCut.amount === b.amount && Math.abs(on.reraiseCut.by - (b.ev - call.ev)) < 1e-9);
+    assert.strictEqual(JSON.stringify(on.ranked), JSON.stringify(off.ranked), 'no number moves');
+  }
+  if (process.env.SHOW) console.log(here.length, not.length, cut, kept, jams);
+  assert.ok(cut >= 10 && kept >= 3 && jams >= 5, `${cut} cut, ${kept} kept, ${jams} all-in`);
+  // Two friends left, a re-raise already in, or hero raised himself before: as it was, whatever the edge.
+  for (const x of not) for (const h of hands) { const y = Object.assign({}, x, { hero: h }); assert.strictEqual(bare(go(y, 1000)), bare(go(y))); }
+  // A mix of raises and the call: what the thin raises had goes to the call.
+  let mixed = 0;
+  for (const x0 of here) for (const h of hands.concat([[41, 36], [39, 12]])) for (const seed of [6, 8]) {
+    const x = Object.assign({}, x0, { hero: h, mix: true, seed }), off = go(x), on = go(x, 3), c = off.ranked.find((o) => o.kind === 'call');
+    if (!c || !off.mix || !off.mix.some((o) => o.kind === 'raise')) continue;
+    const ev = (o) => (off.ranked.find((q) => q.kind === o.kind && Math.abs(q.amount - o.amount) < 1e-9) || o).ev; mixed++;
+    if (on.mix) { close(on.mix.reduce((a, o) => a + o.freq, 0), off.mix.reduce((a, o) => a + o.freq, 0), 1e-6); assert.ok(!on.mix.some((o) => o.kind === 'raise' && ev(o) - c.ev < 3 * x.bigBlind)); }
+  }
+  if (process.env.SHOW) console.log('mixes', mixed);
+  assert.ok(mixed >= 1, 'mixes seen ' + mixed);
+});
+
 test('policy: his own level of opening the betting by seat and street (FRIEND_POLICY.seat, off), the tagged friend\'s alone', () => {
   assert.strictEqual(E.FRIEND_POLICY.seat, null); assert.deepStrictEqual(E.FP_SEAT, { sd: 1 });
   // each number is the fit on his own decisions there, on top of his general level, and stays put without any
@@ -752,6 +786,13 @@ test('policy: his own level of opening the betting by seat and street (FRIEND_PO
     if (ev(b).some((v, j) => Math.abs(v - ev(a)[j]) > 1e-9)) moved++;
   }
   assert.ok(n >= 16 && moved >= n - 2, `${moved} of ${n}`);
+  // { tada: 2 }: at a table of two the same as { tada: true }, at a bigger one (or one of an unknown size) as if it were off, down to the whole advice
+  let two = 0, big = 0; const three = inputs(Array.from({ length: 160 }, (_, i) => 15000 + i), { players: 3, styles: { H: styles, A1: { fold: 0.45, call: 0.4, check: 0.6 }, A2: styles } }), list2 = bets({ l3: [0, 20], l4: [0, 40], l5: [20, 20], f3: [30, 10], f4: [30, 8], f5: [20, 20] }), full = (x, seat) => { const r = E.analyzeSync(Object.assign({}, x, small, { seed: 5, mix: false, policy: seat === undefined ? {} : { seat } })); return JSON.stringify(r, (k, v) => (/(^|[a-z])ms$|Ms$/.test(k) ? undefined : v)); };
+  for (const st of [3, 4, 5]) for (const x0 of lead(st).slice(0, 4).concat(three.filter((y) => y.board.length === st && y.opponents.length === 1 && y.stack > y.pot && y.opponents[0].stack > y.pot).slice(0, 6))) {
+    const x = tagged(x0, 'tada', list2), hu = x.seats.length <= 2, at2 = full(x, { tada: 2 }); assert.strictEqual(at2, full(x, hu ? { tada: true } : undefined), hu ? 'a table of two' : 'a bigger table');
+    if (hu) { two++; const y = Object.assign({}, x, { seats: undefined }); assert.strictEqual(full(y, { tada: 2 }), full(y, undefined), 'an unknown table'); } else { big++; assert.notStrictEqual(full(x, { tada: true }), at2, 'the first version was on there'); }
+  }
+  assert.ok(two >= 10 && big >= 10, `${two} tables of two, ${big} bigger`);
   // first to act: he has checked the flop to hero, hero checks behind, and the turn starts with him
   for (const x of DUEL.filter((y) => y.board.length === 3 && y.inPosition && !(y.toCall > 0) && y.stack > y.pot && y.opponents[0].stack > y.pot).slice(0, 5)) {
     const list = bets({ f4: [30, 2] }), a = run(tagged(x, 'tada', list), true), b = run(tagged(x, 'tada', list), { seat: { tada: true } }); assert.ok(!a.why && b.seat.f4 > 0.5);
