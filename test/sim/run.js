@@ -59,7 +59,9 @@
 //                      policy's settings alone, A's analysis for its own pick. The same results in less time
 //   --fork-spot NAME   --fork, for a B that can differ only at hero's first decision of the hand, in one kind of spot (SPOTS
 //                      below: option, the big blind over two or more limps; first, first in with two or more to act; limp2, the
-//                      big blind over the limp at a two-player table; jam, below).
+//                      big blind over the limp at a two-player table; open2, first in on the button there, and reraise, facing the
+//                      one raise of the only bot left, both for a B that can only change A's raise, so it is asked where A
+//                      raises; jam, below).
 //                      Each hand is dealt up to that decision, and only one that reaches such a spot is played: both arms
 //                      are asked there, and when they agree the hand stops. Every spot starts from the block's reads after
 //                      the warm-up. All other hands count as no difference, which they are, so B - A is still per hand
@@ -525,8 +527,8 @@ const PRICE = { members: 300, turns: 8, rivers: 2, cards: 48, ctl: false, reply:
   // Turn cards by the pot at the fork (big blinds): the noise of a price grows with the pot.
   byPot: [[0, { turns: 3 }], [6, { turns: 4 }], [15, { turns: 5 }], [30, { turns: 7 }]] };
 // --fork-spot. here: what hero sees at his first decision of a hand that is played. street: the one street B is asked on; a hand
-// without a change stops at hero's first decision after it. Without a street B is asked at that first decision only, and the
-// hand stops there once both agree. ask: B is asked at every decision before the flop where this holds (v, A's agent), and a hand
+// without a change stops at hero's first decision after it. Without a street B is asked at that first decision only (with `only`
+// just where A's action passes it), and the hand stops there once both agree. ask: B is asked at every decision before the flop where this holds (v, A's agent), and a hand
 // without a change stops at hero's first decision after the flop.
 // Hero faces an all-in re-raise that puts 20bb or more at risk (engine.js DEEP_SHOVE; the depth is the raise-to capped by the biggest stack still in).
 const facesJam = (v, A) => v.toCall > 0 && ((A.lastInput || {}).opponents || []).some((o) => {
@@ -537,6 +539,8 @@ const SPOTS = {
   option: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp >= 2 },
   first: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall > 0 && v.limpers === 0 && v.nOpp >= 2 },
   limp2: { here: (v) => v.n === 2 && v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp === 1 },
+  open2: { here: (v) => v.n === 2 && v.street === 0 && v.raises === 0 && v.toCall > 0 && v.nOpp === 1, only: (a) => a.t === 'raise' },
+  reraise: { here: (v) => v.street === 0 && v.raises === 1 && v.toCall > 0 && v.nOpp === 1, only: (a) => a.t === 'raise' },
   flop: { here: () => true, street: 3 },
   jam: { here: (v) => v.street === 0, ask: facesJam },
 };
@@ -628,7 +632,7 @@ function playBlockFork(cfg, block) {
         if (v.street === 0) pre.push(a);
         if (!fork) {
           let b = a;
-          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (here && here.ask && !jam) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'pre' ? v.street > 0 : key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
+          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (here && here.ask && !jam) || (here && here.only && !here.only(a)) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'pre' ? v.street > 0 : key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
           const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
           const na = normalizeWith(st, a), nb = normalizeWith(st, b);
           if (na.t !== nb.t || na.add !== nb.add) {

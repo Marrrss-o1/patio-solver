@@ -62,7 +62,7 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     - Tada's own lists were full already (last logged decision, 15 Dec 05:44 UTC: chances 23 / 35 / 34 by street, 64 flop
       answers in T2's cell), so his advice is v1.8.80's; the gate keeps a young list (a new account of his, a mis-tag) from
       acting. What the gate costs on the Tada bot while his lists are young was dropped from the test for that reason.
-  - His betting by seat (24 Dec, `input.policy: { seat: { tada: true } }`, `FP_SEAT`, **off, its simulator test is next**; private: sims/2026-12-24-tadaseat/ RULE.md, RULE-SIM.md): the friend
+  - His betting by seat (24 Dec, `input.policy: { seat: { tada: true } }`, `FP_SEAT`, **off: it failed its guard**; private: sims/2026-12-24-tadaseat/ RULE.md, RULE-SIM.md): the friend
     policy has one level of opening the betting for each friend. Tada's isn't one level. Alone with Marwin since #2500 he bets first to act 0.65 / 0.73 / 0.66 of the time (flop / turn /
     river) and after Marwin's check 0.23 / 0.03 / 0.49; the policy with his own offset says 0.55 / 0.52 / 0.60 and 0.57 / 0.46 / 0.58.
     - What it costs: T1 puts his own rate in after Marwin's check on the street being played, for made hands and only downwards. Nothing did so for the later streets the policy looks
@@ -76,6 +76,9 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       Priced (rule set before, read once, the nets corrected at that spot): +0.071 ± 0.051bb a decision (plain +0.083 ± 0.055), flop +0.046 ± 0.024, turn +0.189 ± 0.097, river -0.021 ±
       0.161, no weak bet the older solver didn't make; since #3900, where both of Tada mode's parts act too, +0.030 ± 0.030. The same hands showed the habit, so that is a check. The proof has
       to come from the simulator: Tada's own two-player bot, and the plain bots, who must not lose by it (RULE-SIM.md).
+    - **The first version failed** (25 Dec, 124 pieces, rule set before, read once): Tada's own two-player bot +19.1 ± 1.8 bb/100 (st), but the usual Tada bot with the tag -1.93 ± 1.29 at tables of two, three and four, -1.5 SE where not
+      below -1 was needed (two players -0.5 ± 1.3, three -4.6 ± 3.5, four -0.9 ± 0.7). His bot was built with this very habit, so st shows what the numbers do where the habit is there, not that he has it.
+      Reopened once, for tables of two only: `{ tada: 2 }`, private sims/2026-12-25-tadatwo/ (RULE.md); off until that is decided.
     - Not in it, a lead for new hands: what happened the street before. First to act he bets again after a bet that was called 0.89 on the turn and 0.92 on the river (45 and 49 times; the
       policy with the six levels says 0.69 and 0.68), leads the turn 0.75 after calling a bet (53; 0.41) and the river 0.28 after a turn that was checked through (18; 0.60). Three more levels for that
       add +9 nats in time order to the six (sd 0.7), and nothing for Mark or the others.

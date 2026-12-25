@@ -273,6 +273,21 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   const ls = playBlock(buildConfig(lq), 0), lrows = ls.deals.flatMap((x) => x.A.rots.map((r, i) => [r[4][0], x.B.rots[i][4][0]])).filter((x) => x[0]), lp = ls.fork.priced || [];
   ok(ls.fork.spots >= 6 && lrows.length === ls.fork.spots && lrows.every(([a]) => a[0] === 0 && !(a[1] > 0) && a[8] === 1), 'limp2 played another kind of spot: ' + JSON.stringify([ls.fork.spots, lrows.length]));
   ok(lp.length >= 2 && lp.length === ls.fork.forked && lp.every((r) => r[2] === 0 && r[3] === 'raise' && r[6] === 'raise' && r[7] > r[4] && Math.abs(r[7] - 7) < 0.6) && !(ls.stats || []).some((s) => s.errors), 'limp2: a change that is not a bigger raise: ' + JSON.stringify(lp.map((r) => r.slice(2, 8))));
+  // reraise: hero facing the one raise of the only bot left. B, who never re-raises there (pfReraiseEdge), is asked where A does; the plain run changes the same hands.
+  const rq = Object.assign({}, base, { hands: '40', block: '40', players: '2', bots: 'home:f1', 'bot-params': '{"sbPlay":{"hu":[0.9,0.7]}}', 'a-opts': '{"policy":false}', 'b-opts': '{"policy":false,"pfReraiseEdge":1000}', fork: true, 'fork-share': true, 'fork-skip': 'post' }); for (const k of ['fork-rollouts', 'fork-hands', 'fork-price']) delete rq[k];
+  const r1 = playBlock(buildConfig(rq), 0), r2 = playBlock(buildConfig(Object.assign({ 'fork-spot': 'reraise' }, rq)), 0), rrows = r2.deals.flatMap((x) => x.A.rots.map((r, i) => [r[4][0], x.B.rots[i][4][0]])).filter((x) => x[0]);
+  ok(r2.fork.spots >= 10 && rrows.length === r2.fork.spots && rrows.every(([a]) => a[0] === 0 && a[1] > 0 && a[8] === 1) && r2.fork.skipped > 0, 'reraise played another kind of spot: ' + JSON.stringify([r2.fork, rrows.length]));
+  const first = (r) => (r[4][0] || []).slice(2, 4).join(), moved = (x) => x.deals.flatMap((y) => y.A.rots.map((r, i) => first(r) !== first(y.B.rots[i]) && [y.d, i, first(r), first(y.B.rots[i])])).filter(Boolean);
+  ok(r2.fork.forked >= 3 && JSON.stringify(moved(r1)) === JSON.stringify(moved(r2)) && moved(r2).length === r2.fork.forked && moved(r2).every((x) => /^raise/.test(x[2]) && /^call/.test(x[3])), 'reraise changed other hands than the plain run, or not a raise to a call: ' + JSON.stringify([moved(r1), moved(r2)]));
+  // open2: hero first in on the button at a two-player table. B makes every open to 5bb or more against the tagged friend smaller (pfOpenCap), and only those. (No plain
+  // run next to it: the size of an open goes by reads that grow through a plain run and stay at the block's start here.)
+  // Tada's own two-player bot: against the usual one the older solver doesn't open that big.
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r-tada.json');
+  const oq = Object.assign({}, rq, { bots: 'home:tada', tada: 'tada', warm: '200', 'bot-params': '{}', 'fork-spot': 'open2', 'a-opts': '{"policy":false,"pfOpenCap":false}', 'b-opts': '{"policy":false,"pfOpenCap":{"tada":{"to":5,"under":2}}}' });
+  const o2 = playBlock(buildConfig(oq), 0), orows = o2.deals.flatMap((x) => x.A.rots.map((r) => r[4][0])).filter(Boolean), added = (t) => +t.split(',')[1];
+  ok(o2.fork.spots >= 10 && orows.length === o2.fork.spots && orows.every((a) => a[0] === 0 && a[1] > 0 && a[8] === 1) && o2.fork.skipped > 0, 'open2 played another kind of spot: ' + JSON.stringify([o2.fork, orows.length]));
+  ok(o2.fork.forked >= 3 && moved(o2).length === o2.fork.forked && moved(o2).every((x) => /^raise/.test(x[2]) && /^raise/.test(x[3]) && added(x[2]) >= 4.45 && added(x[3]) < 4.45) && orows.filter((a) => a[2] === 'raise' && a[3] >= 4.45).length === o2.fork.forked, 'open2: a change that is not a big open made smaller, or a big one left: ' + JSON.stringify([moved(o2), orows.map((a) => a.slice(2, 4))]));
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
   // jam: hero's answers to all-in re-raises. Every hand is A's up to the flop and stops there; the plain run changes the same hands at the same
   // price. Bots that shove over half of the raises they face (jamBy), and an A that reads every deep one as the tight kind.
   const jamP = '{"jamBy":{"at":50,"wide":[0,0],"tight":[0,0]}}', jq = Object.assign({}, base, { hands: '400', players: '3', 'bot-params': jamP, 'a-opts': '{"deepShove":{"byDepth":false,"prior":1,"low":false}}', 'b-opts': '{"deepShove":false}', 'fork-share': true, 'fork-skip': 'post', 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1}' });
@@ -309,6 +324,20 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
     for (const X of [4, 8, 10]) ok(Math.abs(folds(on, X) - want(X)) < 0.02, `huLimp: folds ${folds(on, X)} of its limps to ${X}bb, wanted ${want(X)}`);
     ok(hands.every((h) => JSON.stringify(old.policy(Object.assign({}, facing(8), { hand: h }))) === JSON.stringify(off.policy(Object.assign({}, facing(8), { hand: h })))), 'huLimp off changed the bot'); ok(folds(old, 8) > 0.4, 'the bot without huLimp folds ' + folds(old, 8));
   }
+  // openRR: of the hands the bot opens there, the share it folds to hero's re-raise by its size and the share it re-raises with, the strongest; off, the bot is the old one.
+  {
+    const { makeBot, pfPct } = require('./bots.js'), P1 = require('./profiles-v19r.json').f1.params, bot = (o) => makeBot('home:f1', { f1: { params: Object.assign({}, P1, o) } }), bb = 20, X0 = 2.5;
+    const v0 = { seat: 0, n: 2, board: [], street: 0, bb, sb: 10, nLive: 2, nOpp: 1, liveSeats: [0, 1], btn: 0, isBtn: true, pos: 'late', potAtStreet: 0, behind: 0, callsNow: 0, foldsNow: 0, toAnswer: 0, rk: 1, nAct: 0, heroSeat: 1, heroIn: true, heroChecked: false, actedNow: 0, prevAgg: -1, prevAggActed: false, hist: [], pot: 30, toCall: 10, cur: 20, myBet: 10, stack: 1990, put: 10, lastRaise: 20, raises: 0, pfAgg: -1, lastAgg: -1, limpers: 0, limped: false, maxOppStack: 1980, seq: { pre: [], flop: [], turn: [], river: [] } };
+    const facing = (R) => Object.assign({}, v0, { pot: (X0 + R) * bb, toCall: (R - X0) * bb, cur: R * bb, myBet: X0 * bb, stack: 2000 - X0 * bb, put: X0 * bb, lastRaise: (R - X0) * bb, raises: 2, pfAgg: 1, lastAgg: 1, maxOppStack: 2000 - R * bb, actedNow: 2, nAct: 2, seq: { pre: ['raise'], flop: [], turn: [], river: [] } });
+    const chance = (b, v, hand, what) => b.policy(Object.assign({}, v, { hand })).reduce((s, d) => s + (what.includes(d.t) ? d.p : 0), 0), hands = []; for (let a = 0; a < 52; a += 1) for (let c = a + 1; c < 52; c += 3) hands.push([a, c]);
+    const share = (b, R, what, f) => { let x = 0, w = 0; for (const h of hands) { const l = chance(b, v0, h, ['raise']); if (l > 0) { w += l; if (!f || f(h)) x += l * chance(b, facing(R), h, what); } } return x / w; };
+    const on = bot({ openRR: { hu: [-1.7, 1.2, 0.12] } }), old = bot({}), off = bot({ openRR: null }), mw = bot({ openRR: { mw: [3, 0, 0] } }), want = (R) => 1 / (1 + Math.exp(1.7 - 1.2 * Math.log(R / 15)));
+    for (const R of [8, 15, 30]) { const f = share(on, R, ['fold']), r = share(on, R, ['raise']); ok(Math.abs(f - want(R)) < 0.03 && Math.abs(r - 0.12) < 0.03, `openRR: folds ${f} and re-raises ${r} of its opens to ${R}bb, wanted ${want(R)} and 0.12`); }
+    const weak = (h) => pfPct(h) > 0.4; ok(share(on, 15, ['raise'], weak) < 0.1 * share(on, 15, ['raise']) && share(on, 15, ['fold'], weak) > 0.6 * share(on, 15, ['fold']), 'openRR: not its weakest hands fold, or not its strongest re-raise');
+    const same = (a, b, R) => hands.every((h) => JSON.stringify(a.policy(Object.assign({}, facing(R), { hand: h }))) === JSON.stringify(b.policy(Object.assign({}, facing(R), { hand: h })))); ok(same(old, off, 15) && same(old, mw, 15), 'openRR off, or set for bigger tables only, changed the bot at a table of two');
+  }
+  console.log(`facing one bot's raise: ${r2.fork.spots} of ${r2.fork.hands} hands played, ${r2.fork.forked} re-raises called instead, as in the plain run`);
+  console.log(`first in at a two-player table: ${o2.fork.spots} of ${o2.fork.hands} hands played, ${o2.fork.forked} big opens made smaller`);
   console.log(`one kind of spot: ${n.spots} of ${n.blocks} hands played, ${n.forked} forked, each as in the plain run; the flop alone: ${fl.forked} forked, ${fl.stopped} stopped at the turn; ${pr.forked} hands priced, ${pr.flops} more flops with ${pr.more} changes`);
 }
 // The weights behind --fork-hands (game.js handWeights): the hand a bot was dealt is one draw from them, so its place in

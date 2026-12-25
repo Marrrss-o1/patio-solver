@@ -2355,6 +2355,8 @@
         if (r.riverLine) a.riverLine = { eq: r.riverLine.eq, u: r.riverLine.u, n: r.riverLine.n };
         // Their bet after hero's river check read by the check line (RIVER_CHECK_LINE), with hero's share against their range.
         if (r.checkLine) a.checkLine = { eq: r.checkLine.eq };
+        // Before the flop: a thin re-raise that became the call (PF_RERAISE_EDGE), a big open that became a smaller one (PF_OPEN_CAP): what it was, in chips, and by how much the solver had it ahead.
+        for (const k of ['reraiseCut', 'openCut']) if (r[k]) a[k] = [r[k].kind, r2(r[k].amount || 0), r2(r[k].by)];
         // Side pot (v1.8.66): opponents all-in and still able to act; the Monte Carlo river's made-hand floor in use.
         if (r.sidePot) a.sidePot = { allin: r.sidePot.allin, able: r.sidePot.able };
         if (r.mcRiverFloor) a.mcFloor = true;

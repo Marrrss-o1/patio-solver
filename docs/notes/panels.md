@@ -95,6 +95,8 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   downloads from a tap. Import is a <label> for a file input outside the re-rendered part. test/harness-mobile.js:
   FILES=1 checks export, import and replace, the hand-log file, a reload, and the move from localStorage; LANDSCAPE=1.
   test/harness-extension.js READS=1 checks the computer's Export reads and Import of a reads file.
+  - The headline never cuts the advice (v1.9.6): the action and its amount keep their room (`.act{flex:none}`), and the mode's badge
+    (`.badge.md`) is the one that shrinks. Before, "close" and "Tada mode" together left "Raise by $..." on an iPhone's width.
 
 ## Safety and legality
 

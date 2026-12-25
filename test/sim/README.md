@@ -122,6 +122,11 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
      B is asked wherever hero faces one (`fork.asked`), and a hand without a change stops at the flop. With `--fork-price` both picks are priced
      exactly where the money is in: 4,800 hands in 4 to 5 minutes on 4 cores, about one in 80 with such an all-in and one in 1,000 changed. The
      regulars need `--bot-params '{"jamBy":...}'` for it (bots.js): as they are they shove deep three times as often as the friends.
+     `--fork-spot reraise` (25 Dec): hero's first decision with one friend left who has raised, where A re-raises: for a B that can only turn some of those
+     into something else (`pfReraiseEdge`). `--fork-spot open2` (25 Dec): hero first in on the button at a table of two, where A raises (`pfOpenCap`).
+     In every spot of this kind the reads are the ones after the warm-up, so a few big blocks a piece (4 of 60 to 200 deals) save warm-up time. To check
+     such a run against the plain one compare which hands change and not the results, unless a block is one hand long; for opens not even that holds,
+     because today's sizes follow reads that go on growing in the plain run.
    - `--fork-skip step` (24 Dec): B is asked only where A's result says FRIEND_POLICY.step would change the pick (`policy.step`, there with the
      switch off too). `--fork-skip pre`: B is not asked before the flop, for a change that acts after it only.
    - `--fork-share` where the two versions differ in the friend policy's settings alone (24 Dec): B asks A's analysis of the same decision for its own pick
@@ -767,6 +772,13 @@ bots, seed and block size), so a third arm can be added later without replaying 
   unlike either (flop folds to hero's first bet 0.41 against Tada's 0.20). For anything decided there use `home:tada` of `profiles-v19r-tada.json` with the settings in
   sims/2026-12-24-limpsim/bot-tada.json, and `home:f1` of v19r with bot-mark.json: every row compared (first in, folds by street, bets after hero's check, Tada's leads) is within 2 SE of
   the real one on 320 to 480 bot hands. `--tada tada`, `--mark f1` tag them. Known gap: after a turn that was checked through the Tada bot folds 0.38 to hero's river bet, he 0.20 (30).
+* Openers facing hero's re-raise (25 Dec, `--bot-params '{"openRR":{"hu":[a,b,r],"mw":[a,b,r]}}'`; off by default and then bit-identical): the bot raised first, hero re-raised and nobody else is
+  left. It folds the weakest sigmoid(a + b x ln(raise-to / 15bb)) of the hands it opens there and raises again with the best r of them, exact over all hands (`hu` a table of two, `mw` bigger ones). At tables of
+  two the friends folded 0 of 14 and raised again 3, at bigger ones 0.10 and 0.08 of 48; without it the two-player bots fold 0.83 (Tada's) and 0.15 (Mark's). The settings used, for Mark's, Tada's and the others'
+  bots: sims/2026-12-25-reraisesim/bot-*.json.
+  `raiseSz` and `reRaise` cut a bot's raises of hero's bets after the flop: Tada's own two-player bot raised them 0.12 of the time where he does 0.04 to 0.06 (sims/2026-12-25-opensim/bot-own.json).
+* Folds after a small open (25 Dec, `--bot-params '{"openFold":{"to":5,"d":0.27}}'`; off by default and then bit-identical): at a table of two, in the pots hero opened first in to under `to` big blinds and the bot just called,
+  its folds to hero's bets after the flop move by `d` in log-odds, taken from its calls. Without it Tada's bot folds 0.39 there, he 0.43 (44 bets); 0.27 makes it 0.43 on those 44.
 * Limpers facing a raise to 8-12bb (23 Dec, `--bot-params '{"limpBig":12}'`; off by default and then bit-identical): after limping,
   a bot answers the first raise with less than 12bb to call as it answers one of 5.5 to 8bb, not by the rule for big raises that
   starts at 8bb. Without it (`limpRR` and `overLimp` on) limpers fold 0.48 / 0.49 / 0.45 to a raise to 8bb at 3 / 4 / 5 players and

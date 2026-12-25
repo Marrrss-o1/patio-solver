@@ -360,6 +360,11 @@ const HOME_DEFAULT = {
   // lighter (88+, AJ+ and KQs are 0.26 of it at 60-100bb and 0.65 from 100bb; 14 of the 16 hands the friends showed). Fitted on 5,796
   // decisions: { at: 50, wide: [-4.05, -2.27], tight: [-1.51, -0.35], top: 0.07 } (0.43 and 0.73).
   jamBy: null,
+  // openRR { hu | mw: [a, b, r] } (25 Dec; null: off, bit-identical): the bot raised first, hero re-raised and nobody else is left. It folds
+  // sig(a + b ln(raise-to / 15bb)) of the hands it opens there, the weakest, and re-raises with the share r of them, the strongest; hu at
+  // tables of two, mw at bigger ones. The friends: 0 of 14 folded and 3 re-raised at tables of two, 0.10 and 0.08 at bigger ones (48), where
+  // the bots of 24 Dec's two-player tables fold 0.83 (Tada's) and 0.15 (Mark's).
+  openRR: null,
   heroHuCut: 0,                                       // v11: heads-up flop and turn answers to hero's bets fold more (0: off)
   leadHu: null,                                       // v12: [flop, turn] scale on heads-up leads into the aggressor (null: off)
   // v14 (table check, 11 Nov; null / 1: off). cutShift: answers to a first bet after the flop move the continue cut by
@@ -417,6 +422,10 @@ const HOME_DEFAULT = {
   // hero's). Friends who bet and got raised by another friend folded 0.27 (n 142) where the bots folded about 0.5.
   // Null keeps the old rules (bit-identical).
   pfOthers: null, othersRaiseCut: null,
+  // 25 Dec: openFold { to, d }: a table of two, hero opened first in to under `to` big blinds and this bot just called: its folds to
+  // hero's bets after the flop move by d (log-odds), taken from the calls; raises, its own bets and every other pot stay as they are.
+  // His own bot (Tada, two-player hands) asked about the 44 real bets in such pots folds 0.39 where he folded 0.43. Null: off.
+  openFold: null,
   // Mark bot 2 (9 Dec, Mark mode part 3; off by default). bigWeak { put, cut, mult: [flop, turn, river] }: a first bet on
   // that street that brings the bot's chips in the hand to put big blinds or more is made mult times as often with a hand
   // that beats under cut of all hands (the rest of those bets become checks). Mark's river first bets with 15bb+ in were
@@ -583,6 +592,12 @@ function homeBot(params) {
   const P = Object.assign({}, HOME_DEFAULT, params || {});
   const pfMap = P.pfRank ? pfRankMap(P.pfRank) : null;
   const posMul = { early: 0.85, late: 1.15, blinds: 1.0 };
+  // openFold: whether this hand is such a pot, from the bot's own first decision (set by policy, read by act).
+  let smallOpen = false;
+  const isSmallOpen = (v) => {
+    const e = v.street > 0 && v.n === 2 && (v.hist || [])[0], u = e && e.v;
+    return !!(u && u.street === 0 && u.raises === 1 && !u.limpers && u.pfAgg === v.heroSeat && e.did.t === 'call' && u.cur < P.openFold.to * u.bb - 1e-9);
+  };
   // Nobody raised yet: how likely the bot plays a hand, and raises it. sbRow: P.sbPlay's shares in the small blind; olx: P.overLimp's.
   function unraised(pct, pm, sbRow, olx) {
     const w = 0.04;
@@ -603,6 +618,17 @@ function homeBot(params) {
     for (let k = 0; k < 30; k++) { c = (lo + hi) / 2; let t = 0; for (const [p, q] of L) t += q * sig((c - p) / 0.04); if (t < s * T) lo = c; else hi = c; }
     limpCuts.set(key, c); return c;
   }
+  // openRR: the cut (edge w) that keeps a share s of the hands the bot opens in this seat.
+  const openCuts = new Map();
+  function openCut(s, w, pm, sbRow, olx) {
+    const key = [Math.round(s * 2000), w, pm, sbRow ? sbRow.join('/') : '', olx, P.pfU ? P.pfU.f + '/' + P.pfU.r : ''].join(); let c = openCuts.get(key); if (c !== undefined) return c;
+    const L = []; let T = 0, lo = -0.5, hi = 1.5; for (let j = 0; j < 400; j++) { const p = (j + 0.5) / 400, q = unraised(p, pm, sbRow, olx)[1]; L.push([p, q]); T += q; }
+    for (let k = 0; k < 40; k++) { c = (lo + hi) / 2; let t = 0; for (const [p, q] of L) t += q * sig((c - p) / w); if (t < s * T) lo = c; else hi = c; }
+    openCuts.set(key, c); return c;
+  }
+  // The small blind's row of sbPlay and overLimp's odds for this seat before anybody has raised.
+  const sbRowOf = (v) => (P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null);
+  const overLimpOf = (v) => (P.overLimp && v.limpers > 0 ? P.overLimp : null);
   const relOn = (P.rel || 0) > 0 || (P.relBet || 0) > 0;
   // The decision for a hand described by info: { pct } preflop, { hp, outs, hpC, hpB } after the flop (hpC / hpB: the
   // strength calls, raises and bets are judged by; hp itself in v7).
@@ -615,8 +641,8 @@ function homeBot(params) {
         const w = 0.04;
         if (v.raises === 0) {
           // First in or over limpers: raise, limp/check, or fold.
-          const sbRow = P.sbPlay && v.seat === (v.n === 2 ? v.btn : (v.btn + 1) % v.n) ? P.sbPlay[v.n === 2 ? 'hu' : 'mw'] : null;
-          const OL = P.overLimp && v.limpers > 0 ? P.overLimp : null, olx = OL && OL.odds ? OL.odds[Math.min(5, v.n)] : null;
+          const sbRow = sbRowOf(v);
+          const OL = overLimpOf(v), olx = OL && OL.odds ? OL.odds[Math.min(5, v.n)] : null;
           const [pPlay, pR] = unraised(pct, pm, sbRow, olx);
           const out = [];
           const open = (Math.max(2, P.openBB) * bb + bb * v.limpers) * (OL && OL.size > 0 ? OL.size : 1);
@@ -723,6 +749,12 @@ function homeBot(params) {
         let pRR = Math.min(pCont, sig((tbN - pct) / (w * 0.7)));
         if (P.pfRaiseW > 0 && v.raises === 1 && !(P.rrStick > 0)) pRR = Math.min(pCont, sig((softCut(tbN, cont, w, 0.7 * P.pfRaiseW, 0.7 * w) - pct) / (0.7 * P.pfRaiseW)));
         if (P.pfTrap > 0 && v.raises === 1 && !(P.rrStick > 0)) pRR = Math.min(pCont, (1 - P.pfTrap) * pRR + P.pfTrap * Math.min(1, softShare(tbN, cont, w, 0.7 * w) / Math.max(1e-6, softShare(1, cont, w))) * pCont);
+        const ORR = P.openRR && opened && vsHero && v.raises === 2 && v.nOpp === 1 ? P.openRR[v.n === 2 ? 'hu' : 'mw'] : null;
+        if (ORR) {
+          const OL = overLimpOf(v), at = (s, e) => openCut(s, e, pm, sbRowOf(v), OL && OL.odds ? OL.odds[Math.min(5, v.n)] : null);
+          pCont = sig((at(1 - sig(ORR[0] + ORR[1] * Math.log(raiseBB / 15)), w) - pct) / w);
+          pRR = Math.min(pCont, sig((at(ORR[2], 0.7 * w) - pct) / (0.7 * w)));
+        }
         if (BOT_DUMP && v.real && v.raises === 1) dump({ pf: 1, hero: vsHero ? 1 : 0, toBB: raiseBB, pb, limpers: v.limpers, pct, w, pCont, tb0: P.threeBet * hrr, cont, J, n: v.n, rw: P.pfRaiseW > 0 && !(P.rrStick > 0) ? P.pfRaiseW : undefined, trap: P.pfTrap > 0 && !(P.rrStick > 0) ? P.pfTrap : undefined, tag: P.tag || undefined });
         const out = [];
         if (v.raises < 8) {
@@ -907,6 +939,10 @@ function homeBot(params) {
       if (mn > 0) out.push({ t: 'raise', to: minTo >= 0.6 * allinTo ? allinTo : minTo, p: pRaise * mn });
       if (sh > 0) out.push({ t: 'raise', to: allinTo, p: pRaise * sh });
       out.unshift({ t: 'raise', to: to >= 0.6 * allinTo ? allinTo : to, p: pRaise * (1 - mn - sh) });
+      if (smallOpen && byHero) {
+        const c = out.find((x) => x.t === 'call'), fo = out.find((x) => x.t === 'fold'), q = clamp(fo.p, 1e-4, 1 - 1e-4);
+        const nf = clamp(sig(Math.log(q / (1 - q)) + P.openFold.d), 0, fo.p + Math.max(0, c.p)); c.p -= nf - fo.p; fo.p = nf;
+      }
       return out;
   }
   // v8: the range before decision v (combo weights, max 1), from the bot's earlier decisions this hand. Each step's
@@ -970,6 +1006,7 @@ function homeBot(params) {
     rangeAware: relOn,
     rangeBefore,
     policy(v) {
+      smallOpen = !!P.openFold && isSmallOpen(v);
       if (v.street === 0) return act(v, { pct: pfMap ? pfMap.byClass.get(className(v.hand)) : pfPct(v.hand) });
       if (!relOn) return act(v, post(v.hand, v.board));
       const { tbl, q } = postCtx(v, rangeBefore(v));

@@ -3200,6 +3200,19 @@
   // every such all-in was given up. All logs to 10 Dec: 9 times, 1.86bb in all (10 Dec #62: calling the last chip was
   // +0.45bb, the advice folded; #57 checked a 2-chip shove worth 0.31bb more). At risk = the chips the all-in adds, up to
   // what the deepest player still in can match.
+  // Small-edge re-raises (input.pfReraiseEdge; off, 0): before the flop, with one friend left who made the only raise and hero yet to
+  // put in more than a blind, a re-raise that isn't all-in has to beat the call by this many big blinds in the older solver's own
+  // numbers; if it doesn't, hero calls. One way only: no new folds, no new or bigger raises, all-ins as they are. On Marwin's
+  // real spots with other cards for him (24-25 Dec, 1,117 changed hands in 93 spots) the call was worth +0.95 +- 0.31bb more at 1.5.
+  const PF_RERAISE_EDGE = 0;
+  // Smaller opens at a table of two (input.pfOpenCap; false turns it off): { tag: { to, under } }, that tagged friend's own numbers. First in on
+  // the button against them, with less than `under` of the pot (the chance the panel shows), an open to `to` big blinds or more becomes
+  // the biggest raise below that on the menu. One way only: no new raise, none bigger, all-ins as they are. What hero wins after the
+  // flop hardly grows with the pot there (about 3bb after a called open to 4 or to 6bb), where the older solver counts a share of it.
+  // On Marwin's real spots with other cards for him (24-25 Dec) 4bb in place of 6bb with less than 0.64 was worth +0.83 +- 0.15bb and,
+  // on the half nothing was picked from, +0.52 +- 0.14bb a hand against Tada; against everybody else nothing. In the simulator, 25 Dec:
+  // +0.39 +- 0.10bb a changed hand on Tada's own bot, +0.50 +- 0.13bb once it folds after the flop as often as Tada did there.
+  const PF_OPEN_CAP = { tada: { to: 5, under: 0.64 } };
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
   // continueRule's committed-player rule (pfCommitCall) ramps in between these shares of the stack already in.
@@ -9168,6 +9181,46 @@
           runnerUp = best; best = safe; margin = best.ev - runnerUp.ev; close = true; mix = null;
         } else if (near.length) allinTieKept = Object.assign({ kind: near[0].kind, amount: near[0].amount, label: near[0].label, ev: near[0].ev }, small ? { small: true } : {});
       }
+      // Small-edge re-raises over one friend's raise (PF_RERAISE_EDGE): the call instead, in the pick and in a mix.
+      let reraiseCut = null;
+      const edge = input.pfReraiseEdge === false ? 0 : (typeof input.pfReraiseEdge === 'number' ? input.pfReraiseEdge : PF_RERAISE_EDGE) * bigBlind;
+      if (edge > 0 && firstReraise(input)) {
+        const call = ranked.find((o) => o.kind === 'call'), thin = (o) => { const x = o.kind === 'raise' && call && ranked.find((y) => y.kind === 'raise' && Math.abs(y.amount - o.amount) < 1e-9); return !!x && x.ev - call.ev < edge; };
+        if (mix && mix.some(thin)) {
+          const n = mix.filter(thin).reduce((a, o) => a + o.freq, 0), rest = mix.filter((o) => !thin(o)), c = rest.find((o) => o.kind === 'call');
+          mix = c ? rest.map((o) => (o === c ? Object.assign({}, o, { freq: o.freq + n }) : o)) : rest.concat({ kind: 'call', amount: call.amount, label: call.label, freq: n });
+          if (mix.length < 2) mix = null;
+        }
+        if (thin(best)) {
+          reraiseCut = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - call.ev };
+          runnerUp = best; best = call; margin = best.ev - runnerUp.ev; close = true;
+        }
+      }
+      // The big open against a tagged friend at a table of two (PF_OPEN_CAP): the biggest smaller raise instead, in the pick and in a mix.
+      let openCut = null;
+      const cap = openCapOf(input), chance = scenarios.find((o) => o.kind !== 'fold');
+      if (cap && chance && chance.showdowns && chance.shareSum / chance.showdowns < cap.under) {
+        const big = (o) => o.kind === 'raise' && (+input.heroBet || 0) + o.amount >= (cap.to - 0.05) * bigBlind;
+        let small = ranked.filter((o) => o.kind === 'raise' && !big(o)).sort((x, y) => y.amount - x.amount)[0];
+        // The list of options follows the pick and the mix (freq: how often each is played): the smaller raise takes the big one's share and its place. No EV moves.
+        const often = small && (big(best) || (mix && mix.some(big))) ? ranked.filter(big).reduce((x, o) => x + (o.freq || 0), 0) : 0;
+        if (often > 0) {
+          const old = small, from = ranked.findIndex(big), at = (o) => (o && ranked.find((q) => q.kind === o.kind && q.amount === o.amount)) || o;
+          ranked = ranked.map((o) => (big(o) ? Object.assign({}, o, { freq: 0 }) : o === old ? Object.assign({}, o, { freq: (o.freq || 0) + often }) : o));
+          small = at(small);
+          if (ranked.indexOf(small) > from) { ranked = ranked.filter((o) => o !== small); ranked.splice(from, 0, small); }
+          best = at(best); runnerUp = at(runnerUp);
+        }
+        if (small && mix && mix.some(big)) {
+          const n = mix.filter(big).reduce((x, o) => x + o.freq, 0), rest = mix.filter((o) => !big(o)), same = (o) => o.kind === 'raise' && Math.abs(o.amount - small.amount) < 1e-9;
+          mix = rest.some(same) ? rest.map((o) => (same(o) ? Object.assign({}, o, { freq: o.freq + n }) : o)) : rest.concat({ kind: 'raise', amount: small.amount, label: small.label, freq: n });
+          if (mix.length < 2) mix = null;
+        }
+        if (small && big(best)) {
+          openCut = { kind: best.kind, amount: best.amount, label: best.label, ev: best.ev, by: best.ev - small.ev };
+          runnerUp = best; best = small; margin = best.ev - runnerUp.ev; close = true;
+        }
+      }
       const passive = scenarios.find((s) => s.kind === 'check' || s.kind === 'call');
       const base = scenarios.find((s) => s.kind !== 'fold');
       const equity = base ? {
@@ -9198,6 +9251,8 @@
         // RIVER_VALUE where it applied (absent otherwise, so results with it off are byte for byte as before).
         ...(rvUse ? { riverValue: rvUse } : {}),
         ...(rlnUse ? { riverLine: rlnUse } : {}),
+        ...(reraiseCut ? { reraiseCut } : {}),
+        ...(openCut ? { openCut } : {}),
         ...(rclUse ? { checkLine: rclUse } : {}),
         ...(acShown ? { afterCallShown: acShown } : {}),
         ...(acOwnUse ? { afterCallOwn: acOwnUse } : {}),
@@ -9550,7 +9605,7 @@
   }
 
   // ---- A player's own reads, as the engine makes them, for the situations the policy asks about (cached) ----
-  // seat (FRIEND_POLICY.seat): { tada: true } for the friend with that tag.
+  // seat (FRIEND_POLICY.seat, as policySeat leaves it): { tada: true } for the friend with that tag.
   function fpReads(o, input, own, seat) {
     const style = input.tableStyle || 'typical', pool = input.pool, cache = new Map();
     const base = computeStats(o.tally || {}, style, pool);
@@ -10706,6 +10761,26 @@
     return !!q && policyStreet(q, n) && k > 0 && k <= (q.opps[n] || 0) && !!fpStart(input);
   }
   const fpWalks = (cfg, n, k) => !!(cfg.walk && k >= (cfg.walk[n] || Infinity));
+  // FRIEND_POLICY.seat at this table: { tag: true } at every table, { tag: 2 } only where at most two players were dealt in.
+  // Null where nothing is left of it, so a table it leaves out runs as if it were off.
+  function policySeat(seat, input) {
+    const out = {}; let any = false;
+    for (const k of Object.keys(seat || {})) if (seat[k] === true || (seat[k] > 0 && Array.isArray(input.seats) && input.seats.length <= seat[k])) any = out[k] = true;
+    return any ? out : null;
+  }
+  // PF_RERAISE_EDGE's spot: before the flop, one friend left, the only raise of the hand is theirs and hero has put in no more than a blind.
+  function firstReraise(input) {
+    if ((input.board || []).length || !(+input.toCall > 0) || (input.opponents || []).length !== 1 || !Array.isArray(input.history)) return false;
+    const up = input.history.filter((e) => fpAggr(e.act));
+    return up.length === 1 && up[0].who === input.opponents[0].name && !input.history.some((e) => e.who === input.heroName && e.act !== 'sb' && e.act !== 'bb');
+  }
+  // PF_OPEN_CAP's numbers for a decision, null where it doesn't apply: a table of two, hero first in, a friend with numbers of their own.
+  function openCapOf(input) {
+    const all = input.pfOpenCap === false ? null : input.pfOpenCap || PF_OPEN_CAP, o = (input.opponents || [])[0];
+    if (!all || !o || o.profile == null || !all[o.profile] || (input.board || []).length || !(+input.toCall > 0) || input.opponents.length !== 1) return null;
+    if (!Array.isArray(input.seats) || input.seats.length > 2 || !Array.isArray(input.history) || !input.history.every((e) => e.act === 'sb' || e.act === 'bb')) return null;
+    return all[o.profile];
+  }
   // FRIEND_POLICY.big's sizes for a decision: [{ kind, amount, label, sizeLabel }], none where it doesn't apply. With one
   // friend left (big.one) they go by the pick `was`, and one of them may be the menu's own.
   const policyOne = (cfg, tc) => { const O = cfg.big && cfg.big.one; return O ? Object.assign({ min: 1.15, over: 0, eq: 0 }, O, tc > 0 ? O.open : O.limp) : null; };
@@ -10775,7 +10850,7 @@
     if (!k || k > (cfg.opps[n] || 0)) return { why: 'players' };
     if (!n && k === 1 && cfg.lone !== true && !A.alone && !(cfg.lone === 'raised' && (input.history || []).some((e) => fpAggr(e.act)))) return { why: 'lone' };
     if (!n && k > 1 && cfg.many !== true && !A.alone && !(cfg.many > 0 && +input.toCall > cfg.many * bb)) return { why: 'many' };
-    const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, seat: cfg.seat, strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
+    const m = fpParams(cfg.params), R = fpRanges(m, input, { own: cfg.own !== false, seat: policySeat(cfg.seat, input), strengths: A.strengths, pre: cfg.pre === 'main' ? A.pre : null });
     if (!R) return { why: 'history' };
     const S = R.S, h = R.hero, toCall = +input.toCall || 0, tol = 0.01 * bb + 1e-6;
     // A player who left the table mid-hand has no logged fold.

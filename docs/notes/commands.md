@@ -96,6 +96,8 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # Since 25 Dec --fork-spot jam for a change in how friends' all-in re-raises are read (20bb or more at risk): B is
                          # asked only where hero faces one, and a hand without a change stops at the flop. It needs bots whose
                          # all-ins look like the friends' (`jamBy`, bots.js; test/sim/README.md).
+                         # Also since 25 Dec --fork-spot reraise (hero's re-raises with one friend left; bots with `openRR`) and
+                         # --fork-spot open2 (his opens on the button at a table of two).
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
