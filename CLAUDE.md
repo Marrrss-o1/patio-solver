@@ -68,12 +68,14 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
 - Hero's 4-bets over a friend's re-raise; friends calling his big bets into three or more; thin value bets into a side pot.
 - The flop's checks and calls in place of bets and raises (v1.9.4, `policy.step` in the log): tables of five, where the simulator showed no gain, and his checks
   first to act against Tada at tables of two (-1.4 ± 0.4 bb/100 on Tada's bot, the whole change there +2.3 ± 0.9).
+- Deep all-ins over a raise (v1.9.5, `kit/newhands/jams.js`): any friend who shows weak hands in ones of 60bb or more, and answers with several friends still in, where the simulator showed no
+  gain (-5.7 ± 4.5bb a changed answer, 16; -3.3 ± 1.5 on the other set, 6).
 - Open limps (v1.9.3): at 40 of them, more raised than 0.40 / 0.46 / 0.74 (3 / 4 / 5+ players) plus 2 SE, or their results well under the
   price (`kit/newhands/limps.js`). The calls that became folds facing a raise, the weak part of v1.9.3.
 - Older ones: `grep -rniE "\bwatch\b|revisit" docs/notes`.
 - `--fork` on a change known to be neutral has never been checked (AFTER_CALL_TREE's first changed hands came out 2.1 SE worse in the classic run).
 
-## How a decision is made (v1.9.4)
+## How a decision is made (v1.9.5)
 
 1. **Hook and tracker.** `extension/hook.js` (or the userscript's hook) forwards the game's socket events. `src/tracker.js` keeps the hand, the
    chips and every player's tally by account (linked accounts read as one, counts fade by 0.3% a hand), and builds `solverInput`.
@@ -179,7 +181,7 @@ node test/sim/run.js ... # THE simulator: duplicate deals, luck-corrected, paire
     --fork-skip tada | mark | post | pre | vote | step, --fork-share   # ask B only where the switch can act: the same result for less work
     --fork-price         # with --fork: both picks of a changed hand priced against every hand the bots could hold, in place of rollouts: a third
                          # of the noise. With --fork-spot flop also --fork-flops '[[0,1],[4,3],[9,6]]': more flops for big pots
-    --fork-spot option | first | limp2 | flop   # play only the hands that reach one rare spot before the flop; flop: a change on flops only
+    --fork-spot option | first | limp2 | jam | flop   # play only the hands that reach one rare spot before the flop (jam: hero faces an all-in re-raise); flop: a change on flops only
     --session N          # sessions of N hands; profiles-v19r-drift.json lets the regulars drift by session
     --oracle             # the option map: what each option was worth against the bots, by spot. For leads, not a test
     --bot-params JSON    # one habit for all bots. Since v1.9.3, where the advice limps, in every run with three or more players:
@@ -209,7 +211,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Everything built or tried, one line each
 
-On and off are as shipped in v1.9.4; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
+On and off are as shipped in v1.9.5; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
@@ -233,7 +235,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Recent preflop**: `PF_RECENT`, **off**: by session it predicts far better, but changes near ties only (+1.2 ± 2.0).
 - **Huge raises read tight**: `BIG_RAISE_RANGE` (30bb+ with chips behind) and `PF_COMMIT_RAMP`, on.
 - **All-in re-raises read wide**: `SHOVE_RANGE`, on.
-- **Deep all-in re-raises**: `DEEP_SHOVE`, on: tight per player, from the player's own shown jams.
+- **Deep all-in re-raises**: `DEEP_SHOVE`, on, by depth since v1.9.5 (`byDepth`): wide to 45bb, tight from 60bb, moved by each player's own shown ones; +0.78 ± 0.16 with bots that go all-in as the friends do, -0.53 ± 0.20 with bots that do it three times as often and lighter.
 - **Preflop flop edge**: `PF_FLOP_EDGE` 0.06 with one friend left, 0.10 with several; 0.14 for several, 0.10 heads-up and raise-or-fold earned nothing or lost.
 
 **`docs/notes/solvers.md`**, the Monte Carlo, the river, turn and flop solvers, side pots, all-ins

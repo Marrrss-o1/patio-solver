@@ -153,6 +153,7 @@ function solverAgent(opts = {}) {
         seed: Math.floor(keyed(v.rk, v.nAct, 4242) * 4294967296) >>> 0,
       }, extra);
       if (bpObj) input.blueprintObj = bpObj;
+      agent.lastInput = input;
       const twin = shared && shared.keepRun && shared.others === others && shared.run && shared.run.v === v ? shared.run.a : null;
       let a = null;
       if (agent.keepRun && !twin && typeof E.createAnalysis === 'function') { a = E.createAnalysis(input); while (a.step(5000) < 1); if (typeof a.again !== 'function') a = null; else agent.run = { v, a }; }

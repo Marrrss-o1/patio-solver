@@ -3222,7 +3222,7 @@ test('shoveRange: all-in preflop re-raises read as 0.7 x VPIP, not the narrow re
   near(spot(0, {}, 'raise').equity.share, spot(0, { shoveRange: false }, 'raise').equity.share);
 });
 
-test('deepShove (on, per player): deep all-in re-raises read tighter from 40bb, fully from 100bb, depth capped by the cover', () => {
+test('deepShove by trust ({ byDepth: false }, the rule to v1.9.4): deep all-in re-raises read tighter from 40bb, fully from 100bb, depth capped by the cover', () => {
   // Hero opened to 2.5bb; a loose player (VPIP about 0.6) re-raises all-in to `to` bb. cover: the biggest stack still in
   // that could call it, in bb (sizes.preCover, from the tracker). prior 1: every player's deep shoves read tight.
   const loose = { pfFold: 40, pfCall: 40, pfRaise: 40, hands: 120 };
@@ -3232,32 +3232,31 @@ test('deepShove (on, per player): deep all-in re-raises read tighter from 40bb, 
     opponents: [{ name: 'V', tally: Object.assign({}, loose, jamShows ? { jamShows } : {}), actions: { pre: '3bet' }, sizes: Object.assign({ pre: 25, preTo: to, preBehind: 0 }, cover != null ? { preCover: cover } : {}), pfAggressor: true, position: 'blinds', committed: 2 * to, stack: 0, bet: 2 * to, heroIP: false }],
     iterations: 3000, mix: false, seed: 1,
   }, extra)).equity.share;
-  const all = { deepShove: { prior: 1 } }, none = { deepShove: false };
-  const off = spot(150, none), on = spot(150, all), def = spot(150);
+  const trust = (o) => ({ deepShove: Object.assign({ byDepth: false }, o) }), all = trust({ prior: 1 }), none = { deepShove: false };
+  const off = spot(150, none), on = spot(150, all), def = spot(150, trust());
   assert.ok(on < off - 0.08, `A8o vs a 150bb shove: on ${on} off ${off}`);
-  // The default: a player with no shown deep shoves is the tight kind with chance 0.3.
-  assert.ok(def < off - 0.01 && def > on + 0.03, `default ${def} between ${on} and ${off}`);
-  near(spot(150, { deepShove: true }), def);
-  assert.ok(spot(150, { deepShove: { prior: 1, width: 0.2 } }) > on + 0.02, 'an object replaces the numbers');
+  // Its prior: a player with no shown deep shoves is the tight kind with chance 0.3.
+  assert.ok(def < off - 0.01 && def > on + 0.03, `prior 0.3 ${def} between ${on} and ${off}`);
+  assert.ok(spot(150, trust({ prior: 1, width: 0.2 })) > on + 0.02, 'an object replaces the numbers');
   // The ramp: nothing at 40bb, part of it at 70bb.
   near(spot(40, all), spot(40, none));
-  near(spot(40), spot(40, none));
+  near(spot(40, trust()), spot(40, none));
   const mid = spot(70, all), midOff = spot(70, none);
-  assert.ok(mid < midOff - 0.02 && mid > spot(70, { deepShove: { prior: 1, from: 40, to: 41 } }) + 0.01, `70bb: ${midOff} -> ${mid}`);
+  assert.ok(mid < midOff - 0.02 && mid > spot(70, trust({ prior: 1, from: 40, to: 41 })) + 0.01, `70bb: ${midOff} -> ${mid}`);
   // A 150bb shove that only a 30bb stack can call is a 30bb shove.
   near(spot(150, all, 30), spot(150, none, 30));
 });
 
-test('deepShove learns per player: shown deep shoves of strong hands tighten the read, weak ones loosen it (prior 0.1)', () => {
+test('deepShove by trust learns per player: shown deep shoves of strong hands tighten the read, weak ones loosen it (prior 0.1)', () => {
   const loose = { pfFold: 40, pfCall: 40, pfRaise: 40, hands: 120 };
   const spot = (jamShows, extra) => E.analyzeSync(Object.assign({
     hero: C('Ah 8d'), board: [], pot: 306, toCall: 295, stack: 295, bigBlind: 2, inPosition: true, tableStyle: 'typical',
     heroActions: { pre: 'raise' }, heroSizes: { pre: 1.5, preTo: 2.5, preBehind: 147.5 }, heroPosition: 'late', heroPfAggressor: false, heroCommitted: 5, heroBet: 5,
     opponents: [{ name: 'V', tally: Object.assign({}, loose, { jamShows }), actions: { pre: '3bet' }, sizes: { pre: 25, preTo: 150, preBehind: 0 }, pfAggressor: true, position: 'blinds', committed: 300, stack: 0, bet: 300, heroIP: false }],
-    iterations: 3000, mix: false, seed: 1, deepShove: { prior: 0.1 },
+    iterations: 3000, mix: false, seed: 1, deepShove: { byDepth: false, prior: 0.1 },
   }, extra));
   const trust = (r) => r.opponents[0].stats.deepShove.trust;
-  near(trust(spot([], { deepShove: undefined })), 0.3);
+  near(trust(spot([], { deepShove: { byDepth: false } })), 0.3);
   const strong = [{ cards: ['As', 'Ks'], pre: '3bet', to: 130, cover: 170 }, { cards: ['Jh', 'Js'], pre: '4bet', to: 500, cover: 250 }];
   const weak = [{ cards: ['2c', 'Qd'], pre: '3bet', to: 85, cover: 220 }];
   const none = spot([]), s1 = spot(strong.slice(0, 1)), s2 = spot(strong), w = spot(weak);
@@ -3270,10 +3269,10 @@ test('deepShove learns per player: shown deep shoves of strong hands tighten the
   const ak30 = [{ cards: ['As', 'Ks'], pre: '3bet', to: 30, cover: 200 }];
   near(trust(spot([{ cards: ['As', 'Ks'], pre: '3bet', to: 15, cover: 200 }])), trust(none));
   assert.ok(trust(spot(ak30)) > trust(none) + 0.15, `30bb AKs: ${trust(spot(ak30))}`);
-  near(trust(spot(ak30, { deepShove: { prior: 0.1, low: false } })), trust(none));
+  near(trust(spot(ak30, { deepShove: { byDepth: false, prior: 0.1, low: false } })), trust(none));
 });
 
-test('deepShove from 20bb (v1.8.30): a player whose own shows lift the trust reads tight at any depth from 20bb', () => {
+test('deepShove by trust from 20bb (v1.8.30): a player whose own shows lift the trust reads tight at any depth from 20bb', () => {
   // Mark at #21 (6 Nov): hero opens QJo, a 0.65-VPIP player re-raises all-in to 47.5bb after three shown deep shoves of
   // top hands. The depth ramp alone (nothing at 40bb, full at 100bb) gave the tight read an eighth of the range.
   const loose = { pfFold: 35, pfCall: 45, pfRaise: 40, hands: 120 };
@@ -3283,9 +3282,9 @@ test('deepShove from 20bb (v1.8.30): a player whose own shows lift the trust rea
     hero: C('Qs Jd'), board: [], pot: to + 11, toCall: to - 5, stack: to - 5, bigBlind: 1, inPosition: true, tableStyle: 'typical',
     heroActions: { pre: 'raise' }, heroSizes: { pre: 1.5, preTo: 5, preBehind: to - 5 }, heroPosition: 'late', heroPfAggressor: false, heroCommitted: 5, heroBet: 5,
     opponents: [{ name: 'V', tally: Object.assign({}, loose, { jamShows }), actions: { pre: '3bet' }, sizes: { pre: 9, preTo: to, preBehind: 0, preCover: 113.5 }, pfAggressor: true, position: 'blinds', committed: to, stack: 0, bet: to, heroIP: false }],
-    iterations: 3000, mix: false, seed: 1,
+    iterations: 3000, mix: false, seed: 1, deepShove: { byDepth: false },
   }, extra));
-  const old = { deepShove: { low: false } };
+  const old = { deepShove: { byDepth: false, low: false } };
   const eq = (r) => r.equity.share;
   const on = spot(47.5, mark), was = spot(47.5, mark, old);
   assert.ok(on.opponents[0].stats.deepShove.trust > 0.95, `trust ${on.opponents[0].stats.deepShove.trust}`);
@@ -3301,6 +3300,41 @@ test('deepShove from 20bb (v1.8.30): a player whose own shows lift the trust rea
   const wide = [{ cards: ['2c', 'Qd'], pre: '3bet', to: 84.5, cover: 222.5 }, { cards: ['Qh', '6d'], pre: '3bet', to: 25, cover: 292 }];
   assert.ok(spot(30, wide).opponents[0].stats.deepShove.trust < 0.3);
   assert.strictEqual(eq(spot(30, wide)), eq(spot(30, [])));
+});
+
+test('deepShove (on, by depth since v1.9.5): the tight kind grows with the depth of the all-in, and each show counts at its own depth', () => {
+  const loose = { pfFold: 40, pfCall: 40, pfRaise: 40, hands: 120 };
+  const spot = (to, jamShows, extra, cover) => E.analyzeSync(Object.assign({
+    hero: C('Ah 8d'), board: [], pot: 2 * to + 6, toCall: 2 * to - 5, stack: 2 * to - 5, bigBlind: 2, inPosition: true, tableStyle: 'typical',
+    heroActions: { pre: 'raise' }, heroSizes: { pre: 1.5, preTo: 2.5, preBehind: to - 2.5 }, heroPosition: 'late', heroPfAggressor: false, heroCommitted: 5, heroBet: 5,
+    opponents: [{ name: 'V', tally: Object.assign({}, loose, { jamShows }), actions: { pre: '3bet' }, sizes: Object.assign({ pre: 25, preTo: to, preBehind: 0 }, cover != null ? { preCover: cover } : {}), pfAggressor: true, position: 'blinds', committed: 2 * to, stack: 0, bet: 2 * to, heroIP: false }],
+    iterations: 3000, mix: false, seed: 1,
+  }, extra));
+  const eq = (r) => r.equity.share, usual = { deepShove: false }, trust = { deepShove: { byDepth: false } };
+  for (const on of [true, { byDepth: true }, {}]) near(eq(spot(150, [], { deepShove: on })), eq(spot(150, [])));
+  // Off is the rule by trust, and its settings in the results are v1.9.4's (no byDepth, no own).
+  near(eq(spot(150, [], trust)), eq(spot(150, [], { deepShove: { byDepth: null } })));
+  assert.deepStrictEqual(Object.keys(spot(150, [], trust).opponents[0].stats.deepShove).sort(), ['from', 'low', 'prior', 'to', 'trust', 'width']);
+  // The group's curve: nothing at 20bb, a sixth at 40bb, half at 60bb, most of it from 100bb on; the depth is capped by the biggest stack still in.
+  const D = E.DEEP_SHOVE_DEPTH, share = (d) => E.deepShoveShare(d, D);
+  assert.ok(share(20) < 0.03 && share(40) > 0.1 && share(40) < 0.25 && share(60) > 0.4 && share(60) < 0.62 && share(100) > 0.75 && share(150) > 0.82 && share(1000) <= D.top, [20, 40, 60, 100, 150, 1000].map(share).join(' '));
+  for (const [a, b] of [[20, 40], [40, 60], [60, 100], [100, 150]]) assert.ok(share(b) > share(a) + 0.02, `${a} ${b}`);
+  assert.ok(eq(spot(150, [])) < eq(spot(150, [], usual)) - 0.08, `150bb ${eq(spot(150, [], usual))} -> ${eq(spot(150, []))}`);
+  assert.ok(Math.abs(eq(spot(20, [])) - eq(spot(20, [], usual))) < 0.012, `20bb ${eq(spot(20, [], usual))} -> ${eq(spot(20, []))}`);
+  assert.ok(Math.abs(eq(spot(150, [], null, 20)) - eq(spot(150, [], usual, 20))) < 0.012, 'a 150bb shove that only a 20bb stack can call is a 20bb shove');
+  // Six shown short shoves of weak hands: by trust they took the deep read away (0.3 -> about 0); at their own depth they say nothing about 150bb.
+  const weak = (to) => ['2c Qd', 'Th 6d', '9s 4s', 'Kc 5d', 'Jh 3c', '8d 7c'].map((h) => ({ cards: h.split(' '), pre: '3bet', to, cover: 220 }));
+  const strong = (to) => ['As Ks', 'Jh Js', 'Qc Qd', 'Ad Kc'].map((h) => ({ cards: h.split(' '), pre: '3bet', to, cover: 220 }));
+  const own = (shows) => { const st = spot(150, shows).opponents[0].stats; return (d) => E.deepShoveShare(d, st.deepShove.byDepth, st.deepShove.own); };
+  assert.ok(spot(150, weak(25), trust).opponents[0].stats.deepShove.trust < 0.02);
+  const none = own([]), short = own(weak(25)), deep = own(weak(150)), tight = own(strong(45));
+  near(none(150), share(150));
+  assert.ok(short(150) > none(150) - 0.03 && short(30) < none(30), `short weak shows: ${none(150)} -> ${short(150)}`);
+  assert.ok(deep(150) < 0.55 && deep(80) < 0.45 && own(weak(150).slice(0, 2))(150) < none(150) - 0.08, `deep weak shows: ${none(150)} -> ${deep(150)}`);
+  assert.ok(tight(45) > none(45) + 0.2 && tight(150) >= none(150), `strong shows at 45bb: ${none(45)} -> ${tight(45)}`);
+  assert.ok(eq(spot(150, weak(25))) < eq(spot(150, weak(25), trust)) - 0.06 && eq(spot(150, weak(150))) > eq(spot(150, weak(25))) + 0.03);
+  // An object replaces the numbers.
+  assert.ok(E.deepShoveShare(150, Object.assign({}, D, { top: 0.3 })) < 0.35 && eq(spot(150, [], { deepShove: { byDepth: { top: 0.3 } } })) > eq(spot(150, [])) + 0.02);
 });
 
 test('allinTie (on, 1bb): an all-in pick gives way to the best option that is not all-in within the margin (false: off)', () => {

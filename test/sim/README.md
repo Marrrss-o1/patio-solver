@@ -118,6 +118,10 @@ about 3.5x and the correction another 1.6x, so about 6x in all. For A/B runs the
      With `vote.behind` give A `{"policy":{"vote":{"behind":0.36}}}` too: it plays as without it and marks those spots, so that B is
      asked there (about 7, 3 and 3 changed hands in 100 at 2, 3 and 5 players).
      `--fork-spot limp2` (24 Dec): the big blind over the limp at a table of two, before the flop.
+     `--fork-spot jam` (25 Dec): for a B that reads the friends' all-in re-raises (20bb or more at risk) otherwise. A plays every hand up to the flop,
+     B is asked wherever hero faces one (`fork.asked`), and a hand without a change stops at the flop. With `--fork-price` both picks are priced
+     exactly where the money is in: 4,800 hands in 4 to 5 minutes on 4 cores, about one in 80 with such an all-in and one in 1,000 changed. The
+     regulars need `--bot-params '{"jamBy":...}'` for it (bots.js): as they are they shove deep three times as often as the friends.
    - `--fork-skip step` (24 Dec): B is asked only where A's result says FRIEND_POLICY.step would change the pick (`policy.step`, there with the
      switch off too). `--fork-skip pre`: B is not asked before the flop, for a change that acts after it only.
    - `--fork-share` where the two versions differ in the friend policy's settings alone (24 Dec): B asks A's analysis of the same decision for its own pick

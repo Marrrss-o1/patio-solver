@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.9.4
+// @version      1.9.5
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1411,10 +1411,10 @@ function ENGINE() {
         for (let i = 0; i < 169; i++) cw[i] = Math.max(cw[i], wide[i]);
         raiseWidth = shoveWidth;
       }
-      // Deep all-in re-raises (DEEP_SHOVE, off by default): blended by deep.g (the depth ramp) toward the part of the
-      // range inside the top deep.width of hands. deep.t (the player's trust, deepShoveTrust) is the chance that this
-      // player's deep shoves are that tight kind: the range is the mix of the two reads as hand distributions (each
-      // normalized), so a trust of 0.35 gives the tight read 35% of the range's mass, not 35% of its weights.
+      // Deep all-in re-raises (DEEP_SHOVE): blended by deep.g (1 by depth; by trust the depth ramp) toward the part of the
+      // range inside the top deep.width of hands. deep.t (deepShoveShare at this depth, or the player's trust, deepShoveTrust)
+      // is the chance that this shove is that tight kind: the range is the mix of the two reads as hand distributions (each
+      // normalized), so 0.35 gives the tight read 35% of the range's mass, not 35% of its weights.
       if (deep && deep.g > 0) {
         const cap = topClassWeights(deep.width), t = deep.t != null ? clamp(deep.t, 0, 1) : 1;
         const rwT = (1 - deep.g) * raiseWidth + deep.g * Math.min(raiseWidth, deep.width);
@@ -2432,6 +2432,10 @@ function ENGINE() {
   // left his 47.5bb shove at an eighth of the tight read. A player with no shows, or whose shows say wider than the
   // group (trust at or under the prior), reads exactly as before.
   function deepShoveBlend(sizes, ds) {
+    if (ds.byDepth) {
+      const t = deepShoveShare(shoveDepth(sizes.preTo, sizes.preCover), ds.byDepth, ds.own);
+      return t > 1e-3 ? { g: 1, width: ds.width, t } : null;
+    }
     const g = deepRamp(sizes.preTo, sizes.preCover, ds), prior = +ds.prior, t = ds.trust != null ? ds.trust : 1;
     if (ds.low == null || ds.low === false || !(prior < 1)) return g > 0 && t > 0 ? { g, width: ds.width, t } : null;
     if (!(shoveDepth(sizes.preTo, sizes.preCover) >= ds.low)) return null;
@@ -2464,6 +2468,50 @@ function ENGINE() {
       lo += Math.log((T[k] / st) / (W[k] / sw));
     }
     return 1 / (1 + Math.exp(-lo));
+  }
+
+  // DEEP_SHOVE.byDepth: the share of the tight kind among a player's all-in re-raises `depth` big blinds deep:
+  // m x sigmoid(k ln(depth / at) + sd u). Both numbers are the player's own: u says at what depth he turns tight (the group's
+  // at 0, sd how far players differ), m how many of his deepest ones are the tight kind (top, worth topN shows). They are
+  // learned from his own shown all-in re-raises, each weighed at its own depth, so a wide 25bb shove says next to nothing
+  // about a 150bb one. deepShoveOwn: the odds of every (u, m) on a grid; without it (null) the group's.
+  const DEEP_SHIFTS = Float64Array.from({ length: 25 }, (_, i) => -3 + i * 0.25);
+  const DEEP_TOPS = Float64Array.from({ length: 20 }, (_, j) => 0.025 + j * 0.05);
+  const deepTight = (depth, bd, u) => 1 / (1 + Math.exp(-(bd.k * Math.log(Math.max(1e-6, depth) / bd.at) + bd.sd * u)));
+  function deepShoveOdds(bd) {
+    const a = bd.top * bd.topN - 1, b = (1 - bd.top) * bd.topN - 1, lw = new Float64Array(DEEP_SHIFTS.length * DEEP_TOPS.length);
+    for (let i = 0, c = 0; i < DEEP_SHIFTS.length; i++) for (const m of DEEP_TOPS) lw[c++] = -0.5 * DEEP_SHIFTS[i] * DEEP_SHIFTS[i] + a * Math.log(m) + b * Math.log(1 - m);
+    return lw;
+  }
+  function deepShoveShare(depth, bd, own) {
+    const w = own || deepShoveOdds(bd).map(Math.exp);
+    let a = 0, z = 0;
+    for (let i = 0, c = 0; i < DEEP_SHIFTS.length; i++) {
+      const s = deepTight(depth, bd, DEEP_SHIFTS[i]);
+      for (const m of DEEP_TOPS) { z += w[c]; a += w[c++] * m * s; }
+    }
+    return z > 0 ? clamp(a / z, 0, 1) : 0;
+  }
+  function deepShoveOwn(stats, ds, jamShows) {
+    const bd = ds.byDepth, lw = deepShoveOdds(bd);
+    const sr = stats.shoveRange || SHOVE_RANGE, shove = Math.max(stats.vpip * sr.vpip, sr.min);
+    for (const s of (jamShows || []).slice(-20)) {
+      if (!s || !s.cards || s.cards.length !== 2 || !(s.to > 0) || !/^\dbet$/.test(s.pre || '')) continue;
+      const a = typeof s.cards[0] === 'number' ? s.cards[0] : parseCard(s.cards[0]), b = typeof s.cards[1] === 'number' ? s.cards[1] : parseCard(s.cards[1]);
+      if (!(a >= 0 && b >= 0) || a === b) continue;
+      const k = COMBO_INDEX[a * 52 + b];
+      const W = preflopRange(stats, s.pre, null, null, shove, null), T = preflopRange(stats, s.pre, null, null, shove, { g: 1, width: ds.width });
+      const sw = sumWeights(W), st = sumWeights(T);
+      if (!(W[k] > 0 && T[k] > 0 && sw > 0 && st > 0)) continue;
+      const lr = (T[k] / st) / (W[k] / sw), depth = shoveDepth(s.to, s.cover);
+      for (let i = 0, c = 0; i < DEEP_SHIFTS.length; i++) {
+        const t = deepTight(depth, bd, DEEP_SHIFTS[i]);
+        for (const m of DEEP_TOPS) lw[c++] += Math.log(1 - m * t + m * t * lr);
+      }
+    }
+    let mx = -Infinity;
+    for (const v of lw) if (v > mx) mx = v;
+    return lw.map((v) => Math.exp(v - mx));
   }
 
   // CALL_WIDTH (the read's callWidth, computeStats): how wide a preflop call range is, by what was called. A call of a raise
@@ -3140,7 +3188,18 @@ function ENGINE() {
   // v1.8.29 rule (Mark's AQo 0.22 -> 2.00 nats over a random guess, Jagger's A2s +0.10 after his 25bb Q6o counted,
   // Dew666's AJo -0.04); a player with no shows reads exactly as before. Of the 14 logged decisions facing an all-in
   // re-raise only #21 changes (call -> fold, 0.51 -> 0.39).
-  const DEEP_SHOVE = { from: 40, to: 100, width: 0.08, prior: 0.3, low: 20 };
+  // By depth (`byDepth`, on since v1.9.5; { byDepth: false } is the rule by trust above, v1.9.4 bit for bit, and what `prior`, `from`,
+  // `to` and `low` belong to; { byDepth: true } or an object, which replaces DEEP_SHOVE_DEPTH's numbers): in
+  // place of the trust and the ramp, the share of the tight kind grows with the depth of the all-in, and every shown one
+  // moves the player's own share at its own depth (deepShoveShare, deepShoveOwn). The 51 shown all-in re-raises to hand 4,425: the
+  // usual read is right up to 45bb (29 of them), at 45-60bb it is half and half (6), and from 60bb on 14 of 16 were 88+ or AJ+
+  // (Mark 8 of 8, the others 6 of 8). The trust counts every show from 20bb alike, so wide short ones had taken it to 0 for
+  // Mark and others: their 100bb+ all-ins read as wide as 25bb ones, and a tight player's short ones as tight as his deep ones.
+  // Against that rule, each hand scored before it counted: +8.7 +- 3.2 nats on the 21 shows since hand 2,500, +0.3 +- 4.1 on the 30 before.
+  // Simulator (25 Dec, the bots' all-ins over a raise fitted to the logs, same reads, by Marwin's table sizes): +0.78 +- 0.16 bb/100 on v19r,
+  // +0.86 +- 0.26 on v18r; -0.53 +- 0.20 against v19r's own all-ins, three times as many deep ones as the friends' and much lighter.
+  const DEEP_SHOVE = { from: 40, to: 100, width: 0.08, prior: 0.3, low: 20, byDepth: true };
+  const DEEP_SHOVE_DEPTH = { at: 55, k: 6, sd: 1.5, top: 0.9, topN: 5 };
   // Near-tie all-ins (v1.8.23, input.allinTie; on since v1.8.25, false turns it off): an all-in pick gives way to the
   // best option that isn't all-in when that one is within this many big blinds of it. 5 Nov evening #54: J7s shoved 73bb
   // over Mark's limp-re-raise at +2.26 chips, the call was +2.08 (bb 2 chips). Simulator, live budget, v12r regulars,
@@ -7273,6 +7332,8 @@ function ENGINE() {
     const brr = input.bigRaiseRange === false ? null : Object.assign({}, BIG_RAISE_RANGE, typeof input.bigRaiseRange === 'number' ? { width: input.bigRaiseRange } : {});
     const shr = input.shoveRange === false ? null : Object.assign({}, SHOVE_RANGE, typeof input.shoveRange === 'number' ? { vpip: input.shoveRange } : {});
     const dsh = input.deepShove === false ? null : input.deepShove && typeof input.deepShove === 'object' ? Object.assign({}, DEEP_SHOVE, input.deepShove) : Object.assign({}, DEEP_SHOVE);
+    if (dsh && dsh.byDepth) dsh.byDepth = Object.assign({}, DEEP_SHOVE_DEPTH, typeof dsh.byDepth === 'object' ? dsh.byDepth : null);
+    else if (dsh) delete dsh.byDepth; // off is no field at all: these settings are in the results, which stay v1.9.4's
     const aggScaleOf = (st) => (AGGRO_FOLD === 'none' ? 1 : clamp(st.foldAfterAgg / Math.max(0.05, st.foldToBet), 0.15, 1));
     // Initiative read (INITIATIVE), off until the simulator has judged it: input.initiative true turns it on, an object
     // replaces the table. Roles come from input.history (the tracker's action log for the hand).
@@ -7461,9 +7522,11 @@ function ENGINE() {
       // Huge preflop raises that keep chips behind read tight (BIG_RAISE_RANGE).
       if (brr) { stats.bigRaise = brr; if (statsHU) statsHU.bigRaise = brr; }
       if (shr) { stats.shoveRange = shr; if (statsHU) statsHU.shoveRange = shr; }
-      // Deep all-in re-raises read tight (DEEP_SHOVE) by the player's trust; input.deepShove false turns it off.
+      // Deep all-in re-raises read tight (DEEP_SHOVE) by their depth, or by the player's trust; input.deepShove false turns it off.
       if (dsh) {
-        const ds = Object.assign({}, dsh, { trust: deepShoveTrust(stats, dsh, o.tally && o.tally.jamShows) });
+        // (By depth: his own shows only count where he re-raised all-in this hand, the one place that reads them.)
+        const own = dsh.byDepth && reraiseShove((o.actions || {}).pre, o.sizes, stats.shoveRange || SHOVE_RANGE);
+        const ds = Object.assign({}, dsh, own ? { own: deepShoveOwn(stats, dsh, o.tally && o.tally.jamShows) } : dsh.byDepth ? null : { trust: deepShoveTrust(stats, dsh, o.tally && o.tally.jamShows) });
         stats.deepShove = ds; if (statsHU) statsHU.deepShove = ds;
       }
       const actions = Object.assign({ pre: 'call', flop: '', turn: '', river: '' }, o.actions || {});
@@ -10871,7 +10934,7 @@ function ENGINE() {
     computeStats, classifyPlayer, preflopRange, boardStrength, buildRange, applyAction, rangeGrid,
     foldAtSize, valueShare, classifyShows, handPercentile, readSummary, scoreShow,
     READ_PRIORS, readPrior, FIT_VERSION, NOISES, TILTS, TILT_FIT, tiltFitScale, tallyCells, fitFamily, poolTally, predictAction, makePredictor, modelFold,
-    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, deepShoveTrust,
+    MARK_MODE, MARK_RIVER, RIVER_VALUE, riverValueOf, RIVER_LINE, riverLineOf, riverLineOwn, riverLineShift, AFTER_CALL_TREE, afterCallTreeOf, afterCallOwn, RIVER_CHECK_LINE, riverCheckLineOf, checkLineBet, checkLineShift, RAISE_MIX, RAISE_MIXES, raiseMixOf, raiseMixOwn, MARK_CHECKED, MARK_RIVER_BETS, markCheckedRate, markWeakBets, markModeOf, TADA_MODE, TADA_CHECKED, TADA_FOLD_BEFORE, foldBeforeOdds, TADA_HU_PRE, TADA_LINES, tadaLineCells, tadaLineTilt, SHOW_WIN, showWinRate, tadaModeOf, rangeShare, INITIATIVE, initiativeRoles, MW_BET_FOLD, MW_BET_SLOPE, mwBetSlopeOwn, mwBetShift, mwChipRamp, COLD_RAISE, RAISED_RR, vsRaiseReads, BET_RECENT, betRecentOdds, PF_RECENT, pfRecentOdds, SHORT_RAISE, CHECK_BET_TILT, mwBetOdds, checkBetLearned, RIVER_RAISE_TILT, riverRaiseLearned, CHIP_TILT, chipSlope, checkBetBluffs, SHOVE_RANGE, DEEP_SHOVE, DEEP_SHOVE_DEPTH, deepShoveTrust, deepShoveOwn, deepShoveShare,
     FRIEND_POLICY, FP_OWN, FP_SEAT, policyOf, policyRuns, policyShared, policyWeight, policySolve, policyPick, policyStep, policyStepPick, policyVote, policyBig, policyLimp, makePolicyRecorder,
     createAnalysis, analyzeSync, solvableSpot, setBlueprint, comboIndex: (a, b) => COMBO_INDEX[a * 52 + b],
     // WebAssembly kernels: useKernels(false) forces the JS loops (same results); kernelsActive() tells which run.
@@ -14487,7 +14550,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.9.4";
+var PATIO_VERSION = "1.9.5";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
