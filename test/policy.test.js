@@ -770,32 +770,39 @@ test('small-edge re-raises (pfReraiseEdge, off): over one friend\'s raise a re-r
   assert.ok(mixed >= 1, 'mixes seen ' + mixed);
 });
 
-test('smaller opens against a tagged friend at a table of two (pfOpenCap, off): 5bb or more becomes the biggest raise below, under his number alone', () => {
+test('smaller opens against Tada at a table of two (pfOpenCap): 5bb or more becomes the biggest raise below, under his number alone', () => {
   const blinds = (x) => x.history.every((e) => e.act === 'sb' || e.act === 'bb'), pre = ALL.filter((x) => !x.board.length && x.toCall > 0);
   const tag = (x, t, h, more) => Object.assign({}, x, small, { hero: h, mix: false, opponents: x.opponents.map((o) => (t ? Object.assign({}, o, { profile: t }) : o)) }, more);
   const here = pre.filter((x) => x.opponents.length === 1 && x.seats.length === 2 && blinds(x)).slice(0, 12), hands = [[48, 33], [40, 32], [47, 22], [46, 41], [50, 49], [51, 50]], cap = { tada: { to: 5, under: 0.64 } };
   const not = [pre.find((x) => x.opponents.length === 1 && x.seats.length === 2 && !blinds(x)), pre.find((x) => x.seats.length === 3), ALL.find((x) => !x.board.length && !(x.toCall > 0) && x.opponents.length === 1), ALL.find((x) => x.board.length && x.opponents.length === 1)].filter(Boolean);
   const bare = (r) => JSON.stringify(r, (k, v) => (k === 'ms' ? undefined : v)), go = (x, c) => E.analyzeSync(c === undefined ? x : Object.assign({}, x, { pfOpenCap: c })), sum = (m) => m.reduce((w, o) => w + o.freq, 0);
-  let cut = 0, strong = 0, low = 0, mixed = 0;
+  let cut = 0, strong = 0, low = 0, mixed = 0, moved = 0;
   assert.ok(here.length >= 3 && not.length >= 3, here.length + ' ' + not.length);
   for (const x0 of here) for (const h of hands) for (const more of [{}, { mix: true, seed: 6 }]) {
-    const x = tag(x0, 'tada', h, more), off = go(x), on = go(x, cap), b = off.best, big = (o) => o.kind === 'raise' && x.heroBet + o.amount >= 4.95 * x.bigBlind;
+    const x = tag(x0, 'tada', h, more), off = go(x, false), on = go(x), b = off.best, big = (o) => o.kind === 'raise' && x.heroBet + o.amount >= 4.95 * x.bigBlind;
     const less = off.ranked.filter((o) => o.kind === 'raise' && !big(o)).sort((p, q) => q.amount - p.amount)[0], acts = !!less && off.equity.share < 0.64;
-    assert.strictEqual(bare(go(x, false)), bare(off)); assert.ok(!('openCut' in off));
-    for (const t of more.mix ? [] : ['mark', null]) { const y = tag(x0, t, h); assert.strictEqual(bare(go(y, cap)), bare(go(y)), 'his alone'); }
+    assert.strictEqual(bare(go(x, cap)), bare(on), 'his numbers are the default'); assert.ok(!('openCut' in off));
+    for (const t of more.mix ? [] : ['mark', null]) { const y = tag(x0, t, h); assert.strictEqual(bare(go(y)), bare(go(y, false)), 'his alone'); }
     // A mix of opens: what the big ones had goes to the smaller one, and the rest stays.
     if (acts && off.mix && off.mix.some(big)) { mixed++; if (on.mix) { close(sum(on.mix), sum(off.mix), 1e-6); assert.ok(!on.mix.some(big)); } } else assert.strictEqual(JSON.stringify(on.mix), JSON.stringify(off.mix));
-    const rest = (r) => bare(Object.assign({}, r, { mix: null }));
+    // The list of options: the same options with the same EVs, and what the big opens were played goes to the smaller one, which moves up with it.
+    const list = (r) => r.ranked.map((o) => bare(Object.assign({}, o, { freq: 0 }))).sort().join(), often = off.ranked.filter(big).reduce((w, o) => w + o.freq, 0), moves = acts && often > 0 && (big(b) || !!(off.mix && off.mix.some(big))), opt = (r) => bare(moves ? [list(r), r.best.amount, bare(Object.assign({}, r.best, { freq: 0 }))] : [r.ranked, r.best, r.runnerUp]);
+    if (moves) {
+      const at = (r, a) => r.ranked.find((o) => o.kind === 'raise' && o.amount === a); moved++;
+      close(at(on, less.amount).freq, at(off, less.amount).freq + often, 1e-12); assert.ok(on.ranked.every((o) => !big(o) || o.freq === 0));
+      const one = (o) => o.kind + o.amount, i = off.ranked.findIndex(big), was = off.ranked.map(one), sm = one(less), want = was.indexOf(sm) > i ? was.slice(0, i).concat(sm, was.slice(i).filter((k) => k !== sm)) : was; assert.deepStrictEqual(on.ranked.map(one), want, 'its place in the list'); assert.ok(on.ranked.includes(on.best) && (!on.runnerUp || on.ranked.includes(on.runnerUp)));
+    }
+    assert.strictEqual(list(on), list(off), 'no EV moves');
+    const rest = (r) => bare(Object.assign({}, r, { mix: null, ranked: null, best: null, runnerUp: null })) + opt(r);
     if (!big(b) || !acts) { assert.strictEqual(rest(on), rest(off), 'nothing moves'); if (big(b)) strong++; else low++; continue; }
     cut++;
     assert.ok(on.best.kind === 'raise' && on.best.amount === less.amount && on.best.amount < b.amount);
     assert.ok(on.openCut && on.openCut.amount === b.amount && Math.abs(on.openCut.by - (b.ev - less.ev)) < 1e-9);
     if (cut < 4) { const g = logged(x, on).openCut; assert.ok(g[0] === 'raise' && Math.abs(g[1] - b.amount) < 0.01 && Math.abs(g[2] - on.openCut.by) < 0.01 && !logged(x, off).openCut, 'the hand log'); }
-    assert.strictEqual(JSON.stringify(on.ranked), JSON.stringify(off.ranked), 'no number moves');
   }
-  if (process.env.SHOW) console.log(here.length, not.length, cut, strong, low, mixed);
-  assert.ok(cut >= 5 && strong >= 2 && low >= 3 && mixed >= 2, `${cut} cut, ${strong} strong, ${low} low, ${mixed} mixes`);
-  for (const x of not) for (const h of hands.slice(0, 4)) { if (x.board.some((c) => h.includes(c))) continue; const y = tag(x, 'tada', h); assert.strictEqual(bare(go(y, cap)), bare(go(y))); }
+  if (process.env.SHOW) console.log(here.length, not.length, cut, strong, low, mixed, moved);
+  assert.ok(cut >= 5 && strong >= 2 && low >= 3 && mixed >= 2 && moved >= cut, `${cut} cut, ${strong} strong, ${low} low, ${mixed} mixes, ${moved} lists`);
+  for (const x of not) for (const h of hands.slice(0, 4)) { if (x.board.some((c) => h.includes(c))) continue; const y = tag(x, 'tada', h); assert.strictEqual(bare(go(y)), bare(go(y, false))); }
 });
 
 test('policy: his own level of opening the betting by seat and street (FRIEND_POLICY.seat, off), the tagged friend\'s alone', () => {

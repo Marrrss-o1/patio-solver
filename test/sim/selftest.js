@@ -281,10 +281,13 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   ok(r2.fork.forked >= 3 && JSON.stringify(moved(r1)) === JSON.stringify(moved(r2)) && moved(r2).length === r2.fork.forked && moved(r2).every((x) => /^raise/.test(x[2]) && /^call/.test(x[3])), 'reraise changed other hands than the plain run, or not a raise to a call: ' + JSON.stringify([moved(r1), moved(r2)]));
   // open2: hero first in on the button at a two-player table. B makes every open to 5bb or more against the tagged friend smaller (pfOpenCap), and only those. (No plain
   // run next to it: the size of an open goes by reads that grow through a plain run and stay at the block's start here.)
-  const oq = Object.assign({}, rq, { bots: 'home:f5', tada: 'f5', warm: '200', 'bot-params': '{"huFold":[-2.9,-3.5,4]}', 'fork-spot': 'open2', 'b-opts': '{"policy":false,"pfOpenCap":{"tada":{"to":5,"under":2}}}' });
+  // Tada's own two-player bot: against the usual one the older solver doesn't open that big.
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r-tada.json');
+  const oq = Object.assign({}, rq, { bots: 'home:tada', tada: 'tada', warm: '200', 'bot-params': '{}', 'fork-spot': 'open2', 'a-opts': '{"policy":false,"pfOpenCap":false}', 'b-opts': '{"policy":false,"pfOpenCap":{"tada":{"to":5,"under":2}}}' });
   const o2 = playBlock(buildConfig(oq), 0), orows = o2.deals.flatMap((x) => x.A.rots.map((r) => r[4][0])).filter(Boolean), added = (t) => +t.split(',')[1];
   ok(o2.fork.spots >= 10 && orows.length === o2.fork.spots && orows.every((a) => a[0] === 0 && a[1] > 0 && a[8] === 1) && o2.fork.skipped > 0, 'open2 played another kind of spot: ' + JSON.stringify([o2.fork, orows.length]));
   ok(o2.fork.forked >= 3 && moved(o2).length === o2.fork.forked && moved(o2).every((x) => /^raise/.test(x[2]) && /^raise/.test(x[3]) && added(x[2]) >= 4.45 && added(x[3]) < 4.45) && orows.filter((a) => a[2] === 'raise' && a[3] >= 4.45).length === o2.fork.forked, 'open2: a change that is not a big open made smaller, or a big one left: ' + JSON.stringify([moved(o2), orows.map((a) => a.slice(2, 4))]));
+  process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
   // jam: hero's answers to all-in re-raises. Every hand is A's up to the flop and stops there; the plain run changes the same hands at the same
   // price. Bots that shove over half of the raises they face (jamBy), and an A that reads every deep one as the tight kind.
   const jamP = '{"jamBy":{"at":50,"wide":[0,0],"tight":[0,0]}}', jq = Object.assign({}, base, { hands: '400', players: '3', 'bot-params': jamP, 'a-opts': '{"deepShove":{"byDepth":false,"prior":1,"low":false}}', 'b-opts': '{"deepShove":false}', 'fork-share': true, 'fork-skip': 'post', 'fork-price': '{"alloc":1,"maxFlops":1,"pre":100,"turns":1,"rivers":1}' });

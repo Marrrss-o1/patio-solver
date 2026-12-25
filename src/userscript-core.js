@@ -427,12 +427,13 @@ function slim(r) {
     '.bar{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 12px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:move}' +
     '.dot{width:9px;height:9px;border-radius:50%;background:#777;flex:none}.dot.live{background:#3fcf6e}.dot.turn{background:#ffcc33;box-shadow:0 0 8px #ffcc33}.dot.bad{background:#ff6b6b}' +
     '.main{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}' +
-    '.act{font-weight:700;font-size:17px;overflow:hidden;text-overflow:ellipsis}.act.aggr{color:#4be08a}.act.passive{color:#6cb8ff}.act.fold{color:#ff7a7a}.act.idle{font-weight:500;font-size:13.5px;color:#c4ccc6}' +
+    // The advice is never cut off (with two badges beside it the amount was): the mode's badge gives way first, only a status text is shortened.
+    '.act{flex:none;font-weight:700;font-size:17px;overflow:hidden;text-overflow:ellipsis}.act.aggr{color:#4be08a}.act.passive{color:#6cb8ff}.act.fold{color:#ff7a7a}.act.idle{flex:0 1 auto;font-weight:500;font-size:13.5px;color:#c4ccc6}' +
     '.ev{font-size:12px;color:#aab3ad;flex:none}' +
     '.chev{flex:none;width:30px;height:30px;border:0;border-radius:8px;background:rgba(255,255,255,.08);color:inherit;font-size:15px}' +
     '.stale .act{opacity:.45}' +
     '.act .to{font-weight:500;font-size:12px;color:#95a09a}' +
-    '.badge{font-size:11px;padding:1px 6px;border-radius:99px;background:rgba(255,204,51,.18);color:#ffd866;flex:none}' +
+    '.badge{font-size:11px;padding:1px 6px;border-radius:99px;background:rgba(255,204,51,.18);color:#ffd866;flex:none}.main .badge.md{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}' +
     '.bd{padding:2px 12px 10px;display:flex;flex-direction:column;gap:10px;max-height:min(62vh,520px);overflow:auto;-webkit-overflow-scrolling:touch;border-top:1px solid rgba(255,255,255,.08)}' +
     '.hand{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:8px}' +
     '.cd{display:inline-block;background:#f4f4f0;color:#111;border-radius:4px;padding:0 4px;font-weight:700;font-size:13px}.cd.red{color:#c81e1e}' +
@@ -635,9 +636,9 @@ function slim(r) {
   }
   // Mark mode (v1.8.56): the panel's line about the first-start pick, and the badge.
   function markSeedTxt(info) { return 'Mark mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
-  var MARK_BADGE = '<span class="badge">Mark mode</span>';
+  var MARK_BADGE = '<span class="badge md">Mark mode</span>';
   function tadaSeedTxt(info) { return 'Tada mode is on for ' + info.names.slice(0, 3).join(', ') + ' (' + handsTxt(info.hands) + '): advice against him uses settings built from his own hands. Link reads changes it.'; }
-  var TADA_BADGE = '<span class="badge">Tada mode</span>';
+  var TADA_BADGE = '<span class="badge md">Tada mode</span>';
   function profileBadge(p) { return p === 'mark' ? MARK_BADGE : p === 'tada' ? TADA_BADGE : ''; }
   function authOf(name) {
     var h = tracker.hand;

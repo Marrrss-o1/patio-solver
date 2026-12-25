@@ -62,12 +62,14 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
 - Refit the friend policy when the logs have grown by about a third (from 4,425 hands to 15 Dec).
 
 **Watch with new hands** (`kit/newhands/` in the private folder checks these and scores how the friends played against what the policy expected)
-- Tada checks back far more than the policy expects after hero's check; strong heads-up turn checks still read about 2.4bb too high. `policy.seat` (off, its simulator test is next) is about that.
+- Tada checks back far more than the policy expects after hero's check; strong heads-up turn checks still read about 2.4bb too high. `policy.seat` (off: the first version failed its guard, the last try, for tables of two only, is in test) is about that.
 - Mark's bets after hero's check on the turn (Mark mode, part 2). His big river bets, if they turn value-heavy again (part 3).
 - 3-handed flops with all three still in are the policy's weakest spot (even by every measure). Limped flops with three or more in.
 - Hero's 4-bets over a friend's re-raise; friends calling his big bets into three or more; thin value bets into a side pot.
 - The flop's checks and calls in place of bets and raises (v1.9.4, `policy.step` in the log): tables of five, where the simulator showed no gain, and his checks
   first to act against Tada at tables of two (-1.4 ± 0.4 bb/100 on Tada's bot, the whole change there +2.3 ± 0.9).
+- Opens against Tada at tables of two (v1.9.6, `openCut` in the log): off again if the price of 4bb over 6bb is below 0 on 40 new button spots (other cards dealt in), or if he re-raises the smaller opens over 0.25 by 2 SE.
+  All his hands at tables of two so far come from three sessions on 14 and 15 December.
 - Deep all-ins over a raise (v1.9.5, `kit/newhands/jams.js`): any friend who shows weak hands in ones of 60bb or more, and answers with several friends still in, where the simulator showed no
   gain (-5.7 ± 4.5bb a changed answer, 16; -3.3 ± 1.5 on the other set, 6).
 - Open limps (v1.9.3): at 40 of them, more raised than 0.40 / 0.46 / 0.74 (3 / 4 / 5+ players) plus 2 SE, or their results well under the
@@ -75,7 +77,7 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
 - Older ones: `grep -rniE "\bwatch\b|revisit" docs/notes`.
 - `--fork` on a change known to be neutral has never been checked (AFTER_CALL_TREE's first changed hands came out 2.1 SE worse in the classic run).
 
-## How a decision is made (v1.9.5)
+## How a decision is made (v1.9.6)
 
 1. **Hook and tracker.** `extension/hook.js` (or the userscript's hook) forwards the game's socket events. `src/tracker.js` keeps the hand, the
    chips and every player's tally by account (linked accounts read as one, counts fade by 0.3% a hand), and builds `solverInput`.
@@ -83,7 +85,8 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
    what a player did this hand into a range.
 3. **Before the flop**: `preflopSolve` (CFR over the 169 hands, one friend or "the field"), with fixed values for a flop
    (`PF_FLOP_EDGE`), and the Monte Carlo for the rest. Where hero faces a raise with two or more friends left the friend
-   policy picks (`policyPre`, 0.7 of the mix), and first in it may just call the big blind where the older solver folds (`limp`).
+   policy picks (`policyPre`, 0.7 of the mix), and first in it may just call the big blind where the older solver folds (`limp`). First in at a table of two against Tada an open of
+   5bb or more with under 0.64 becomes the biggest raise below 5bb (`PF_OPEN_CAP`).
 4. **After the flop, up to four friends in**: the older solver (Monte Carlo with a lookahead, turn and river solvers) gives each option an EV. The
    **friend policy** gives another: one model of how each friend plays every hand he could hold, his own numbers in it, and hero's best
    play against it. The pick is by the mix of the two, 0.7 policy heads-up and 0.85 against several, under the no-bluff guard; on the flop with one friend
@@ -181,7 +184,7 @@ node test/sim/run.js ... # THE simulator: duplicate deals, luck-corrected, paire
     --fork-skip tada | mark | post | pre | vote | step, --fork-share   # ask B only where the switch can act: the same result for less work
     --fork-price         # with --fork: both picks of a changed hand priced against every hand the bots could hold, in place of rollouts: a third
                          # of the noise. With --fork-spot flop also --fork-flops '[[0,1],[4,3],[9,6]]': more flops for big pots
-    --fork-spot option | first | limp2 | jam | flop   # play only the hands that reach one rare spot before the flop (jam: hero faces an all-in re-raise); flop: a change on flops only
+    --fork-spot option | first | limp2 | reraise | open2 | jam | flop   # play only the hands that reach one rare spot before the flop (jam: hero faces an all-in re-raise); flop: a change on flops only
     --session N          # sessions of N hands; profiles-v19r-drift.json lets the regulars drift by session
     --oracle             # the option map: what each option was worth against the bots, by spot. For leads, not a test
     --bot-params JSON    # one habit for all bots. Since v1.9.3, where the advice limps, in every run with three or more players:
@@ -211,7 +214,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Everything built or tried, one line each
 
-On and off are as shipped in v1.9.5; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
+On and off are as shipped in v1.9.6; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
@@ -236,6 +239,8 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Huge raises read tight**: `BIG_RAISE_RANGE` (30bb+ with chips behind) and `PF_COMMIT_RAMP`, on.
 - **All-in re-raises read wide**: `SHOVE_RANGE`, on.
 - **Deep all-in re-raises**: `DEEP_SHOVE`, on, by depth since v1.9.5 (`byDepth`): wide to 45bb, tight from 60bb, moved by each player's own shown ones; +0.78 ± 0.16 with bots that go all-in as the friends do, -0.53 ± 0.20 with bots that do it three times as often and lighter.
+- **Smaller opens against Tada at tables of two**: `PF_OPEN_CAP`, **on** (v1.9.6): 6bb becomes 4bb under a chance of 0.64; +0.52 ± 0.14bb a changed hand on his real button spots, +0.50 ± 0.13 on his bot. For Mark and the others it earned nothing.
+- **Thin re-raises with one friend left**: `PF_RERAISE_EDGE`, **off**: a call in their place, +0.95 ± 0.31bb each on the real spots, -0.46 ± 0.19 in the simulator. Closed until new hands.
 - **Preflop flop edge**: `PF_FLOP_EDGE` 0.06 with one friend left, 0.10 with several; 0.14 for several, 0.10 heads-up and raise-or-fold earned nothing or lost.
 
 **`docs/notes/solvers.md`**, the Monte Carlo, the river, turn and flop solvers, side pots, all-ins
@@ -312,7 +317,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Mark mode**: **On** for the read tagged Mark. Part 2 (his bets after hero's check) on. Part 1 went off on a simulator re-check, part 3 on his later hands. Parts 4 to 7 researched, not built.
 
 **`docs/notes/tada-mode.md`**, tada mode
-- **Tada mode**: **On** for the read tagged Tada: T1 and T2 on the flop, each from 20 of his own answers on. T3 (`lines`) and T4 (`huPre`) off. His betting by seat and street in the friend policy (`policy.seat`): off, its prices passed, its simulator test is next.
+- **Tada mode**: **On** for the read tagged Tada: T1 and T2 on the flop, each from 20 of his own answers on. T3 (`lines`) and T4 (`huPre`) off. His betting by seat and street in the friend policy (`policy.seat`): off, the first version failed its guard (-1.9 ± 1.3), the last try (tables of two only) is in test.
 
 **`docs/notes/tracker-logs.md`**, the tracker, hand logs, imports, linked accounts
 - **Log captures**: Copy every solver input with JSON the moment it is taken. Inputs kept and written later carry the counts of later hands.
@@ -350,6 +355,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Luck-corrected log results**: `test/log-luck.js`: how the card luck comes out of the real results.
 - **Blinds in the simulator**: Announced before the chips move, as at the table.
 - **Simulator caveat**: Bots that fold too much flatter big bets and bluffs.
+- **The judge and the bots in re-raised pots**: Bots fold too much to his bets there (0.45, the friends 0.37), which flatters re-raises. Ask both yardsticks about the friends' real answers in the pots a change plays in before its simulator test.
 - **Which seat to take**: Worth nothing that shows (0 ± 2.5 bb/100): no tip about seats.
 - **Older ideas**: Written in November.
 

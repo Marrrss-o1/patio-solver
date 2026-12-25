@@ -3205,13 +3205,14 @@
   // numbers; if it doesn't, hero calls. One way only: no new folds, no new or bigger raises, all-ins as they are. On Marwin's
   // real spots with other cards for him (24-25 Dec, 1,117 changed hands in 93 spots) the call was worth +0.95 +- 0.31bb more at 1.5.
   const PF_RERAISE_EDGE = 0;
-  // Smaller opens at a table of two (input.pfOpenCap; off, null): { tag: { to, under } }, that tagged friend's own numbers. First in on
+  // Smaller opens at a table of two (input.pfOpenCap; false turns it off): { tag: { to, under } }, that tagged friend's own numbers. First in on
   // the button against them, with less than `under` of the pot (the chance the panel shows), an open to `to` big blinds or more becomes
   // the biggest raise below that on the menu. One way only: no new raise, none bigger, all-ins as they are. What hero wins after the
   // flop hardly grows with the pot there (about 3bb after a called open to 4 or to 6bb), where the older solver counts a share of it.
   // On Marwin's real spots with other cards for him (24-25 Dec) 4bb in place of 6bb with less than 0.64 was worth +0.83 +- 0.15bb and,
-  // on the half nothing was picked from, +0.52 +- 0.14bb a hand against Tada; against everybody else nothing.
-  const PF_OPEN_CAP = null;
+  // on the half nothing was picked from, +0.52 +- 0.14bb a hand against Tada; against everybody else nothing. In the simulator, 25 Dec:
+  // +0.39 +- 0.10bb a changed hand on Tada's own bot, +0.50 +- 0.13bb once it folds after the flop as often as Tada did there.
+  const PF_OPEN_CAP = { tada: { to: 5, under: 0.64 } };
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
   // continueRule's committed-player rule (pfCommitCall) ramps in between these shares of the stack already in.
@@ -9200,7 +9201,16 @@
       const cap = openCapOf(input), chance = scenarios.find((o) => o.kind !== 'fold');
       if (cap && chance && chance.showdowns && chance.shareSum / chance.showdowns < cap.under) {
         const big = (o) => o.kind === 'raise' && (+input.heroBet || 0) + o.amount >= (cap.to - 0.05) * bigBlind;
-        const small = ranked.filter((o) => o.kind === 'raise' && !big(o)).sort((x, y) => y.amount - x.amount)[0];
+        let small = ranked.filter((o) => o.kind === 'raise' && !big(o)).sort((x, y) => y.amount - x.amount)[0];
+        // The list of options follows the pick and the mix (freq: how often each is played): the smaller raise takes the big one's share and its place. No EV moves.
+        const often = small && (big(best) || (mix && mix.some(big))) ? ranked.filter(big).reduce((x, o) => x + (o.freq || 0), 0) : 0;
+        if (often > 0) {
+          const old = small, from = ranked.findIndex(big), at = (o) => (o && ranked.find((q) => q.kind === o.kind && q.amount === o.amount)) || o;
+          ranked = ranked.map((o) => (big(o) ? Object.assign({}, o, { freq: 0 }) : o === old ? Object.assign({}, o, { freq: (o.freq || 0) + often }) : o));
+          small = at(small);
+          if (ranked.indexOf(small) > from) { ranked = ranked.filter((o) => o !== small); ranked.splice(from, 0, small); }
+          best = at(best); runnerUp = at(runnerUp);
+        }
         if (small && mix && mix.some(big)) {
           const n = mix.filter(big).reduce((x, o) => x + o.freq, 0), rest = mix.filter((o) => !big(o)), same = (o) => o.kind === 'raise' && Math.abs(o.amount - small.amount) < 1e-9;
           mix = rest.some(same) ? rest.map((o) => (same(o) ? Object.assign({}, o, { freq: o.freq + n }) : o)) : rest.concat({ kind: 'raise', amount: small.amount, label: small.label, freq: n });

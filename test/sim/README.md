@@ -777,6 +777,8 @@ bots, seed and block size), so a third arm can be added later without replaying 
   two the friends folded 0 of 14 and raised again 3, at bigger ones 0.10 and 0.08 of 48; without it the two-player bots fold 0.83 (Tada's) and 0.15 (Mark's). The settings used, for Mark's, Tada's and the others'
   bots: sims/2026-12-25-reraisesim/bot-*.json.
   `raiseSz` and `reRaise` cut a bot's raises of hero's bets after the flop: Tada's own two-player bot raised them 0.12 of the time where he does 0.04 to 0.06 (sims/2026-12-25-opensim/bot-own.json).
+* Folds after a small open (25 Dec, `--bot-params '{"openFold":{"to":5,"d":0.27}}'`; off by default and then bit-identical): at a table of two, in the pots hero opened first in to under `to` big blinds and the bot just called,
+  its folds to hero's bets after the flop move by `d` in log-odds, taken from its calls. Without it Tada's bot folds 0.39 there, he 0.43 (44 bets); 0.27 makes it 0.43 on those 44.
 * Limpers facing a raise to 8-12bb (23 Dec, `--bot-params '{"limpBig":12}'`; off by default and then bit-identical): after limping,
   a bot answers the first raise with less than 12bb to call as it answers one of 5.5 to 8bb, not by the rule for big raises that
   starts at 8bb. Without it (`limpRR` and `overLimp` on) limpers fold 0.48 / 0.49 / 0.45 to a raise to 8bb at 3 / 4 / 5 players and

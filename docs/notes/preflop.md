@@ -554,6 +554,44 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - His logged decisions, v1.9.5 against v1.9.4 from the same inputs (2,534: every one with such an all-in in the hand, and since #2500 all the others before the flop and a quarter of those after it): 55 have any other
     number, all with an all-in over a raise in the hand, and 3 another pick: Q9 into Mark's 178bb all-in with 88 (call to fold, the only one since #2500), QJ and A3 into 48bb ones (fold to call). None with several friends in.
 
+## Thin re-raises with one friend left
+
+- Thin re-raises (25 Dec, `input.pfReraiseEdge`, `PF_RERAISE_EDGE` 0, `firstReraise`; off, it lost in the simulator, closed until new hands): at his first decision, one friend left who has raised, a re-raise that isn't all-in has to beat the call by this many bb in the older solver's own
+  numbers, else he calls. It can only turn a re-raise into a call: no new fold, no new or bigger re-raise, no all-in moves. The result carries `reraiseCut` when it acted. Private: sims/2026-12-24-reraise/ (RULE.md, RULE-B.md, VERDICT.txt),
+  sims/2026-12-25-reraisesim/.
+  - Why it was looked at: 24 re-raises on his own cards since #2500 can't say anything about their size. Re-dealt hands (docs/notes/friend-policy.md, Logged-hand prices) can: any other two cards are as real at his first decision.
+  - Half A (hands before #2500, 93 real spots, 651 dealt hands, looked at freely): the big ones (2.6 pots) are right, the call -3.94 ± 0.82bb and every smaller size -1.1 to -2.1. A smaller re-raise is never better (closed). A call in place of the re-raise pays only where the
+    older solver's own numbers have the two close: 1.5bb was taken from 14 charges, +1.13 ± 0.58bb a changed hand.
+  - Half B (since #2500, 1,117 dealt hands in 93 spots, rule set before, read once): **+0.95 ± 0.31bb a changed hand**, plain price +0.48 ± 0.30; Mark +1.05 ± 0.37, Tada +0.28 ± 0.49, others +0.86 ± 0.88; #2500-3722 +0.29 ± 0.37, #3723 on +1.55 ± 0.47; friends folding 10 points less or more
+    +1.13 / +0.68; two players +1.33 ± 0.40, three or more +0.26 ± 0.47. It changes 8.6% of the hands dealt into these spots, about one hand in 200 of all.
+  - One number for all friends: 99 of his re-raises in all logs, 32 of them against Mark. Each friend's own fold, call and re-raise rates still make the two numbers it compares.
+  - The bots' answers to a re-raise of their open had to be put right before the simulator could say anything: at tables of two they folded 0.83 (Tada's bot) and 0.15 (Mark's), the friends 0 of 14 (3 raised again); at bigger tables the friends fold 0.10 and raise again 0.08 (48). `openRR` in bots.js does it,
+    `--fork-spot reraise` plays only the hands that reach the spot.
+  - Simulator (61 pieces, rule set before, read once): **lost**, -0.46 ± 0.19bb a changed hand: Mark's bot -0.73 ± 0.22 (343 changed), Tada's -0.65 ± 0.70 (36), the others' -0.28 ± 0.86 (40), tables of three and more -0.04 ± 0.36.
+  - So the two yardsticks disagree by 2bb at tables of two, and all of it is in what the re-raise is worth, not the call. Looked into the same evening ("The judge and the bots in re-raised pots" in audits-simulator.md): the friends' real answers to his bets there
+    are the judge's, not the bots', and the bots' extra folds move the re-raise by as much as the gap. It stays closed all the same: his own 27 re-raises can't tell the two apart (±4bb). First in line when new hands come.
+
+## Smaller opens against Tada at tables of two
+
+- Smaller opens (25 Dec, `input.pfOpenCap: { tada: { to: 5, under: 0.64 } }`, `PF_OPEN_CAP`, `openCapOf`; **on since v1.9.6**, `false` turns it off): at a table of two, hero first in on the button against the tagged friend, with a chance under 0.64 an open to 5bb or more becomes the biggest raise under 5bb on the menu. In practice 6bb
+  becomes 4bb. Nothing else moves: no new raise, none bigger, no limp, no fold, no other table, no all-in, no EV. The result carries `openCut` when it acted, and in the panels' list of options the smaller raise
+  takes the big one's place and play share. Private: sims/2026-12-24-button/ (RULE.md, RULE-B.md, VERDICT-B.txt), sims/2026-12-25-opensim/.
+  - Where it comes from: the button map. 648 of his spots at tables of two since #2500 with nobody having raised (397 buttons, 254 big blinds over a limp), other cards dealt into each, cut in two by the nets' folds. In half A the raise to 6bb, his usual open, lost to every smaller one under a chance of 0.64: to 4bb +0.67 ± 0.12bb a dealt hand
+    (1,978), to 3bb and to the limp a little less; from 0.68 on 6bb is right. Tada +0.83 ± 0.15, Mark +0.28 ± 0.21, others +0.47 ± 0.25.
+  - Half B (2,008 dealt hands in 179 spots, rule set before, read once): +0.330 ± 0.107bb a changed hand, plain +0.309 ± 0.110, but only **Tada's +0.517 ± 0.135** (115 spots); Mark -0.01 ± 0.19, others -0.20 ± 0.24. So it is Tada's own number, and Mark and the others keep today's opens until new hands. In time: up to #4050 +0.03 ± 0.14 (mostly the others),
+    after it +0.51 ± 0.15. **All of Tada's hands at tables of two come from three sessions on 14 and 15 December.**
+  - Why: what he wins after the flop doesn't grow with the pot. Called after an open to 4bb he gets back 0.98 of the pot, about 3.3bb more than his chance alone; after 6bb 0.79 of a pot half as big again, about 2.7bb more. The older preflop solver counts 6% of the pot on top of his chance after either, so it always gains from a bigger pot. Folds before
+    the flop don't pay for the size: he wins 1.5bb when the friend folds and about 4bb when called (Tada folds 0.16 to 3.5-4.9bb, 0.21 to 5-7bb, 147 opens).
+  - Not the reason, though it looked like one: friends fold 0.20 / 0.31 / 0.47 to his bets after the flop in limped pots, after a raise under 5bb and after one of 5bb or more (191 / 298 / 78 answers). The step from 0.31 comes from raises over a limp; after his button opens it is 0.41 / 0.48 / 0.47 by size, so flat.
+  - The rest of the map: the big blind over a limp, a check in place of the weak raise +0.14 ± 0.26 (1,561 hands): nothing, closed until new hands. Limps in place of raises of 2 to 4.9bb: nothing. 3bb in place of a limp -1.45 ± 0.59.
+  - The simulator's Tada bot answers his opens as Tada does (0.15 / 0.82 / 0.03 to 4bb, 0.23 / 0.74 / 0.03 to 6bb) once it raises hero's bets as rarely as he does (`raiseSz`, `reRaise`). `--fork-spot open2` plays only the opens at a table of two.
+  - Simulator, two rules set before the runs, each read once. First (55 pieces, 25 Dec): Tada's own two-player bot +0.39 ± 0.10bb a changed hand (882, one hand in ten, +3.8 bb/100 at these tables); the usual Tada bot, given his real answers before the flop, -0.05 ± 0.14 (294), not below -1 SE as the rule asked;
+    nothing changes at bigger tables or against Mark's bot.
+  - Then one more bar, **added after that read** (it could only make the change harder to pass; the reason was written down before the read): his bot folded 0.39 to Marwin's bets after a small open where the real Tada folded 0.43 (44 bets), and folds cost Marwin there. With `openFold` putting that right: **+0.50 ± 0.13bb** (409, 16 pieces). There
+    is no further version.
+  - What it can't show: all his hands at tables of two come from three sessions, the guard is a bot made for this test, and neither his results nor his answers can confirm half a big blind.
+  - Off again if the price on 40 or more new button spots against him is below 0, or if he re-raises the smaller opens over 0.25 by 2 SE. `openCut` in the hand log says which open it was and by how much the older solver had it ahead.
+
 ## Preflop flop edge
 
 - Preflop flop edge (v1.8.13, `PF_FLOP_EDGE` 0.06, `input.pfFlopEdge`: false turns it off, a number replaces it): at the

@@ -216,6 +216,19 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
   simulator flatters big bets, river bluffs and anything that wins by bots folding to raises.
 
+## The judge and the bots in re-raised pots
+
+- 25 Dec. "The judge" is the friend nets on Marwin's real spots, "the bots" the simulator's friends (docs/notes/friend-policy.md, Logged-hand prices). They disagreed about the thin re-raises (docs/notes/preflop.md) by about 2bb a changed hand at tables of two. Private: sims/2026-12-25-reraisesim/GAP.md,
+  scripts/2026-12-25-gap/.
+  - The call is worth the same to both (3.3 and 3.0bb against Mark), the re-raise 3.7bb to the bots and 2.5bb to the judge.
+  - **The friends' answers side with the judge.** Every answer in the pots he re-raised, with the friend's hand summed over: the nets, which never saw the evening, fit 262 of them better by 27 ± 11 nats, and the 158 since #2500 by 12 ± 6. Folds to his bets there: real 0.37 ± 0.07 (54), judge 0.38, **bots 0.45**.
+    Bets, raises and the hands at the end fit both. With the bots' folds put into the judge the re-raise gains 0.8 ± 0.3bb and the call nothing, which is most of the gap.
+  - His results can't tell: 27 re-raises brought +5.9 ± 4.0bb, the judge says +6.8.
+  - Over all pots with one friend left since #2500 both are right: folds to his bets real 0.326 (1,020), judge 0.338, bots 0.335; bets 0.470 (1,299), 0.473, 0.479. So ask both about the friends' real answers **in the pots a change plays in** before its simulator test, with the very bot settings of the test.
+  - More folds after the flop help him in pots he re-raised and cost him in pots he opened, where he bets for value: 6 points more folds are -0.5 ± 0.2bb for a hand opened to 4bb.
+  - Both say too much for what his hands are worth after a raise: his 57 real calls of one friend's raise since #2500 brought -1.8 ± 1.1bb where the judge says +2.3, his 294 button opens about 1.5bb less than it says, at 4bb as at 6bb. He played them with versions before the friend policy; how much that explains isn't measured.
+  - In limped pots the friends end with better hands than both say: his real chance at the end is 0.063 ± 0.025 under the judge's (125 hands since #2500).
+
 ## Which seat to take
 
 - 24 Dec: the friends pick their own seats (one of them takes the same one nearly every time, others move when they come back), so Marwin
