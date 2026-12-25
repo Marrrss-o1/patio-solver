@@ -279,6 +279,14 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       become calls -15.9 ± 5.4bb each), so only the step with nothing to call was priced (rule set before, read once): the 29 picks it changes gain +0.74 ± 0.31bb each (plain +0.55 ± 0.27; the 11
       since #2500 +0.58 ± 0.31), but its 4 new bets lose (-0.84 ± 0.79bb each) and the rule asked for neither kind below -1 SE. The other 25, bets that become checks, are worth +0.99 ±
       0.31bb each. That one way alone is the first question for new hands with several friends left.
+  - Against the friends' real cards (25 Dec; private: scripts/2026-12-25-lean/, kit/newhands/ends.js). Since late November the cards are known after nearly every hand, so what the live model leaves a friend with can be held
+    against what he had. It is right wherever there is enough to see: his real chance to win less the model's
+    - at 389 folds with one friend left: nothing off on any street, where the older solver is too low on rivers facing a bet (by 0.105 ± 0.041) and too high at flop calls (by 0.053 ± 0.023). The friend model alone
+      between call and fold would change 44 of his decisions in about 4,000 hands: too few to judge, so the mix stays;
+    - at the end of 1,142 hands, by the friend's last act after the flop: a call +0.003 ± 0.018 (375), a bet or raise +0.007 ± 0.012 (722); by the pot: Marwin raised first -0.018 ± 0.014 (566), a friend did and he
+      called -0.024 ± 0.031 (138), re-raised +0.015 ± 0.028 (121), limped -0.024 ± 0.019 (317).
+    - Only the newest calls stand out: from hand 3,500 on -0.094 ± 0.030 (110, 80 of them Tada's), before it +0.044 ± 0.021. A cut in time found by looking, so a lean by the last act waits for 60 new ones (kit/newhands Q14).
+    - A search for what says where the model is off (street, seat, size, what the friend did on the street before, pot, table) found nothing that holds on later hands. Closed.
   - Watch: the bots jam flops wider than the friends (18 flop all-ins that became folds lost there; the friends' shown
     flop all-ins sit at 0.56 ± 0.04 of the read's range, on target); strong heads-up turn checks still read 2.4 ± 0.5bb
     high (3.3 with v1.8.81 playing the later streets), mostly Tada's bets after Marwin's check
