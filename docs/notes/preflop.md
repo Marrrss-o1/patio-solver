@@ -526,6 +526,23 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   (`xp:shallowbluff`, plus 15% of the top half) heads-up 50bb -5.0 ± 5.8; plain regulars 4-handed 50bb -1.6 ± 2.0 (20 of
   4,000 hands differ), 4-handed 150bb 0 (every hand the same). Pooled about -0.5 ± 1.6: no real loss. Merged on the logs
   (merge bar). Files: /mnt/project-files/patio-solver/sims/2026-11-06-shove20/ (RESULTS.md).
+  By depth (25 Dec, `DEEP_SHOVE.byDepth`, **off, its simulator test is next**; `input.deepShove: { byDepth: true }`, an object replaces `DEEP_SHOVE_DEPTH`'s numbers; private: scripts/2026-12-25-deepshove/,
+  sims/2026-12-25-deepjam/). The trust counts every shown all-in from 20bb on alike, so the friends' wide short ones have taken it to 0: their 100bb+ all-ins now read as wide as
+  25bb ones (against Mark's 150bb all-in the advice would call with about 60% of Marwin's hands there; 15 to 20% is right against what he has shown), and a tight player's short ones
+  as tight as his deep ones.
+  - All 68 all-in re-raises in 4,425 hands, 51 shown. Under 45bb 29 shown, 3 of them 88+, AJ+ or KQs: the usual read is right there. 45-60bb: 6, half and half. From 60bb on 14 of 16 (Mark 8 of 8, the others 6 of 8),
+    and of those shown because somebody called, a fair sample, 9 of 9.
+  - The new read: the share of the tight kind (the top 8%) is m x sigmoid(6 ln(depth / 55bb) + 1.5 u), about 0.02 at 25bb, 0.18 at 40, 0.52 at 60, 0.83 at 100. u (at what depth he turns tight) and m (how
+    many of his deepest ones are) are the player's own, learned from his shown all-ins, each at its own depth. Two weak ones at 135bb take his 150bb share from 0.87 to 0.75, six at 25bb leave it alone.
+  - Every shown hand scored with the read from before it: +8.7 ± 3.2 nats over today's rule on the 21 since #2500 (45bb+ +5.6 ± 2.4, shorter +3.1 ± 1.9), +0.3 ± 4.1 on the 30 before; +17.1 ± 5.8 over the usual
+    read in all. The numbers hardly matter (k 3 to 20, 45 to 70bb: within 2 nats), and leaving a player out of the fit costs 1.
+  - Worth, on re-dealt hands (other cards for Marwin in the real spots before #2500, one friend left, exact). Facing one 60bb or deeper (11 spots) the usual wide read, where most friends' trust stands by now
+    (0.000 to 0.005), calls 60% and the new one 17%: +10.4 ± 3.3bb a hand dealt there, +15.9 ± 4.1 with the judge's own range moved to the shown cards. Against the trust as it stood at each of those hands (32% called)
+    +3.7 ± 2.6 and +5.4 ± 3.2. At 45-60bb (3 spots) +0.7 ± 0.1 and +0.2 ± 0.1 against the wide read, -1.1 ± 0.6 and +0.1 ± 0.5 against the trust as it stood; shorter nothing. With several friends left hardly any
+    pick changes (the friend policy has 0.7 of the say there). He faced 20 in 4,425 hands, but only one since #2500.
+  - The simulator can't judge it with its friends as they are: at the same 4,188 decisions with 60 to 200bb behind the v19r regulars go all-in over a raise 61 times where the friends did 21 times, and lighter (0.26 and 0.65
+    of it 88+, AJ+ or KQs at 60-100bb and from 100bb). `jamBy` (bots.js) fits their all-ins to the logs: with it they go all-in 40 times where the friends did 25 (60bb and deeper, over any number of raises), 0.43 and
+    0.73 of it that strong, so still a little too often and too light.
 
 ## Preflop flop edge
 

@@ -353,6 +353,13 @@ const HOME_DEFAULT = {
   heroRiverAbs: 0, heroRiverW: 0.02, heroRiverHU: 0,   // v9: answers to hero's river bets by absolute strength (0: off)
   heroRiverFloor: 0,   // v13: 1 = heroRiverAbs is a floor only (made hands call; the rest answer as read)
   jam: 0, jamK: 1.52, jamTop: 0.7, jamMax: 0.3,        // v10: wide all-in re-raises over one raise, by stack depth (0: off)
+  // jamBy { at, wide: [a, b], tight: [c, d], top } (25 Dec; null: off, bit-identical): both kinds of all-ins over a raise by curves in the
+  // effective stack s in bb, in place of jam / jamK / jamMax and rrShove / rrShoveDepth. Facing one raise the wide kind (up to
+  // jamTop x VPIP) in sig(a + b ln(s / at)) of the spots; of their re-raises the top `top` of hands goes all-in in sig(c + d ln(s / at)).
+  // The v19r regulars shove over a raise 61 times where the friends did 21 at the same 4,188 decisions with 60 to 200bb behind, and
+  // lighter (88+, AJ+ and KQs are 0.26 of it at 60-100bb and 0.65 from 100bb; 14 of the 16 hands the friends showed). Fitted on 5,796
+  // decisions: { at: 50, wide: [-4.05, -2.27], tight: [-1.51, -0.35], top: 0.07 } (0.43 and 0.73).
+  jamBy: null,
   heroHuCut: 0,                                       // v11: heads-up flop and turn answers to hero's bets fold more (0: off)
   leadHu: null,                                       // v12: [flop, turn] scale on heads-up leads into the aggressor (null: off)
   // v14 (table check, 11 Nov; null / 1: off). cutShift: answers to a first bet after the flop move the continue cut by
@@ -705,7 +712,9 @@ function homeBot(params) {
         // range and jamTop x VPIP; the usual re-raises shrink by J, so they re-raise about as often in all (logs: 8 of 649
         // first raises faced were jammed, mostly from short stacks, shown hands at class rank 0.24-0.64, while the other
         // re-raises show at a median 0.06; J = jam x (40bb / their chips)^jamK, at most jamMax, fitted by allin-test.js).
-        const J = P.jam > 0 && v.raises === 1 && allinTo > v.cur ? Math.min(P.jamMax, P.jam * Math.pow(40 / Math.max(5, (v.stack + v.put) / bb), P.jamK)) * lrr : 0;
+        const JB = P.jamBy, jx = JB ? Math.log(Math.max(3, (Math.min(v.stack, v.maxOppStack) + v.myBet) / bb) / JB.at) : 0;
+        const J = JB ? (v.raises === 1 && allinTo > v.cur ? sig(JB.wide[0] + JB.wide[1] * jx) * lrr : 0)
+          : P.jam > 0 && v.raises === 1 && allinTo > v.cur ? Math.min(P.jamMax, P.jam * Math.pow(40 / Math.max(5, (v.stack + v.put) / bb), P.jamK)) * lrr : 0;
         const tbN = J > 0 ? Math.max(0.003, tb - J) : tb;
         let pCont = sig((cont - pct) / w);
         // rrStick (off by default): re-raisers keep calling bigger raises (the cliff above would have them folding about
@@ -723,7 +732,7 @@ function homeBot(params) {
           if (shove) out.push({ t: 'raise', to: allinTo, p: pRR });
           else {
             const D = P.rrShoveDepth;
-            const sh = D ? sig(D[0] + D[1] * Math.log(Math.max(3, (Math.min(v.stack, v.maxOppStack) + v.myBet) / bb) / D[2])) : P.rrShove || 0;
+            const sh = JB ? sig(JB.tight[0] + JB.tight[1] * jx) * (JB.top > 0 ? sig((JB.top - pct) / 0.02) : 1) : D ? sig(D[0] + D[1] * Math.log(Math.max(3, (Math.min(v.stack, v.maxOppStack) + v.myBet) / bb) / D[2])) : P.rrShove || 0;
             if (sh > 0) out.push({ t: 'raise', to: allinTo, p: pRR * sh });
             out.push({ t: 'raise', to: minTo, p: pRR * (1 - sh) * P.rrMin }); out.push({ t: 'raise', to: big, p: pRR * (1 - sh) * (1 - P.rrMin) });
           }

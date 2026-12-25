@@ -179,7 +179,7 @@ node test/sim/run.js ... # THE simulator: duplicate deals, luck-corrected, paire
     --fork-skip tada | mark | post | pre | vote | step, --fork-share   # ask B only where the switch can act: the same result for less work
     --fork-price         # with --fork: both picks of a changed hand priced against every hand the bots could hold, in place of rollouts: a third
                          # of the noise. With --fork-spot flop also --fork-flops '[[0,1],[4,3],[9,6]]': more flops for big pots
-    --fork-spot option | first | limp2 | flop   # play only the hands that reach one rare spot before the flop; flop: a change on flops only
+    --fork-spot option | first | limp2 | jam | flop   # play only the hands that reach one rare spot before the flop (jam: hero faces an all-in re-raise); flop: a change on flops only
     --session N          # sessions of N hands; profiles-v19r-drift.json lets the regulars drift by session
     --oracle             # the option map: what each option was worth against the bots, by spot. For leads, not a test
     --bot-params JSON    # one habit for all bots. Since v1.9.3, where the advice limps, in every run with three or more players:
@@ -233,7 +233,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Recent preflop**: `PF_RECENT`, **off**: by session it predicts far better, but changes near ties only (+1.2 ± 2.0).
 - **Huge raises read tight**: `BIG_RAISE_RANGE` (30bb+ with chips behind) and `PF_COMMIT_RAMP`, on.
 - **All-in re-raises read wide**: `SHOVE_RANGE`, on.
-- **Deep all-in re-raises**: `DEEP_SHOVE`, on: tight per player, from the player's own shown jams.
+- **Deep all-in re-raises**: `DEEP_SHOVE`, on: tight per player, from the player's own shown jams. By depth (`byDepth`: wide to 45bb, tight from 60bb, each player's own) **off**, its simulator test is next: +8.7 ± 3.2 nats on later shown hands.
 - **Preflop flop edge**: `PF_FLOP_EDGE` 0.06 with one friend left, 0.10 with several; 0.14 for several, 0.10 heads-up and raise-or-fold earned nothing or lost.
 
 **`docs/notes/solvers.md`**, the Monte Carlo, the river, turn and flop solvers, side pots, all-ins

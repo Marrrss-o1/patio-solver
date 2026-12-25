@@ -3303,6 +3303,39 @@ test('deepShove from 20bb (v1.8.30): a player whose own shows lift the trust rea
   assert.strictEqual(eq(spot(30, wide)), eq(spot(30, [])));
 });
 
+test('deepShove.byDepth: the tight kind grows with the depth of the all-in, and each show counts at its own depth', () => {
+  const loose = { pfFold: 40, pfCall: 40, pfRaise: 40, hands: 120 };
+  const spot = (to, jamShows, extra, cover) => E.analyzeSync(Object.assign({
+    hero: C('Ah 8d'), board: [], pot: 2 * to + 6, toCall: 2 * to - 5, stack: 2 * to - 5, bigBlind: 2, inPosition: true, tableStyle: 'typical',
+    heroActions: { pre: 'raise' }, heroSizes: { pre: 1.5, preTo: 2.5, preBehind: to - 2.5 }, heroPosition: 'late', heroPfAggressor: false, heroCommitted: 5, heroBet: 5,
+    opponents: [{ name: 'V', tally: Object.assign({}, loose, { jamShows }), actions: { pre: '3bet' }, sizes: Object.assign({ pre: 25, preTo: to, preBehind: 0 }, cover != null ? { preCover: cover } : {}), pfAggressor: true, position: 'blinds', committed: 2 * to, stack: 0, bet: 2 * to, heroIP: false }],
+    iterations: 3000, mix: false, seed: 1, deepShove: { byDepth: true },
+  }, extra));
+  const eq = (r) => r.equity.share, usual = { deepShove: false }, today = { deepShove: undefined };
+  // null (the default) is the rule by trust, and what the read shows stays as it was.
+  near(eq(spot(150, [], today)), eq(spot(150, [], { deepShove: { byDepth: null } })));
+  // The group's curve: nothing at 20bb, a sixth at 40bb, half at 60bb, most of it from 100bb on; the depth is capped by the biggest stack still in.
+  const D = E.DEEP_SHOVE_DEPTH, share = (d) => E.deepShoveShare(d, D);
+  assert.ok(share(20) < 0.03 && share(40) > 0.1 && share(40) < 0.25 && share(60) > 0.4 && share(60) < 0.62 && share(100) > 0.75 && share(150) > 0.82 && share(1000) <= D.top, [20, 40, 60, 100, 150, 1000].map(share).join(' '));
+  for (const [a, b] of [[20, 40], [40, 60], [60, 100], [100, 150]]) assert.ok(share(b) > share(a) + 0.02, `${a} ${b}`);
+  assert.ok(eq(spot(150, [])) < eq(spot(150, [], usual)) - 0.08, `150bb ${eq(spot(150, [], usual))} -> ${eq(spot(150, []))}`);
+  assert.ok(Math.abs(eq(spot(20, [])) - eq(spot(20, [], usual))) < 0.012, `20bb ${eq(spot(20, [], usual))} -> ${eq(spot(20, []))}`);
+  assert.ok(Math.abs(eq(spot(150, [], null, 20)) - eq(spot(150, [], usual, 20))) < 0.012, 'a 150bb shove that only a 20bb stack can call is a 20bb shove');
+  // Six shown short shoves of weak hands: by trust they took the deep read away (0.3 -> about 0); at their own depth they say nothing about 150bb.
+  const weak = (to) => ['2c Qd', 'Th 6d', '9s 4s', 'Kc 5d', 'Jh 3c', '8d 7c'].map((h) => ({ cards: h.split(' '), pre: '3bet', to, cover: 220 }));
+  const strong = (to) => ['As Ks', 'Jh Js', 'Qc Qd', 'Ad Kc'].map((h) => ({ cards: h.split(' '), pre: '3bet', to, cover: 220 }));
+  const own = (shows) => { const st = spot(150, shows).opponents[0].stats; return (d) => E.deepShoveShare(d, st.deepShove.byDepth, st.deepShove.own); };
+  assert.ok(spot(150, weak(25), today).opponents[0].stats.deepShove.trust < 0.02);
+  const none = own([]), short = own(weak(25)), deep = own(weak(150)), tight = own(strong(45));
+  near(none(150), share(150));
+  assert.ok(short(150) > none(150) - 0.03 && short(30) < none(30), `short weak shows: ${none(150)} -> ${short(150)}`);
+  assert.ok(deep(150) < 0.55 && deep(80) < 0.45 && own(weak(150).slice(0, 2))(150) < none(150) - 0.08, `deep weak shows: ${none(150)} -> ${deep(150)}`);
+  assert.ok(tight(45) > none(45) + 0.2 && tight(150) >= none(150), `strong shows at 45bb: ${none(45)} -> ${tight(45)}`);
+  assert.ok(eq(spot(150, weak(25))) < eq(spot(150, weak(25), today)) - 0.06 && eq(spot(150, weak(150))) > eq(spot(150, weak(25))) + 0.03);
+  // An object replaces the numbers.
+  assert.ok(E.deepShoveShare(150, Object.assign({}, D, { top: 0.3 })) < 0.35 && eq(spot(150, [], { deepShove: { byDepth: { top: 0.3 } } })) > eq(spot(150, [])) + 0.02);
+});
+
 test('allinTie (on, 1bb): an all-in pick gives way to the best option that is not all-in within the margin (false: off)', () => {
   const spot = (extra, stack = 75, hero = 'Ac Kd') => E.analyzeSync(Object.assign({
     hero: C(hero), board: [], pot: 86, toCall: 75, stack, bigBlind: 2, inPosition: true, tableStyle: 'typical',

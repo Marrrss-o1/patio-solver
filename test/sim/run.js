@@ -59,11 +59,13 @@
 //                      policy's settings alone, A's analysis for its own pick. The same results in less time
 //   --fork-spot NAME   --fork, for a B that can differ only at hero's first decision of the hand, in one kind of spot (SPOTS
 //                      below: option, the big blind over two or more limps; first, first in with two or more to act; limp2, the
-//                      big blind over the limp at a two-player table).
+//                      big blind over the limp at a two-player table; jam, below).
 //                      Each hand is dealt up to that decision, and only one that reaches such a spot is played: both arms
 //                      are asked there, and when they agree the hand stops. Every spot starts from the block's reads after
 //                      the warm-up. All other hands count as no difference, which they are, so B - A is still per hand
 //                      dealt; the arms' own results mean nothing. 5 to 10 times the changed hands for the same compute
+//                      jam: for a B that reads friends' all-in re-raises (20bb or more at risk) otherwise. Every hand is played by A up
+//                      to the flop, B is asked wherever hero faces one, and without a change the hand stops there
 //                      flop: for a B that can differ only on the flop. Every hand is played by A up to there, B is asked on the
 //                      flop alone (with --fork-skip vote or step only where that part has a say), and without a change the hand stops
 //                      at hero's first decision on the turn
@@ -524,12 +526,19 @@ const PRICE = { members: 300, turns: 8, rivers: 2, cards: 48, ctl: false, reply:
   byPot: [[0, { turns: 3 }], [6, { turns: 4 }], [15, { turns: 5 }], [30, { turns: 7 }]] };
 // --fork-spot. here: what hero sees at his first decision of a hand that is played. street: the one street B is asked on; a hand
 // without a change stops at hero's first decision after it. Without a street B is asked at that first decision only, and the
-// hand stops there once both agree.
+// hand stops there once both agree. ask: B is asked at every decision before the flop where this holds (v, A's agent), and a hand
+// without a change stops at hero's first decision after the flop.
+// Hero faces an all-in re-raise that puts 20bb or more at risk (engine.js DEEP_SHOVE; the depth is the raise-to capped by the biggest stack still in).
+const facesJam = (v, A) => v.toCall > 0 && ((A.lastInput || {}).opponents || []).some((o) => {
+  const s = o.sizes || {};
+  return /^\dbet$/.test((o.actions || {}).pre || '') && s.preTo > 0 && s.preBehind != null && s.preBehind <= 0.1 * s.preTo && Math.min(s.preTo, s.preCover != null ? s.preCover : s.preTo) >= 20;
+});
 const SPOTS = {
   option: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp >= 2 },
   first: { here: (v) => v.street === 0 && v.raises === 0 && v.toCall > 0 && v.limpers === 0 && v.nOpp >= 2 },
   limp2: { here: (v) => v.n === 2 && v.street === 0 && v.raises === 0 && v.toCall === 0 && v.nOpp === 1 },
   flop: { here: () => true, street: 3 },
+  jam: { here: (v) => v.street === 0, ask: facesJam },
 };
 const STOP = new Error('the hand is over for --fork-spot');
 // Hero's view at his first decision of a hand, or null when he never has one. Nobody watches the hand.
@@ -613,12 +622,13 @@ function playBlockFork(cfg, block) {
       let k = 0, fork = null, chk = null, seen = null;
       const seatA = { act(v) {
         if (more && v.street === 0) return more.known[k++];
-        if (here && here.street && !fork && v.street > here.street) throw STOP;
-        const a = A.act(v);
+        if (here && !fork && (here.street ? v.street > here.street : here.ask && v.street > 0)) throw STOP;
+        const a = A.act(v), jam = here && here.ask && here.ask(v, A);
+        if (jam) fk.asked = (fk.asked || 0) + 1;
         if (v.street === 0) pre.push(a);
         if (!fork) {
           let b = a;
-          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'pre' ? v.street > 0 : key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
+          if ((cfg.forkPost && v.street > 0) || (here && here.street && v.street !== here.street) || (here && here.ask && !jam) || (cfg.forkSkip && A.last && !cfg.forkSkip.some((key) => (key === 'pre' ? v.street > 0 : key === 'vote' || key === 'step' ? A.last.policy && A.last.policy[key] : A.last[key] && A.last[key].used)))) { cB.diag.push(cA.diag[cA.diag.length - 1]); fk.skipped = (fk.skipped || 0) + 1; } else b = B.act(v);
           const st = { cur: v.cur, myBet: v.myBet, stack: v.stack, lastRaise: v.lastRaise, others: v.maxOppStack + v.myBet };
           const na = normalizeWith(st, a), nb = normalizeWith(st, b);
           if (na.t !== nb.t || na.add !== nb.add) {
@@ -627,7 +637,7 @@ function playBlockFork(cfg, block) {
             // --fork-rollouts: A's side of the fork is played again too (unless A folds: nothing left to play).
             if (rolls > 1 && na.t !== 'fold') { fork.actA = a; fork.snapA = A.snapshot(); }
           } else {
-            if (here && !here.street) throw STOP;
+            if (here && !here.street && !here.ask) throw STOP;
             if (cfg.forkCheck && !chk) chk = { k, snap: B.snapshot(), from: cB.sig.length - 1, spot: spot(v) };
             prefix.push(a);
           }

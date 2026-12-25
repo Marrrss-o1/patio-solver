@@ -93,6 +93,9 @@ node test/sim/run.js ... --fork   # same-reads A/B (11 Dec; test/sim/README.md, 
                          # first for a change that acts in one rare spot before the flop (only hands that reach it are played).
                          # Since 24 Dec --fork-spot flop for a change that acts on the flop only (a hand that reaches the turn
                          # unchanged stops there), and --fork-skip vote with it for FRIEND_POLICY.vote.
+                         # Since 25 Dec --fork-spot jam for a change in how friends' all-in re-raises are read (20bb or more at risk): B is
+                         # asked only where hero faces one, and a hand without a change stops at the flop. It needs bots whose
+                         # all-ins look like the friends' (`jamBy`, bots.js; test/sim/README.md).
 node test/sim/run.js ... --oracle   # the option map (11 Dec; test/sim/README.md, "The option map"): one solver plays; at a
                          # sample of its decisions (by street, `--oracle pre=..,raised=..,flop=..,turn=..,river=..`) each of
                          # its top options is played out from a copy of the agent there over the same K futures
