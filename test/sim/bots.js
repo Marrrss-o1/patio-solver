@@ -422,6 +422,10 @@ const HOME_DEFAULT = {
   // hero's). Friends who bet and got raised by another friend folded 0.27 (n 142) where the bots folded about 0.5.
   // Null keeps the old rules (bit-identical).
   pfOthers: null, othersRaiseCut: null,
+  // 25 Dec: openFold { to, d }: a table of two, hero opened first in to under `to` big blinds and this bot just called: its folds to
+  // hero's bets after the flop move by d (log-odds), taken from the calls; raises, its own bets and every other pot stay as they are.
+  // His own bot (Tada, two-player hands) asked about the 44 real bets in such pots folds 0.39 where he folded 0.43. Null: off.
+  openFold: null,
   // Mark bot 2 (9 Dec, Mark mode part 3; off by default). bigWeak { put, cut, mult: [flop, turn, river] }: a first bet on
   // that street that brings the bot's chips in the hand to put big blinds or more is made mult times as often with a hand
   // that beats under cut of all hands (the rest of those bets become checks). Mark's river first bets with 15bb+ in were
@@ -588,6 +592,12 @@ function homeBot(params) {
   const P = Object.assign({}, HOME_DEFAULT, params || {});
   const pfMap = P.pfRank ? pfRankMap(P.pfRank) : null;
   const posMul = { early: 0.85, late: 1.15, blinds: 1.0 };
+  // openFold: whether this hand is such a pot, from the bot's own first decision (set by policy, read by act).
+  let smallOpen = false;
+  const isSmallOpen = (v) => {
+    const e = v.street > 0 && v.n === 2 && (v.hist || [])[0], u = e && e.v;
+    return !!(u && u.street === 0 && u.raises === 1 && !u.limpers && u.pfAgg === v.heroSeat && e.did.t === 'call' && u.cur < P.openFold.to * u.bb - 1e-9);
+  };
   // Nobody raised yet: how likely the bot plays a hand, and raises it. sbRow: P.sbPlay's shares in the small blind; olx: P.overLimp's.
   function unraised(pct, pm, sbRow, olx) {
     const w = 0.04;
@@ -929,6 +939,10 @@ function homeBot(params) {
       if (mn > 0) out.push({ t: 'raise', to: minTo >= 0.6 * allinTo ? allinTo : minTo, p: pRaise * mn });
       if (sh > 0) out.push({ t: 'raise', to: allinTo, p: pRaise * sh });
       out.unshift({ t: 'raise', to: to >= 0.6 * allinTo ? allinTo : to, p: pRaise * (1 - mn - sh) });
+      if (smallOpen && byHero) {
+        const c = out.find((x) => x.t === 'call'), fo = out.find((x) => x.t === 'fold'), q = clamp(fo.p, 1e-4, 1 - 1e-4);
+        const nf = clamp(sig(Math.log(q / (1 - q)) + P.openFold.d), 0, fo.p + Math.max(0, c.p)); c.p -= nf - fo.p; fo.p = nf;
+      }
       return out;
   }
   // v8: the range before decision v (combo weights, max 1), from the bot's earlier decisions this hand. Each step's
@@ -992,6 +1006,7 @@ function homeBot(params) {
     rangeAware: relOn,
     rangeBefore,
     policy(v) {
+      smallOpen = !!P.openFold && isSmallOpen(v);
       if (v.street === 0) return act(v, { pct: pfMap ? pfMap.byClass.get(className(v.hand)) : pfPct(v.hand) });
       if (!relOn) return act(v, post(v.hand, v.board));
       const { tbl, q } = postCtx(v, rangeBefore(v));
