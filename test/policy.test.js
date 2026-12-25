@@ -624,21 +624,25 @@ function session(seeds, opt) {
 }
 const LISTS = Object.values(T.FP_LISTS);
 
+// What the hand log keeps of a result, straight and through each panel's slim (extension/slim.js, src/userscript-core.js): all three the same.
+function logged(x, res) {
+  const fs = require('fs'), path = require('path'), vm = require('vm'), S = logged.slims || (logged.slims = (() => {
+    const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8'), i0 = us.indexOf('function slim(r) {');
+    return { extension: vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {}), userscript: vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite }) };
+  })());
+  const log = (r) => { const t = new T({ players: {} }); t.hand = { board: x.board, finished: false }; t.noteAdvice('Bet', 1, r, (sc) => sc.kind); return JSON.parse(JSON.stringify(t.hand.advice[0])); }, a = log(res);
+  for (const k in S) assert.deepStrictEqual(log(S[k](res)), a, k);
+  return a;
+}
 test('hand log: both models\' EVs of every option are kept, through both panels\' slim', () => {
-  const fs = require('fs'), path = require('path'), vm = require('vm');
-  const extSlim = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../extension/slim.js'), 'utf8') + '\nslim', {});
-  const us = fs.readFileSync(path.join(__dirname, '../src/userscript-core.js'), 'utf8'), i0 = us.indexOf('function slim(r) {');
-  const usSlim = vm.runInNewContext(us.slice(i0, us.indexOf('\n}\n', i0) + 2) + '\nslim', { isFinite });
-  const log = (x, res) => { const t = new T({ players: {} }); t.hand = { board: x.board, finished: false }; t.noteAdvice('Bet', 1, res, (sc) => sc.kind); return JSON.parse(JSON.stringify(t.hand.advice[0])); };
   for (const x of [at(5, 1)[1], at(4, 2)[0], at(3, 2)[0], at(3, 5)[0]]) {
-    const r = E.analyzeSync(Object.assign({}, x, small, { policy: true })), a = log(x, r);
+    const r = E.analyzeSync(Object.assign({}, x, small, { policy: true })), a = logged(x, r);
     if (x.opponents.length > 4) assert.deepStrictEqual(a.policy, { off: 'players' });
     else {
       assert.strictEqual(a.policy.w, x.opponents.length > 1 ? 0.85 : 0.7); assert.strictEqual(a.solve, 'policy');
       assert.ok(a.policy.acts.length >= 2 && a.policy.acts.every((q) => q.length === 5 && typeof q[2] === 'number' && typeof q[3] === 'number'), JSON.stringify(a.policy));
       assert.ok(a.policy.was.length === 4 && a.policy.acts.some((q) => q[0] === a.policy.was[0] && q[1] === a.policy.was[1] && q[3] === a.policy.was[3]), JSON.stringify(a.policy));
     }
-    assert.deepStrictEqual(log(x, extSlim(r)), a, 'extension'); assert.deepStrictEqual(log(x, usSlim(r)), a, 'userscript');
   }
 });
 
@@ -747,6 +751,7 @@ test('small-edge re-raises (pfReraiseEdge, off): over one friend\'s raise a re-r
     cut++;
     assert.strictEqual(on.best.kind, 'call');
     assert.ok(on.reraiseCut && on.reraiseCut.kind === 'raise' && on.reraiseCut.amount === b.amount && Math.abs(on.reraiseCut.by - (b.ev - call.ev)) < 1e-9);
+    if (cut < 4) { const g = logged(x, on).reraiseCut; assert.ok(g[0] === 'raise' && Math.abs(g[1] - b.amount) < 0.01 && Math.abs(g[2] - on.reraiseCut.by) < 0.01 && !logged(x, off).reraiseCut, 'the hand log'); }
     assert.strictEqual(JSON.stringify(on.ranked), JSON.stringify(off.ranked), 'no number moves');
   }
   if (process.env.SHOW) console.log(here.length, not.length, cut, kept, jams);
@@ -785,6 +790,7 @@ test('smaller opens against a tagged friend at a table of two (pfOpenCap, off): 
     cut++;
     assert.ok(on.best.kind === 'raise' && on.best.amount === less.amount && on.best.amount < b.amount);
     assert.ok(on.openCut && on.openCut.amount === b.amount && Math.abs(on.openCut.by - (b.ev - less.ev)) < 1e-9);
+    if (cut < 4) { const g = logged(x, on).openCut; assert.ok(g[0] === 'raise' && Math.abs(g[1] - b.amount) < 0.01 && Math.abs(g[2] - on.openCut.by) < 0.01 && !logged(x, off).openCut, 'the hand log'); }
     assert.strictEqual(JSON.stringify(on.ranked), JSON.stringify(off.ranked), 'no number moves');
   }
   if (process.env.SHOW) console.log(here.length, not.length, cut, strong, low, mixed);
