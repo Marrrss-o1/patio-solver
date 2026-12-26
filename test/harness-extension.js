@@ -281,6 +281,9 @@ const fs = require('fs');
     console.log('--- friend model ---\n' + now.map((a) => `${a.street} ${a.text} ${a.ev} ${a.solve} ${JSON.stringify(a.policy)}`).join('\n'));
     check(on.length > 0, 'the friend model decided a street after the flop', JSON.stringify(now));
     check(on.every((a) => a.policy.acts.length > 1 && a.policy.acts.every((q) => q.length === 5) && a.policy.acts.some((q) => q[0] === a.kind && near(q[1], a.amount) && near(q[0] === 'fold' ? 0 : a.policy.w * q[2] + (1 - a.policy.w) * q[3], a.ev))), 'the logged EV is the two models\' EVs mixed', JSON.stringify(on));
+    const ver = require('../package.json').version, one = "return [...r.querySelectorAll('.kv span:nth-child(odd)')].filter((e) => e.getClientRects().length !== 1 || e.offsetHeight > 1.6 * parseFloat(getComputedStyle(e).fontSize)).map((e) => e.textContent)";
+    check(first[first.length - 1].by === 'computer ' + ver && now.every((a) => a.ms > 0 && a.wait > 0), 'the hand log names the panel, its version and the solver\'s own time', JSON.stringify([first[first.length - 1].by, now.map((a) => [a.ms, a.wait])]));
+    check((await sr(one)).length === 0, 'the labels of a decision stay on one line', JSON.stringify(await sr(one)));
     check(await sr("return r.querySelector('select[data-a=\"picks\"]').value") === 'new', 'the panel starts on the friend model');
     await sr("const s = r.querySelector('select[data-a=\"picks\"]'); s.value = 'old'; s.dispatchEvent(new Event('change', { bubbles: true }))");
     for (const m of msgs) {

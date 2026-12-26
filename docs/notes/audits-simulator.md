@@ -220,6 +220,10 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   river 96% vs 67%, n 26), friends 49% (50%; river 55% vs 61%, n 11); small bets the other way (bots 28% vs 42%). The
   simulator flatters big bets, river bluffs and anything that wins by bots folding to raises.
 
+- 26 Dec, first bets with one friend left: to 0.85 to 1.2 pots the regulars of v19r fold 0.584 on flops, 0.586 on turns and 0.495 on rivers, where the friend policy, which has the friends' folds right at every size, says 0.469, 0.504 and 0.612 for the same
+  spots. To smaller bets on flops and turns they are within 0.03. So a change that bets the pot more often looks better there on flops and turns than it is, and worse on rivers (v16r: the same on flops and turns; its rivers fold 0.284 to 0.42 to 0.85
+  pots, 0.494 said).
+
 ## The judge and the bots in re-raised pots
 
 - 25 Dec. "The judge" is the friend nets on Marwin's real spots, "the bots" the simulator's friends (docs/notes/friend-policy.md, Logged-hand prices). They disagreed about the thin re-raises (docs/notes/preflop.md) by about 2bb a changed hand at tables of two. Private: sims/2026-12-25-reraisesim/GAP.md,
@@ -243,6 +247,14 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
 
 - 26 Dec: 2,368 rivers since #2500 (his cards and three other hands in each spot) asked of v1.9.7 for plain mistakes, whatever the friends hold: checking behind with a hand nothing beats, only calling or folding one: none. One check behind with a hand 0.6% of hands beat, 0.6bb behind the bet in a pot of 56. Where the friend model's chance is 2 points or more over the
   odds and the advice still folds, the older solver's 30% puts the call a little under the fold.
+
+## Counted a second way
+
+- 26 Dec, a hunt for bugs in spots too rare for the logs or the simulator to show (private: scripts/2026-12-26-checks/). **None found.**
+  - All-ins with side pots, two to four friends with stacks of all sizes, each option's value counted again card by card from the same ranges: the friend policy on 404 made-up spots is within 0.2% of the pot in the middle and 4% at worst (with four friends: it takes their cards as independent of each other), the older solver on 97 spots
+    within 0.15% and 2.1%.
+  - The same spot in other chips (everything times ten): the same picks and values, but for spots where the menu rounds a size to whole chips at a big blind of 3.
+  - One small chip more or less in the bet or in a stack: the friend policy never jumps (95% within 0.02bb), the solver before the flop by 0.055bb at most; after the flop the older solver only shows its own sampling (about 0.17bb a flop call at the test's 8,000 iterations).
 
 ## Hands an hour
 

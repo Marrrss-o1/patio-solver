@@ -65,6 +65,7 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   `amt` added, `to`, `pot` before it, `facing`, `stack` before it, `potPct` for bets/raises, blinds as `sb`/`bb`),
   each player's starting `stack`, `advice` (pot, price, equity, hand, top 5 options with EVs, reads, hero's actual
   action in `did` and `followed`), and `net`/`heroNet`/`heroNetBB`, filled in from the next hand's starting stacks.
+  Since v1.9.9 also `by`, the panel and its version ('computer 1.9.9', 'phone 1.9.9'); before, a version shows only in the fields it added (`policy` 1.9.0, `policy.step` 1.9.4, `policy.seat` 1.9.7, `advice.wait` 1.9.8).
 
 ## Raw recorder
 

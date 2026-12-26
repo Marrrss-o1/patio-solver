@@ -319,6 +319,9 @@ const TABLE_TYPE = process.env.TABLE_TYPE == null ? "'private'" : process.env.TA
     check(on.length > 0, 'the friend model decided a street after the flop', JSON.stringify(now));
     check(on.every((a) => a.policy.acts.length > 1 && a.policy.acts.some((q) => q[0] === a.kind && near(q[1], a.amount) && near(q[0] === 'fold' ? 0 : a.policy.w * q[2] + (1 - a.policy.w) * q[3], a.ev))), 'the logged EV is the two models\' EVs mixed', JSON.stringify(on));
     await open();
+    const ver = require('../package.json').version, one = "return [...r.querySelectorAll('.kv span:nth-child(odd)')].filter((e) => e.getClientRects().length !== 1 || e.offsetHeight > 1.6 * parseFloat(getComputedStyle(e).fontSize)).map((e) => e.textContent)";
+    check(first[first.length - 1].by === 'phone ' + ver && now.every((a) => a.ms > 0 && a.wait > 0), 'the hand log names the panel, its version and the solver\'s own time', JSON.stringify([first[first.length - 1].by, now.map((a) => [a.ms, a.wait])]));
+    check((await sr(one)).length === 0, 'the labels of a decision stay on one line', JSON.stringify(await sr(one)));
     check(await chosen() === 'new', 'the panel starts on the friend model');
     check(await sr("const f = r.querySelector('.ft').getBoundingClientRect(); return [...r.querySelectorAll('.ft select, .ft button')].every((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.left >= f.left - 1 && b.right <= f.right + 1; })"), 'the footer fits the screen');
     await page.screenshot({ path: path.join(out, 'mobile_picks.png'), fullPage: false });

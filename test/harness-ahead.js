@@ -56,7 +56,7 @@ const OFF = !!process.env.OFF;
   const show = (g) => g.map((x) => `${x.i} ${x.ms} ms${x.before ? ' (ahead)' : ''}`).join(', ');
   const last = () => sw.evaluate(() => new Promise((res) => chrome.storage.local.get(null, (all) => {
     const h = Object.keys(all).filter((k) => k.startsWith('patioSolverHand:')).map((k) => all[k]).sort((a, b) => a.t - b.t).pop();
-    res(h && (h.advice || []).map((a) => ({ street: a.street, pot: a.pot, toCall: a.toCall, wait: a.wait, ahead: a.ahead, text: a.text })));
+    res(h && (h.advice || []).map((a) => ({ street: a.street, pot: a.pot, toCall: a.toCall, wait: a.wait, ahead: a.ahead, ms: a.ms, text: a.text })));
   })));
   // 1. The first two plays fill the hand log, so the friend's sizes in this hand are known ones.
   let g = await play(300); console.log('first play:', show(g));
@@ -68,7 +68,7 @@ const OFF = !!process.env.OFF;
   else {
     check('slow friend: the flop, turn and river are there at once', g.filter((x) => x.i > 9).every((x) => x.before && x.ms < 400), show(g));
     const log = await last(); console.log('log:', JSON.stringify(log));
-    check('the hand log says so', !!log && log.filter((a) => a.street).every((a) => a.ahead && a.wait < 400));
+    check('the hand log says so, with the time the solver took', !!log && log.filter((a) => a.street).every((a) => a.ahead && a.wait < 400 && a.ms > 0) && log.some((a) => a.street && a.ms > a.wait));
     // 3. The friend acts while his spot is being worked out: the answer comes when it is done, not after a new solve.
     g = await play(600); console.log('quick friend:', show(g));
     check('quick friend: advice for every decision', g.every((x) => x.ms > 0));

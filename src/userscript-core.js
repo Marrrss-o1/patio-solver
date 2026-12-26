@@ -438,7 +438,7 @@ function slim(r) {
     '.hand{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:8px}' +
     '.cd{display:inline-block;background:#f4f4f0;color:#111;border-radius:4px;padding:0 4px;font-weight:700;font-size:13px}.cd.red{color:#c81e1e}' +
     '.muted{color:#95a09a;font-size:12px}.status{color:#aab3ad;font-size:13px;padding-top:8px}' +
-    '.kv{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:13px}.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}' +
+    '.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}.kv span:nth-child(odd){white-space:nowrap}.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}' +
     'table{width:100%;border-collapse:collapse;font-size:13px}td{padding:3px 0;font-variant-numeric:tabular-nums}td:last-child{text-align:right}tr.best td{font-weight:700;color:#fff}' +
     '.neg{color:#ff9a9a}.pos{color:#8ff0b4}' +
     '.sec{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#8c968f;margin-bottom:4px}' +
@@ -801,7 +801,7 @@ function slim(r) {
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play vs them' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (advice.ms != null) kv.push(['Thinking', (advice.ms / 1000).toFixed(1) + ' s ' + (advice.workers ? 'on ' + advice.workers + ' workers' : 'on the page')]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += '<div class="kv">' + kv.map(function (p) { return '<span>' + p[0] + '</span><span>' + p[1] + '</span>'; }).join('') + '</div>';
@@ -810,7 +810,7 @@ function slim(r) {
         html += '<table>' + r.ranked.map(function (s) {
           var isBest = s.kind === best.kind && s.amount === best.amount;
           var a = actionParts(s, c.heroStageBet, r.toCall);
-          var note = [a.to ? 'to ' + a.to : '', sizeNote(s)].filter(Boolean).join(' · ');
+          var note = [a.to ? 'to ' + a.to : '', sizeNote(s), PatioTracker.whyNot(r, s)].filter(Boolean).join(' · ');
           return '<tr class="' + (isBest ? 'best' : '') + '"><td>' + esc(a.main) + (note ? ' <span class="muted">' + esc(note) + '</span>' : '') + '</td>' +
             '<td class="' + (s.ev < 0 ? 'neg' : s.ev > 0 ? 'pos' : '') + '">' + (s.ev >= 0 ? '+' : '−') + money(Math.abs(s.ev)) + '</td></tr>';
         }).join('') + '</table>';
@@ -904,6 +904,7 @@ function slim(r) {
       if (res && res.superseded) { render(); return; }
       if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
       if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
+      if (res.ms != null) res.result.ms = res.ms; // for the hand log: how long the solver took
       advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
       note(advice);
       render();
@@ -1306,6 +1307,7 @@ function slim(r) {
   }
   function startTracker(db, error) {
     tracker = new PatioTracker(db);
+    tracker.by = 'phone ' + VERSION;
     if (legacy) tracker.rawKeep = 60; // page storage is shared with the game
     setupTracker(tracker);
     tracker.snap = snapshot();

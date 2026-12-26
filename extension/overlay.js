@@ -154,9 +154,10 @@
     return esc(a.main) + (a.to ? ' <span class="to">to ' + esc(a.to) + '</span>' : '');
   }
   // A row of "All options": the action, then the raise's total, size and play share, muted.
-  function optionHtml(sc, heroStageBet, toCall) {
+  // `why`: the rule that keeps it from being the advice though it shows more value.
+  function optionHtml(sc, heroStageBet, toCall, why) {
     const a = actionParts(sc, heroStageBet, toCall);
-    const notes = [a.to && 'to ' + a.to, sc.sizeLabel && sc.sizeLabel !== 'raise' && sc.sizeLabel].filter(Boolean);
+    const notes = [a.to && 'to ' + a.to, sc.sizeLabel && sc.sizeLabel !== 'raise' && sc.sizeLabel, why].filter(Boolean);
     if (sc.freq != null) notes.push((notes.length ? '' : '· ') + 'play ' + pct(sc.freq));
     return esc(a.main) + (notes.length ? ' <span class="muted">' + esc(notes.join(' · ')) + '</span>' : '');
   }
@@ -201,7 +202,8 @@
     .cd { display: inline-block; background: #f4f4f0; color: #111; border-radius: 4px; padding: 0 4px; font-weight: 700; font-size: 12px; }
     .cd.red { color: #c81e1e; }
     .muted { color: #95a09a; font-size: 12px; }
-    .kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 12px; }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
+    .kv span:nth-child(odd) { white-space: nowrap; }
     .kv span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     td { padding: 2px 0; font-variant-numeric: tabular-nums; }
@@ -866,19 +868,19 @@
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position (you act last)' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play vs them' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (r.blueprint && r.blueprint.actions) {
         const top = r.blueprint.actions.slice().sort((a, b) => b.p - a.p).filter((a) => a.p >= 0.1).map((a) => ({ fold: 'Fold', check: 'Check', call: 'Call', bet: 'Bet', raise: 'Raise', allin: 'All-in' }[a.kind] + ' ' + pct(a.p)));
         kv.push(['Blueprint (self-play)', esc(top.join(' · ') || '—')]);
       }
-      if (advice.ms != null) kv.push(['Thinking', `${(advice.ms / 1000).toFixed(1)}s on ${advice.workers || 1} core${advice.workers > 1 ? 's' : ''}${advice.ahead ? ', before your turn' : ''}`]);
+      if (advice.ms != null) kv.push(['Thinking', `${(advice.ms / 1000).toFixed(1)}s${advice.ahead ? ', before your turn' : ` on ${advice.workers || 1} core${advice.workers > 1 ? 's' : ''}`}`]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += `<div class="kv">${kv.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>`;
 
       html += `<div><div class="sec" style="cursor:pointer" data-a="toggleOpts">All options ${ui.showOptions ? '▾' : '▸'}</div>`;
       if (ui.showOptions) {
         html += `<table>${r.ranked.map((s) => `<tr class="${s === r.ranked.find((x) => x.kind === best.kind && x.amount === best.amount) ? 'best' : ''}">
-          <td>${optionHtml(s, c.heroStageBet, r.toCall)}</td>
+          <td>${optionHtml(s, c.heroStageBet, r.toCall, PatioTracker.whyNot(r, s))}</td>
           <td class="${s.ev < 0 ? 'neg' : s.ev > 0 ? 'pos' : ''}">${s.ev >= 0 ? '+' : '−'}${money(Math.abs(s.ev))}</td></tr>`).join('')}</table>`;
       }
       html += `</div>`;
@@ -936,6 +938,7 @@
     if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
     if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
     if (sent) res.result.ahead = !!res.ahead; // for the hand log: worked out ahead, or other spots were
+    if (res.ms != null) res.result.ms = res.ms; // and how long the solver itself took
     advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers, ahead: !!res.ahead };
     note(advice);
     render();
@@ -1010,6 +1013,7 @@
       restored = true;
     }
     const t = tracker = new PatioTracker(loaded.db);
+    try { t.by = 'computer ' + chrome.runtime.getManifest().version; } catch (e) { /* test pages without one */ }
     if (lastSnap) t.snap = lastSnap;
     // Reads saved before v1.8.8 don't know who played together: learned from the stored hands.
     t.learnSeats(loaded.db.history || []);
