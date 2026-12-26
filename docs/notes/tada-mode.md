@@ -62,7 +62,8 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     - Tada's own lists were full already (last logged decision, 15 Dec 05:44 UTC: chances 23 / 35 / 34 by street, 64 flop
       answers in T2's cell), so his advice is v1.8.80's; the gate keeps a young list (a new account of his, a mis-tag) from
       acting. What the gate costs on the Tada bot while his lists are young was dropped from the test for that reason.
-  - His betting by seat (24 Dec, `input.policy: { seat: { tada: true } }`, `FP_SEAT`, **off: it failed its guard**; private: sims/2026-12-24-tadaseat/ RULE.md, RULE-SIM.md): the friend
+  - His betting by seat (24 Dec, `input.policy: { seat: { tada: 2 } }`, `FP_SEAT`, **on since v1.9.7 at tables of two**, `{ seat: null }` turns it off; the first version, `{ tada: true }` for every table, failed its guard; private:
+    sims/2026-12-24-tadaseat/ RULE.md, RULE-SIM.md, sims/2026-12-25-tadatwo/, sims/2026-12-25-together/): the friend
     policy has one level of opening the betting for each friend. Tada's isn't one level. Alone with Marwin since #2500 he bets first to act 0.65 / 0.73 / 0.66 of the time (flop / turn /
     river) and after Marwin's check 0.23 / 0.03 / 0.49; the policy with his own offset says 0.55 / 0.52 / 0.60 and 0.57 / 0.46 / 0.58.
     - What it costs: T1 puts his own rate in after Marwin's check on the street being played, for made hands and only downwards. Nothing did so for the later streets the policy looks
@@ -78,7 +79,19 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       to come from the simulator: Tada's own two-player bot, and the plain bots, who must not lose by it (RULE-SIM.md).
     - **The first version failed** (25 Dec, 124 pieces, rule set before, read once): Tada's own two-player bot +19.1 ± 1.8 bb/100 (st), but the usual Tada bot with the tag -1.93 ± 1.29 at tables of two, three and four, -1.5 SE where not
       below -1 was needed (two players -0.5 ± 1.3, three -4.6 ± 3.5, four -0.9 ± 0.7). His bot was built with this very habit, so st shows what the numbers do where the habit is there, not that he has it.
-      Reopened once, for tables of two only: `{ tada: 2 }`, private sims/2026-12-25-tadatwo/ (RULE.md); off until that is decided.
+      Reopened once, for tables of two only: `{ tada: 2 }`, private sims/2026-12-25-tadatwo/ (RULE.md).
+    - **The second version passed** (25 Dec, rule set before, each part read once). At a table of three or more the advice is v1.9.6's bit for bit.
+      - His real spots: all 980 decisions after the flop alone with Tada at tables of two (402 hands), other cards dealt in, the numbers learned only from before each hand, the judge's levels for Tada from hands the numbers didn't
+        see: **+0.048 ± 0.016bb a decision** (flop +0.041 ± 0.011, turn +0.081 ± 0.045, river +0.024 ± 0.027). A second judge, whose levels know earlier evenings only: +0.026 ± 0.013. No new weak bet. 2,245 of 21,846 dealt hands change.
+      - Simulator, tables of two, both picks of each changed hand priced: his own bot **+23.3 ± 4.1 bb/100** (508 changed, 2,560 hands), the usual Tada bot with the tag, the guard, +0.27 ± 0.90 (585, 6,400).
+      - With the smaller open (v1.9.6) in the same runs: what v1.9.7 adds to v1.9.6 is +20.5 ± 4.4 on his own bot and +0.6 ± 1.1 on the usual one. The numbers take 0.29 ± 0.16bb of the smaller open's 0.39 ± 0.10bb a changed hand (they make the bigger pots
+        worth more): +0.10 ± 0.13 is left on his own bot, +0.12 ± 0.22 on the usual one.
+    - **What is weak in it.** His own bot was built with this very habit, so its win shows that the numbers work where the habit is there. All of his hands at tables of two come from three sessions on 14 and 15 December, and the habit was found in them. And when
+      the last thing he did was to call, he held more than the judge says (78 hands, Marwin's real chance 0.111 ± 0.036 under the judge's): with his calls that strong the real spots say **+0.019 ± 0.017bb a decision, about 1 SE**, and the bots as much as before
+      (+23.7 ± 4.0, +0.5 ± 0.9). The folds to his river bets that become calls are the part to doubt: 20 spots, 0.228 of the pot needed, 0.263 by the judge, 0.150 against his real cards (3 of the 20). His real cards after everything he did fit the numbers no better than
+      they fit none: +0.6 ± 3.0 nats on 281 hands, where +4.9 would be right and -4.6 of no use.
+    - **Off again** (all of it, `{ seat: null }`): when, on new hands, the river calls it makes win less than they need by more than 1 SE over 15 or more new spots, or by more than 2 SE with the old 20. And his bets in pots of 8bb and less against what the six numbers say, at 60
+      chances (they were learned in the pots of the 6bb opens): 2 SE off goes to a new fit.
     - Not in it, a lead for new hands: what happened the street before. First to act he bets again after a bet that was called 0.89 on the turn and 0.92 on the river (45 and 49 times; the
       policy with the six levels says 0.69 and 0.68), leads the turn 0.75 after calling a bet (53; 0.41) and the river 0.28 after a turn that was checked through (18; 0.60). Three more levels for that
       add +9 nats in time order to the six (sd 0.7), and nothing for Mark or the others.
