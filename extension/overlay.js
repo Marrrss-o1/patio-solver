@@ -35,9 +35,9 @@
     get: (k) => local.get(k).then((v) => (v || {})[k]),
     set: (k, v) => local.set({ [k]: v }).then(noteSaved),
   };
-  const analyze = TEST ? TEST.analyze : (input) => new Promise((res) => {
+  const analyze = TEST ? TEST.analyze : (input, guess) => new Promise((res) => {
     try {
-      chrome.runtime.sendMessage({ type: 'analyze', input }, (r) => {
+      chrome.runtime.sendMessage({ type: 'analyze', input, guess }, (r) => {
         if (chrome.runtime.lastError) res({ ok: false, error: chrome.runtime.lastError.message });
         else res(r || { ok: false, error: 'No answer from the solver.' });
       });
@@ -871,7 +871,7 @@
         const top = r.blueprint.actions.slice().sort((a, b) => b.p - a.p).filter((a) => a.p >= 0.1).map((a) => ({ fold: 'Fold', check: 'Check', call: 'Call', bet: 'Bet', raise: 'Raise', allin: 'All-in' }[a.kind] + ' ' + pct(a.p)));
         kv.push(['Blueprint (self-play)', esc(top.join(' · ') || '—')]);
       }
-      if (advice.ms != null) kv.push(['Thinking', `${(advice.ms / 1000).toFixed(1)}s on ${advice.workers || 1} core${advice.workers > 1 ? 's' : ''}`]);
+      if (advice.ms != null) kv.push(['Thinking', `${(advice.ms / 1000).toFixed(1)}s on ${advice.workers || 1} core${advice.workers > 1 ? 's' : ''}${advice.ahead ? ', before your turn' : ''}`]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += `<div class="kv">${kv.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('')}</div>`;
 
@@ -921,21 +921,56 @@
   }
   async function requestAdvice(timeLeftMs) {
     const built = tracker.solverInput(ui.tableStyle);
-    if (built.error) { status = built.error; render(); return; }
+    if (built.error) { dropGuesses(); status = built.error; render(); return; }
     const id = ++reqId;
     thinking = true;
     sizing.note = null;
     if (advice) advice.stale = true;
     render();
     const old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs } : {}, old ? { policy: false } : {});
-    const res = await analyze(input);
+    const k = guessed.length ? PatioAhead.key(input) : null, g = k && guessed.find((x) => x.key === k);
+    guessed = []; guessFor = null; // the solver drops the others itself
+    const res = await analyze(input, g ? g.id : undefined);
     if (id !== reqId) return;
     thinking = false;
     if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
     if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
-    advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
+    if (res.ahead) res.result.ahead = true; // for the hand log
+    advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers, ahead: !!res.ahead };
     note(advice);
     render();
+  }
+
+  // ---------- solving ahead ----------
+  // While a friend is on turn right before you, the spots his likeliest actions would put you in are sent to the solver, so
+  // the full solve can be there the moment your turn starts (ahead.js; docs/notes/panels.md, "Solving ahead"). An answer is
+  // used only when the spot you really get is the same in every number (its key); any other is dropped, and the decision is
+  // solved as always. Off until it has an OK of its own. Test pages: data-patio-solver-ahead="on" on <html>.
+  const SOLVE_AHEAD = false;
+  const aheadOn = () => SOLVE_AHEAD || htmlAttr('data-patio-solver-ahead') === 'on';
+  const sendAhead = TEST ? TEST.ahead || (() => {}) : (list) => { try { chrome.runtime.sendMessage({ type: 'ahead', list }, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
+  let guessed = [], guessId = 0, guessFor = null; // the spots sent, their number, and the hand, who is on turn and the actions so far they are for
+  function guessAhead(make) {
+    let list = [];
+    try { list = make(); } catch (e) { list = []; }
+    const had = guessed.length > 0;
+    guessed = list.map((g) => ({ id: ++guessId, key: g.key }));
+    if (guessed.length || had) sendAhead(list.map((g, i) => ({ id: guessed[i].id, input: g.input })));
+  }
+  const dropGuesses = () => { guessFor = null; if (guessed.length) guessAhead(() => []); };
+  const aheadOpts = (clockMs) => ({ clockMs, extra: ui.picks === 'old' ? { policy: false } : null });
+  // A friend's turn started. The guesses are made once this event is dealt with, if the table still stands there.
+  function guessFriend(p) {
+    if (!aheadOn()) return;
+    const t = tracker, h = t && t.hand, mark = guessFor = { h, n: h ? h.log.length : 0 };
+    setTimeout(() => {
+      if (guessFor !== mark || tracker !== t || !h || t.hand !== h || h.finished || h.log.length !== mark.n) return;
+      guessAhead(() => PatioAhead.guesses(t, p.playerID, ui.tableStyle, aheadOpts(p.timeLeftMs)));
+    }, 0);
+  }
+  // Your cards are in and you act first before the flop.
+  function guessFirst() {
+    if (aheadOn() && !guessed.length) guessAhead(() => PatioAhead.firstToAct(tracker, ui.tableStyle, aheadOpts(0)));
   }
 
   // ---------- wiring ----------
@@ -955,6 +990,7 @@
     standbyWhy = null;
     // What this panel showed or held is from before another panel's saves.
     // (The status line stays: the hook's messages keep it current while standing by too.)
+    dropGuesses();
     tracker = null; advice = null; thinking = false; reqId++; logView = null; twoPanels = false; pendingReads = null;
     handLog = PatioHandLog.create(local, DB_KEY);
     backup = PatioBackup.create(backupArea, TEST && TEST.backupOpts);
@@ -1050,9 +1086,9 @@
     t.on((type) => {
       if (tracker !== t) return;
       if (type === 'save') saveDb();
-      if (type === 'hand') { advice = null; thinking = false; reqId++; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
+      if (type === 'hand') { dropGuesses(); advice = null; thinking = false; reqId++; sizing.note = null; status = 'New hand. Waiting for your turn…'; if (markNote && ++markNoteHands > 2) markNote = ''; render(); }
       if (type === 'turn') { /* handled below with payload */ }
-      if (type === 'handEnd') { if (advice) advice.stale = true; thinking = false; reqId++; status = 'Hand over. Waiting for the next one…'; render(); }
+      if (type === 'handEnd') { dropGuesses(); if (advice) advice.stale = true; thinking = false; reqId++; status = 'Hand over. Waiting for the next one…'; render(); }
       if (type === 'handEnd' && ui.showLog && local.keys) refreshLog();
       if (type === 'handEnd') { gate.handEnd(tableKey()); setTimeout(checkCopies, COPY_CHECK_MS); }
       if (type === 'action') checkSize();
@@ -1062,7 +1098,9 @@
       if (tracker !== t) return;
       if (type === 'turn' && p.isHero) requestAdvice(p.timeLeftMs);
       else if (type === 'turn' && advice && !advice.stale) { advice.stale = true; render(); }
-      if (type === 'heroDone') { reqId++; thinking = false; if (advice) advice.stale = true; render(); }
+      if (type === 'turn' && !p.isHero) { dropGuesses(); guessFriend(p); }
+      if (type === 'cards') guessFirst();
+      if (type === 'heroDone') { dropGuesses(); reqId++; thinking = false; if (advice) advice.stale = true; render(); }
       // Mark mode's first-start pick (tracker.seedMark): said once on the panel.
       if (type === 'markMode') { if (p && p.by === 'auto') { markNote = markSeedTxt(p); markNoteHands = 0; } render(); }
       if (type === 'tadaMode') { if (p && p.by === 'auto') { markNote = tadaSeedTxt(p); markNoteHands = 0; } render(); }
@@ -1084,6 +1122,7 @@
     standbyWhy = why;
     bootGen++;
     booting = false; claiming = false; pending = [];
+    dropGuesses();
     tracker = null; advice = null; thinking = false; reqId++; logView = null; twoPanels = false; pendingReads = null;
     backup.stop();
     render();

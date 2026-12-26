@@ -78,7 +78,7 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
 - Older ones: `grep -rniE "\bwatch\b|revisit" docs/notes`.
 - `--fork` on a change known to be neutral has never been checked (AFTER_CALL_TREE's first changed hands came out 2.1 SE worse in the classic run).
 
-## How a decision is made (v1.9.7)
+## How a decision is made (v1.9.7, unchanged in v1.9.8)
 
 1. **Hook and tracker.** `extension/hook.js` (or the userscript's hook) forwards the game's socket events. `src/tracker.js` keeps the hand, the
    chips and every player's tally by account (linked accounts read as one, counts fade by 0.3% a hand), and builds `solverInput`.
@@ -123,6 +123,8 @@ extension/               Chrome MV3 extension (Load unpacked on this folder).
                          twice over 20 s with no socket event); both panels show a red dot and say Poker Patio may
                          have changed (advice still runs). test/harness-watchdog.js checks both builds.
   overlay.js             Isolated-world panel (shadow DOM), owns the tracker, stores reads in chrome.storage.
+  ahead.js               Solving ahead (off, computer only): the spots a friend's likely actions would give hero, worked out while the
+                         friend is on turn, and the key that says whether the real spot is one of them (docs/notes: Solving ahead).
   handlog.js             Hand log storage: one chrome.storage key per hand (unlimitedStorage), newest 1,000 kept.
                          Exports (v1.8.21): "Hand log" opens a list: New hands (since the export mark, `nextMark`),
                          one session (45-minute breaks, `sessions`) or everything; one hand per line (`toFile`).
@@ -215,7 +217,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Everything built or tried, one line each
 
-On and off are as shipped in v1.9.7; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
+On and off are as shipped in v1.9.8; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
@@ -343,6 +345,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Bet-size flag**: The panel says when he bets under 60% of the advice.
 - **Raises read as raise-by**: Display only (`actionParts`).
 - **Reads files**: Copying the reads between the computer and the phone by hand.
+- **Solving ahead**: `SOLVE_AHEAD` (v1.9.8), computer only, **off**: the likeliest spots are worked out while the friend before hero is on turn and used only when the real one is the same in every number. Advice bit-identical; 0.5 to 0.9 s less waiting a hand.
 - **Phone**: The full solve on the phone's cores, its storage and limits (v1.8.51).
 - **Safety and legality**: The private-table gate fails closed; the big blind; what test/fuzz.js proves.
 

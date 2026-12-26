@@ -2331,6 +2331,10 @@
       if (!h || h.finished) return;
       const r2 = (x) => Math.round(x * 100) / 100;
       const a = { street: h.board.length, text, ev: r2(ev) };
+      // How long hero had been on turn when the advice came (ms), and whether it was worked out ahead (extension/ahead.js).
+      const at = h.turnAt && h.turnAt[this.heroId()];
+      if (at) a.wait = Math.max(0, Math.round(this.now() - at));
+      if (r && r.ahead) a.ahead = true;
       if (r) {
         if (r.best) { a.kind = r.best.kind; a.amount = r2(r.best.amount || 0); }
         a.pot = r2(r.pot); a.toCall = r2(r.toCall || 0);

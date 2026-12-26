@@ -1057,13 +1057,15 @@
   // For tracker.predictor: [the read's probabilities, an average player's] for a decision.
   // style() and pool() give the current table style and pooled counts; ctx (optional) goes to computeStats (the simulator
   // passes a variant's raiseLink, so each side of an A/B scores its own read).
+  // fork(pool): one that goes on from here by itself on another tracker's counts, so what it is asked never shows in this
+  // one's scores (extension/ahead.js, which plays a friend's likely actions on a copy of the tracker).
   function makePredictor(style, pool, ctx) {
-    let cache = null;
-    return (tally, d) => {
+    const make = (cache, pool) => Object.assign((tally, d) => {
       const s = style ? style() : 'typical', pl = pool ? pool() : null;
       if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl, ctx) };
       return [predictAction(computeStats(tally, s, pl, ctx), d), predictAction(cache.st, d)];
-    };
+    }, { fork: (p) => make(cache, p || pool) });
+    return make(null, pool);
   }
 
   // The read's probability for each thing a player can do at a decision, from their stats.

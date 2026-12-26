@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.9.7
+// @version      1.9.8
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -1073,13 +1073,15 @@ function ENGINE() {
   // For tracker.predictor: [the read's probabilities, an average player's] for a decision.
   // style() and pool() give the current table style and pooled counts; ctx (optional) goes to computeStats (the simulator
   // passes a variant's raiseLink, so each side of an A/B scores its own read).
+  // fork(pool): one that goes on from here by itself on another tracker's counts, so what it is asked never shows in this
+  // one's scores (extension/ahead.js, which plays a friend's likely actions on a copy of the tracker).
   function makePredictor(style, pool, ctx) {
-    let cache = null;
-    return (tally, d) => {
+    const make = (cache, pool) => Object.assign((tally, d) => {
       const s = style ? style() : 'typical', pl = pool ? pool() : null;
       if (!cache || cache.s !== s || cache.n !== (pl && pl.pfFold)) cache = { s, n: pl && pl.pfFold, st: computeStats({}, s, pl, ctx) };
       return [predictAction(computeStats(tally, s, pl, ctx), d), predictAction(cache.st, d)];
-    };
+    }, { fork: (p) => make(cache, p || pool) });
+    return make(null, pool);
   }
 
   // The read's probability for each thing a player can do at a decision, from their stats.
@@ -13366,6 +13368,10 @@ ENGINE();
       if (!h || h.finished) return;
       const r2 = (x) => Math.round(x * 100) / 100;
       const a = { street: h.board.length, text, ev: r2(ev) };
+      // How long hero had been on turn when the advice came (ms), and whether it was worked out ahead (extension/ahead.js).
+      const at = h.turnAt && h.turnAt[this.heroId()];
+      if (at) a.wait = Math.max(0, Math.round(this.now() - at));
+      if (r && r.ahead) a.ahead = true;
       if (r) {
         if (r.best) { a.kind = r.best.kind; a.amount = r2(r.best.amount || 0); }
         a.pot = r2(r.pot); a.toCall = r2(r.toCall || 0);
@@ -14633,7 +14639,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.9.7";
+var PATIO_VERSION = "1.9.8";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
