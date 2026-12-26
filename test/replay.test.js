@@ -1096,6 +1096,35 @@ test('hand log: hands are kept with actions, shown cards and advice', () => {
   assert.deepStrictEqual(vic.actions.river, ['bet']);
 });
 
+test('hand log: the panel and its version, how long he waited and how long the solver took', () => {
+  const run = (by, ms) => {
+    const t = new T({ players: {} }); let now = 5e6; t.clock = () => now;
+    if (by) t.by = by;
+    t.on((type, p) => { if (type === 'turn' && p.isHero) { now += 120; t.noteAdvice('Call $60', 12.5, Object.assign({ best: { kind: 'call', amount: 60 }, pot: 100, toCall: 60, ahead: true }, ms != null ? { ms } : {})); } });
+    for (const m of sd) { if (m.ev === 'hook:attached') { t.snap = m.snap; continue; } t.handle(m.ev, m.data, m.snap); }
+    return t.db.history[0];
+  };
+  const h = run('computer 1.9.9', 812.6);
+  assert.strictEqual(h.by, 'computer 1.9.9');
+  assert.ok(h.advice.length === 4 && h.advice.every((a) => a.ms === 813 && a.wait === 120 && a.ahead === true), JSON.stringify(h.advice));
+  const old = run(null, null);
+  assert.ok(old.by === undefined && old.advice.every((a) => a.ms === undefined && a.wait === 120));
+});
+
+test('list of options: the rule that keeps a higher value from being the advice', () => {
+  const o = (kind, amount, ev) => ({ kind, amount, ev }), why = (r) => r.ranked.map((s) => T.whyNot(r, s));
+  const guard = { toCall: 36, best: o('call', 36, 9.2), ranked: [o('call', 36, 9.2), o('allin', 109, 15.8), o('raise', 80, 3), o('fold', 0, 0)], policy: { used: true, guard: { kind: 'allin', amount: 109 } } };
+  assert.deepStrictEqual(why(guard), [null, 'no-bluff rule', null, null]);
+  // No guard at work: nothing to say, and nothing about a call that is all-in or a smaller bet.
+  assert.deepStrictEqual(why(Object.assign({}, guard, { policy: { used: true, guard: null } })), [null, null, null, null]);
+  assert.strictEqual(T.whyNot({ toCall: 36, best: o('fold', 0, 0), ranked: [], policy: guard.policy }, o('allin', 36, 2)), null);
+  const tie = { toCall: 0, best: o('bet', 24, 35.1), ranked: [o('bet', 24, 35.1), o('allin', 62, 37.7), o('bet', 48, 37.2), o('bet', 16, 34.8), o('check', 0, 33)], allinTie: { kind: 'allin', amount: 62 }, policy: { used: true, guard: null } };
+  assert.deepStrictEqual(why(tie), [null, 'near tie, more risk', 'near tie, more risk', null, null]);
+  const open = { toCall: 1, best: o('raise', 7, 2), ranked: [o('raise', 7, 2), o('raise', 11, 2.3), o('raise', 5, 2.1), o('call', 1, 1), o('allin', 99, -4)], openCut: { kind: 'raise', amount: 11 } };
+  assert.deepStrictEqual(why(open), [null, 'smaller works better', 'about the same', null, null]);
+  assert.strictEqual(T.whyNot(null, o('bet', 1, 1)), null);
+});
+
 // ---------------------------------------------------------------------------
 // 7. River solver (PR 2)
 // ---------------------------------------------------------------------------

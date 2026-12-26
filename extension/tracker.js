@@ -1314,7 +1314,7 @@
       const h = this.hand;
       const heroId = this.heroId();
       const entry = {
-        t: this.now(), board: h.board.slice(), bigBlind: h.bigBlind,
+        t: this.now(), by: this.by || undefined, board: h.board.slice(), bigBlind: h.bigBlind, // by: the panel and its version ('computer 1.9.9')
         hero: h.heroUids.map((u) => h.heroCards[u]).filter(Boolean),
         pot: Object.values(h.players).reduce((a, p) => a + p.total, 0),
         advice: (h.advice || []).slice(),
@@ -2336,6 +2336,8 @@
       const at = h.turnAt && h.turnAt[this.heroId()];
       if (at) a.wait = Math.max(0, Math.round(this.now() - at));
       if (r && r.ahead != null) a.ahead = !!r.ahead;
+      // How long the solver itself took for this answer (ms): with `ahead`, what `wait` would have been without it.
+      if (r && r.ms != null) a.ms = Math.round(r.ms);
       if (r) {
         if (r.best) { a.kind = r.best.kind; a.amount = r2(r.best.amount || 0); }
         a.pot = r2(r.pot); a.toCall = r2(r.toCall || 0);
@@ -3159,6 +3161,19 @@
     const pad = (x) => String(x).padStart(2, '0');
     return `patio-reads-${from ? from + '-' : ''}${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
   }
+  // For the panels' list of options: the rule that keeps an option from being the advice though it shows more value (null: it
+  // shows no more than the advice, or no rule stands in its way). r: the shown result, s: one of r.ranked.
+  function whyNot(r, s) {
+    const b = r && r.best;
+    if (!b || !s || !(s.ev > b.ev + 1e-9)) return null;
+    const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (r.toCall || 0) + 1e-9);
+    const more = up(s) && !(up(b) && s.amount <= b.amount + 1e-6);
+    if (r.openCut && s.kind === 'raise') return more ? 'smaller works better' : 'about the same'; // PF_OPEN_CAP
+    if (!more) return null;
+    if (r.allinTie) return 'near tie, more risk'; // ALLIN_TIE_BB
+    return r.policy && r.policy.used && r.policy.guard ? 'no-bluff rule' : null; // FRIEND_POLICY.guard, fair
+  }
+  PatioTracker.whyNot = whyNot;
   PatioTracker.READS_FILE = READS_FILE;
   PatioTracker.readsFile = readsFile;
   PatioTracker.readsInfo = readsInfo;

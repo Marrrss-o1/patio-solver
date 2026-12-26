@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Patio Solver
 // @description  Solver advice for your Poker Patio private lobbies. Reads the table automatically.
-// @version      1.9.8
+// @version      1.9.9
 // @match        https://pokerpatio.com/mp*
 // @match        https://www.pokerpatio.com/mp*
 // @run-at       document-end
@@ -12351,7 +12351,7 @@ ENGINE();
       const h = this.hand;
       const heroId = this.heroId();
       const entry = {
-        t: this.now(), board: h.board.slice(), bigBlind: h.bigBlind,
+        t: this.now(), by: this.by || undefined, board: h.board.slice(), bigBlind: h.bigBlind, // by: the panel and its version ('computer 1.9.9')
         hero: h.heroUids.map((u) => h.heroCards[u]).filter(Boolean),
         pot: Object.values(h.players).reduce((a, p) => a + p.total, 0),
         advice: (h.advice || []).slice(),
@@ -13373,6 +13373,8 @@ ENGINE();
       const at = h.turnAt && h.turnAt[this.heroId()];
       if (at) a.wait = Math.max(0, Math.round(this.now() - at));
       if (r && r.ahead != null) a.ahead = !!r.ahead;
+      // How long the solver itself took for this answer (ms): with `ahead`, what `wait` would have been without it.
+      if (r && r.ms != null) a.ms = Math.round(r.ms);
       if (r) {
         if (r.best) { a.kind = r.best.kind; a.amount = r2(r.best.amount || 0); }
         a.pot = r2(r.pot); a.toCall = r2(r.toCall || 0);
@@ -14196,6 +14198,19 @@ ENGINE();
     const pad = (x) => String(x).padStart(2, '0');
     return `patio-reads-${from ? from + '-' : ''}${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
   }
+  // For the panels' list of options: the rule that keeps an option from being the advice though it shows more value (null: it
+  // shows no more than the advice, or no rule stands in its way). r: the shown result, s: one of r.ranked.
+  function whyNot(r, s) {
+    const b = r && r.best;
+    if (!b || !s || !(s.ev > b.ev + 1e-9)) return null;
+    const up = (o) => o.kind === 'bet' || o.kind === 'raise' || (o.kind === 'allin' && o.amount > (r.toCall || 0) + 1e-9);
+    const more = up(s) && !(up(b) && s.amount <= b.amount + 1e-6);
+    if (r.openCut && s.kind === 'raise') return more ? 'smaller works better' : 'about the same'; // PF_OPEN_CAP
+    if (!more) return null;
+    if (r.allinTie) return 'near tie, more risk'; // ALLIN_TIE_BB
+    return r.policy && r.policy.used && r.policy.guard ? 'no-bluff rule' : null; // FRIEND_POLICY.guard, fair
+  }
+  PatioTracker.whyNot = whyNot;
   PatioTracker.READS_FILE = READS_FILE;
   PatioTracker.readsFile = readsFile;
   PatioTracker.readsInfo = readsInfo;
@@ -14640,7 +14655,7 @@ ENGINE();
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 
-var PATIO_VERSION = "1.9.8";
+var PATIO_VERSION = "1.9.9";
 
 // ---- Patio Solver (userscript): socket hook + phone-friendly panel ----
 // ENGINE (your solver) and PatioTracker are defined above this point.
@@ -15082,7 +15097,7 @@ function slim(r) {
     '.hand{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:8px}' +
     '.cd{display:inline-block;background:#f4f4f0;color:#111;border-radius:4px;padding:0 4px;font-weight:700;font-size:13px}.cd.red{color:#c81e1e}' +
     '.muted{color:#95a09a;font-size:12px}.status{color:#aab3ad;font-size:13px;padding-top:8px}' +
-    '.kv{display:grid;grid-template-columns:1fr auto;gap:3px 10px;font-size:13px}.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}' +
+    '.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:13px}.kv span:nth-child(odd){white-space:nowrap}.kv span:nth-child(even){text-align:right;font-variant-numeric:tabular-nums}' +
     'table{width:100%;border-collapse:collapse;font-size:13px}td{padding:3px 0;font-variant-numeric:tabular-nums}td:last-child{text-align:right}tr.best td{font-weight:700;color:#fff}' +
     '.neg{color:#ff9a9a}.pos{color:#8ff0b4}' +
     '.sec{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#8c968f;margin-bottom:4px}' +
@@ -15445,7 +15460,7 @@ function slim(r) {
       kv.push(['Pot', money(r.pot)]);
       kv.push(['Position', r.inPosition ? 'In position' : 'Out of position']);
       if (r.lookahead) kv.push(['Plans ahead', r.street === 3 ? 'Turn and river' : 'River']);
-      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play against how they really play' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
+      if (r.solver) kv.push([{ preflop: 'Preflop solve', turn: 'Turn + river solve', river: 'River solve', policy: 'Friend model' }[r.solver.kind] || 'Solve', r.solver.kind === 'policy' ? 'Your best play vs them' : r.solver.field ? 'Your range vs the field' : 'Your range vs theirs']);
       if (advice.ms != null) kv.push(['Thinking', (advice.ms / 1000).toFixed(1) + ' s ' + (advice.workers ? 'on ' + advice.workers + ' workers' : 'on the page')]);
       if (best.foldPct > 0.02 && (best.kind === 'bet' || best.kind === 'raise' || best.kind === 'allin')) kv.push(['They fold to this', pct(best.foldPct)]);
       html += '<div class="kv">' + kv.map(function (p) { return '<span>' + p[0] + '</span><span>' + p[1] + '</span>'; }).join('') + '</div>';
@@ -15454,7 +15469,7 @@ function slim(r) {
         html += '<table>' + r.ranked.map(function (s) {
           var isBest = s.kind === best.kind && s.amount === best.amount;
           var a = actionParts(s, c.heroStageBet, r.toCall);
-          var note = [a.to ? 'to ' + a.to : '', sizeNote(s)].filter(Boolean).join(' · ');
+          var note = [a.to ? 'to ' + a.to : '', sizeNote(s), PatioTracker.whyNot(r, s)].filter(Boolean).join(' · ');
           return '<tr class="' + (isBest ? 'best' : '') + '"><td>' + esc(a.main) + (note ? ' <span class="muted">' + esc(note) + '</span>' : '') + '</td>' +
             '<td class="' + (s.ev < 0 ? 'neg' : s.ev > 0 ? 'pos' : '') + '">' + (s.ev >= 0 ? '+' : '−') + money(Math.abs(s.ev)) + '</td></tr>';
         }).join('') + '</table>';
@@ -15548,6 +15563,7 @@ function slim(r) {
       if (res && res.superseded) { render(); return; }
       if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
       if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
+      if (res.ms != null) res.result.ms = res.ms; // for the hand log: how long the solver took
       advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers };
       note(advice);
       render();
@@ -15950,6 +15966,7 @@ function slim(r) {
   }
   function startTracker(db, error) {
     tracker = new PatioTracker(db);
+    tracker.by = 'phone ' + VERSION;
     if (legacy) tracker.rawKeep = 60; // page storage is shared with the game
     setupTracker(tracker);
     tracker.snap = snapshot();

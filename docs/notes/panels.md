@@ -54,6 +54,14 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   with strong hands (min-bets with 94-96% equity against advised 50-150% pot); in the simulator, 4 in 10 strong bets at
   0.4x the advice cost about -87 ± 25 bb/100 (cliff bots, live, 1,000 deals).
 
+## Why the pick isn't the highest number
+
+- In about one decision of eight the list of options shows one that is worth more than the pick (45 of 380 in the dress rehearsals of 26 Dec). It isn't a mistake: a rule keeps it from being the advice. Since v1.9.9 the list says which one, next to the option (`PatioTracker.whyNot`, both panels, display only):
+  - "no-bluff rule": a bet or raise the friend model likes that the guard keeps out (`policy.guard` after the flop, `fair` before it).
+  - "near tie, more risk": more money for less than `ALLIN_TIE_BB` (`allinTie`).
+  - "smaller works better" and "about the same": Tada's smaller opens at tables of two (`PF_OPEN_CAP`): the bigger size, and one that is close.
+- On his logged decisions every such option has a reason: 306 after the flop and 158 before it. If one ever shows without a note, look there first: a rule was added that `whyNot` doesn't know, or the pick is wrong.
+
 ## Raises read as raise-by
 
 - Raise advice reads as raise-by (v1.8.22, display only): the site's raise box adds its number on top of the call
@@ -76,8 +84,10 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - extension/ahead.js (pure JS): `guesses` plays the friend's likely actions on a copy of the tracker and takes the solver input from there; `key` is that input as text without the seed, the clock, think times (`tt`, never read by the engine) and this hand's own time stamps. The likely actions are what he did in the same kind of spot
     in the stored hands (from 6 of them on, else everybody's), with his sizes as chips here: at most two, each done in 20% or more. `firstToAct`: hero under the gun, from his cards on (about a second). At a new card there is nothing to guess before the card.
   - extension/offscreen.js: `solveAhead` works them out one at a time, only while no real decision is being solved. A real decision takes the finished answer, waits for the one being worked out if it is the right one, or drops them all. A new hand, the end of the hand, hero's action, the next friend's turn and a second panel drop them too.
-  - The hand log: `advice.wait` (both panels), ms from the start of hero's turn to the advice; `advice.ahead`: true when it was worked out ahead (the panel's "Thinking" line then says "before your turn"), false when other spots were and this one had to be solved, missing when nothing was guessed.
-  - Watch: it was switched on because the logs' own times say it helps, and only new hands show it. Off again (`SOLVE_AHEAD = false`) if it saves less than 0.25 s a hand over 200 hands played on the computer: the time saved where `ahead` is true, less what was lost where it is false, each against the usual wait on that street (private: kit/newhands/waits.js, Q17).
+  - The hand log: `advice.wait` (both panels), ms from the start of hero's turn to the advice; `advice.ahead`: true when it was worked out ahead (the panel's "Thinking" line then says "before your turn"), false when other spots were and this one had to be solved, missing when nothing was guessed. Since v1.9.9
+    also `advice.ms` (both panels), the solver's own time for that answer, so each decision says by itself what was saved.
+  - Watch: it was switched on because the logs' own times say it helps, and only new hands show it. Off again (`SOLVE_AHEAD = false`) if it saves less than 0.25 s a hand over 200 hands played on the computer: the time saved where `ahead` is true (`ms` less `wait`), less what was lost where it is false (`wait` less the solver's usual time in such spots). Against the waits where nothing was guessed it
+    looks too good: he acts first there, and those flops take longest (private: kit/newhands/waits.js, Q17).
   - Checked: all 4,425 logged hands replayed with and without guesses: 9,862 solver inputs and every read at the end the same to the last digit, so guessing leaves no trace. When the friend did what was guessed (5,642 decisions) the spot was the same in every number 5,637 times; in the other 5 the host changed a stack while the friend was
     thinking (3) or a list held hands with odd time stamps (2), and they are not used. The solver's whole answer for the guessed and the real spot (same seed, fixed iterations so that no clock decides) was the same to the last digit in all 1,756 pairs tried,
     every street, two and more players.
@@ -86,7 +96,18 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     faster computer, and his own time follows by about 0.7 s a second: 1 to 2% more hands an hour. The solver works about 1.6 s more a hand.
   - Known cost: Chrome lets a worker that is stopped in the middle of a solve run on for up to 2 s, so when the friend acts while a wrong guess is being worked out (56 of 4,346 decisions) the real solve shares the processor with it and comes up to half a second later (in about 1 of 80 decisions). A stop flag in shared memory would end that and needs an isolated page (COOP / COEP in the
     manifest); not worth it for so few.
+  - A long evening of it (400 guesses stopped in the middle of a solve, one after the other in the real extension): the solves stay as fast and the memory as small as at the start.
   - The phone has none of it: its userscript differs from v1.9.7 by `advice.wait` and the predictor's `fork` alone.
+
+## Dress rehearsal
+
+- Before a new version meets the table: his own storage as his last export left it, put into the real extension or the phone's script in Chromium, then his next real hands with the friends' real think times (private: kit/rehearsal/, `mkstate.js`, `run2.js`, `runphone.js`, `cmp2.js`). It covers what the harnesses can't: the first
+  start with 1,000 stored hands, months of reads, every event of real hands in order. Passed: the hand log says the same as that day's in every action, board and result, every decision has advice, a wait and (after the flop) the friend model, and the picks are those of the solver run on its own in node.
+  - 26 Dec, computer (v1.9.8, 95 hands at tables of two, 289 decisions, two workers): no error; the lists of the friend model filled from the stored hands in 22 s; advice after 1.0 s in the middle, 5.6 s at worst, 40% before his turn; no stall of the page over 0.4 s. 286 of 289 picks as in node, the other 3 near ties between two
+    sizes. Values of the friend model within 0.003bb once node gets the browser's clock.
+  - 26 Dec, phone (v1.9.8, 30 hands with three to five players, 91 decisions, three workers): no error; lists filled in 31 s; 0.4 / 2.5 / 5.2 / 0.4 s in the middle before the flop / flop / turn / river, 5.5 at worst. 87 picks as in node; the other 4: two calls worth 0.0bb, a bet of $16 or $24, and one all-in on the edge of the no-bluff
+    guard (it goes by the older solver's own pick, which is itself a near tie there and moves with the cards it samples).
+  - What it found: since v1.9.0 the text on the "Friend model" line squeezed the labels into two or three lines each. Labels stay on one line since v1.9.9, and the computer's panel fits a 900-pixel window again.
 
 ## Phone
 
