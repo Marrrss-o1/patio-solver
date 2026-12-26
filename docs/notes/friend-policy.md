@@ -272,12 +272,13 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       0.26 and the others -0.66 ± 0.14, in both halves of the logs. They fold more to them than the model says (0.66 against 0.48 to today's bet), and what they call with
       beats him. The same lesson as the raise sizes above: a best reply picks the sizes the model knows least about.
     - Bigger raises over a limp at two-player tables (`big.one` with `table: 2`: 6, 8 or 10bb in place of 4bb with 0.55 of the pot or more by both models, where the policy puts it
-      0.5bb or more above), **off, closed until new hands** (sims/2026-12-24-limpraise/ for the prices, sims/2026-12-24-limpsim/ for the bots): +0.61 ± 0.19bb a changed raise on his logged hands
+      0.5bb or more above), **off, closed (Marwin, 26 Dec)** (sims/2026-12-24-limpraise/ for the prices, sims/2026-12-24-limpsim/ for the bots): +0.61 ± 0.19bb a changed raise on his logged hands
       (53 of 259 such spots since #2500; plain +0.73 ± 0.20; Tada +0.50 ± 0.21 of 46, the others +1.39 ± 0.37 of 7). It hangs on how often they fold to 8 or 10bb after limping,
       which nobody has seen: 10 points more folds +0.28 ± 0.18, 10 fewer +1.18 ± 0.22, nothing left at about 0.36. `folds: [sd, n, at]` stops it for a friend whose own answers at
       tables of two say he folds more than that. Why after a limp and not after an open: what the later streets add grows with the pot there (1.5bb at 8bb, 4.6bb at 30bb).
       Its simulator test failed on exactly that number: +1.09 ± 0.20bb a raise against a Tada who folds 0.05 / 0.15 / 0.20 to 4 / 8 / 10bb after limping, -0.81 ± 0.26 against one who folds 0.05 / 0.23 / 0.35 (Mark's bot +1.63 ± 0.30, bots
       folding like everybody else -1.44 ± 0.27). Break-even is near 0.29 folds to 10bb. The logs hold five such answers of Tada's, and his own advice (4bb) will not add any.
+      26 Dec: so a trial in real games, with a stop at 0.29 folds, was put to Marwin: **no**. Closed for good, the raise stays at 4bb (private: notes/2026-12-26-trial-limpraise.md).
     - Flops with two to four friends left (sims/2026-12-24-flopmulti/): **no, closed until new hands**. The policy alone in place of the mix changes too much there on bots (raises that
       become calls -15.9 ± 5.4bb each), so only the step with nothing to call was priced (rule set before, read once): the 29 picks it changes gain +0.74 ± 0.31bb each (plain +0.55 ± 0.27; the 11
       since #2500 +0.58 ± 0.31), but its 4 new bets lose (-0.84 ± 0.79bb each) and the rule asked for neither kind below -1 SE. The other 25, bets that become checks, are worth +0.99 ±
