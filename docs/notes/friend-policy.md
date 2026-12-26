@@ -203,6 +203,9 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
       knows least about. The small ones +1.9 ± 0.9 (29), which only new hands may decide (kit/newhands Q6).
     - Friends with many chips in read stronger at a showdown (the form that helps before the flop): -2.1 ± 1.7 nats on 425 shown
       hands since #2500, so FP_TILT stays as it is (sims/2026-12-23-chiptilt/).
+    - The strength number at a showdown per friend (26 Dec): one number for everybody (`FP_TILT`, c 0.3) breaks the rule that every read is a player's own, so it was checked on every hand of the logs that went to the river with the friend's cards known (1,082). What each needs on top of it: Mark +0.0 ± 0.2 (376 hands), Tada +0.3 ± 0.25
+      (197), everybody 0.0 ± 0.1, by pot type, table size and what the friend did last nowhere beyond 1.2 SE; two friends who hardly play now -1.1 ± 0.4. Learned per friend in time order it predicts no better (+1.5 ± 1.7 nats, -0.3 ± 1.1 since #2500; a friend's own prior of 0.4). So the group's number stands because it is right for each.
+    - First raises at tables of two are weaker than the model leaves them (26 Dec): 79 known hands sit at 0.41 ± 0.03 of its range (0.37 ± 0.04 since #2500; Mark 0.42 ± 0.04, Tada 0.34 ± 0.07), at bigger tables 0.53 ± 0.02. Only about 3 nats are in it, so nothing is built; Tada's limps there are right (0.52 ± 0.02 of 143).
     - Not gaps: the live solve of a flop against several friends picks as one several times finer does (35 of 35), and on his
       2,645 priced flops the pick is the right kind of play in nearly every group.
   - `vote`, flops with one friend left, **off** (24 Dec, sims/2026-12-24-flopvote/, 159 pieces, rule set before the runs, read once): where

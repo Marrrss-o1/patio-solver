@@ -134,7 +134,7 @@ extension/               Chrome MV3 extension (Load unpacked on this folder).
   background.js          Service worker. Forwards solves to the offscreen page (falls back to analyzeSync itself).
   offscreen.js/.html     Full-power mode: pool of solver-worker.js Web Workers (cores - 2). Each runs a Monte Carlo
                          share with `partial: true` (and, heads-up on the turn, its own turn solve for `turnMs`:
-                         10% of the time left on the game's clock, 1-1.5 s, 1.5 s if unknown; the clock is 23 s), with
+                         10% of the time left on the game's clock, 1-1.5 s, 1.5 s if unknown; the clock is 13 s now, 23 s until December), with
                          its own river-card samples; one final analysis with `merge` adds the tallies, averages the
                          turn solves (`solvedMerge`) and runs the preflop and river solvers. Budget = POWER x the
                          phone's (24x MC, 8x plan samples, 16x river and 4x preflop iterations). The overlay shows
@@ -242,6 +242,8 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Deep all-in re-raises**: `DEEP_SHOVE`, on, by depth since v1.9.5 (`byDepth`): wide to 45bb, tight from 60bb, moved by each player's own shown ones; +0.78 ± 0.16 with bots that go all-in as the friends do, -0.53 ± 0.20 with bots that do it three times as often and lighter.
 - **Smaller opens against Tada at tables of two**: `PF_OPEN_CAP`, **on** (v1.9.6): 6bb becomes 4bb under a chance of 0.64; +0.52 ± 0.14bb a changed hand on his real button spots, +0.50 ± 0.13 on his bot, but with his seat numbers on (v1.9.7) only +0.08 ± 0.12 and +0.10 ± 0.13: kept as not worse. For Mark and the others it earned nothing.
 - **Thin re-raises with one friend left**: `PF_RERAISE_EDGE`, **off**: a call in their place, +0.95 ± 0.31bb each on the real spots, -0.46 ± 0.19 in the simulator. Closed until new hands.
+- **Smaller opens at bigger tables**: Tried and out for everybody (26 Dec): +0.04 ± 0.13bb a changed hand on fresh cards. Closed until new hands.
+- **Limps in place of raises, first in**: Not built, closed: the friend model likes it at tables of five and more, but the prices say its values for small first raises are 0.6bb too low, more than the whole gain.
 - **Preflop flop edge**: `PF_FLOP_EDGE` 0.06 with one friend left, 0.10 with several; 0.14 for several, 0.10 heads-up and raise-or-fold earned nothing or lost.
 
 **`docs/notes/solvers.md`**, the Monte Carlo, the river, turn and flop solvers, side pots, all-ins
@@ -350,13 +352,16 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Leak hunt**: 5 Nov: where one chip changes the advice; the 25bb shove menu stays.
 - **Older simulator results**: v1.3 to v1.8, by change.
 - **Tuning sweep**: No constant worth changing; a margin from thin reads isn't either.
-- **Red team**: 3 Nov: what each kind of exploiter costs.
+- **Red team**: 3 Nov: what each kind of exploiter costs. 26 Dec: v1.9.7 at tables of two has no hole, it beats the older solver against all six styles.
 - **Audit findings not fixed**: 4 Nov, re-checked 8 Nov: fold calibration slopes.
 - **Ablation and TD audit**: 6 Nov: every merged fix switched off in turn.
 - **Luck-corrected log results**: `test/log-luck.js`: how the card luck comes out of the real results.
 - **Blinds in the simulator**: Announced before the chips move, as at the table.
 - **Simulator caveat**: Bots that fold too much flatter big bets and bluffs.
 - **The judge and the bots in re-raised pots**: Bots fold too much to his bets there (0.45, the friends 0.37), which flatters re-raises. Ask both yardsticks about the friends' real answers in the pots a change plays in before its simulator test.
+- **Where he overruled the advice**: 26 Dec: 125 of 2,656 decisions after the flop, and it cost nothing that shows.
+- **River picks that another choice always beats**: 26 Dec: none in 2,368 rivers.
+- **Hands an hour**: Where the time of a hand goes: the room's showdown time (5 s, was 3), the solve, the friends.
 - **Which seat to take**: Worth nothing that shows (0 ± 2.5 bb/100): no tip about seats.
 - **Older ideas**: Written in November.
 

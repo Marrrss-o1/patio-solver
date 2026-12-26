@@ -135,6 +135,10 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   until something reads size or raise strength per player faster than showdowns do. Logs (419 hands, 765 hero turns):
   the tracker never lost the chips. Short stacks (12bb): hero shoves or folds almost always.
 
+- Red team of the friend policy at tables of two (26 Dec, v1.9.7; 48 pieces, 2,688 deals, rule written first and read once; private: sims/2026-12-26-redteam/). Mark's and Tada's own two-player bots, each playing one of six styles pushed hard, and at every decision after the flop where the two differ the older solver's pick (`{"policy":false}`) priced against
+  v1.9.7's, bb/100: traps -16 ± 16, big bets only with strong hands -34 ± 16, raises only for value -41 ± 10, barrels -37 ± 8, river bluffs -49 ± 15, sizes that follow strength -49 ± 9. **No hole**: against every style v1.9.7 is the better of the two (traps, big bets and value raises together -30 ± 8; a hole was +2 SE), so nothing was built. It says nothing
+  about how far either is from the best play against such a friend. What was ready for a hole: `FP_TILT`'s strength number learned per friend, which costs nothing on today's friends (friend-policy.md).
+
 ## Audit findings not fixed
 
 - Audit findings not fixed (4 Nov, NOTES.md): (1) fold predictions are too extreme against the friends: logistic
@@ -229,6 +233,24 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - **The judge's level is right.** What his logged decisions really brought, the luck of the cards taken out, less the price of what he did: -0.0 ± 0.5bb on 2,338 flops, +0.0 ± 0.7 on 1,482 turns, -1.0 ± 0.8 on 987 rivers, and for his 294 button opens at tables of two since #2500 -0.3 ± 0.9 under 5bb and +0.9 ± 2.0 from 5bb.
     (Until 25 Dec this line said 1.5bb too high for the opens: the results file is in big blinds already and was divided by the big blind again.) His calls of one friend's raise came out under the price, -3.7 ± 2.9bb (109; -5.9 ± 2.3 for the 57 since #2500): something to look at with new hands.
   - In limped pots the friends end with better hands than both say: his real chance at the end is 0.063 ± 0.025 under the judge's (125 hands since #2500).
+
+## Where he overruled the advice
+
+- 26 Dec: of his 2,656 decisions after the flop since #2500 with a price (the strict judge, friend-policy.md), 125 went another way than the panel of that day said (v1.8.x). By the panel's own numbers they gave up 35 bb/100; by the judge they earned +2.3 ± 1.1bb each, and what really came back is +0.4 ± 4.6bb each over the judge's price of the advice.
+  So overruling it cost nothing that shows. 20 river bets where the panel said check are most of the judge's gain, two big bluffs above all, and bluffs are what the judge is known to overrate (friend-policy.md, "Bluffs at the table"). Asked at the same 125, v1.9.7 plays what he did in 35 of the 100 that differ in kind.
+
+## River picks that another choice always beats
+
+- 26 Dec: 2,368 rivers since #2500 (his cards and three other hands in each spot) asked of v1.9.7 for plain mistakes, whatever the friends hold: checking behind with a hand nothing beats, only calling or folding one: none. One check behind with a hand 0.6% of hands beat, 0.6bb behind the bet in a pot of 56. Where the friend model's chance is 2 points or more over the
+  odds and the advice still folds, the older solver's 30% puts the call a little under the fold.
+
+## Hands an hour
+
+- 26 Dec, from the raw logs: a hand takes 27 s at tables of two and 37 / 47 / 52 s at three / four / five (mean, with the pause after it).
+  - The pause after a hand is the room's `showdown_time` plus 0.8 s, hand after hand: 5.8 s at the 5 s it stands at, 3.8 s in the 308 hands of 10, 11 and 27 November at 3 s. The room's admin sets it. Back at 3 s is about 8% more hands an hour at tables of two and 4 to 6% at bigger ones, more than any change to the solve could give.
+  - Marwin's own time is 7.8 s a hand at tables of two (2.4 decisions). Medians since #2500, by street (before the flop / flop / turn / river): calls 1.7 / 1.8 / 2.5 / 1.7 s, checks 1.5 / 2.3 / 2.7 / 2.1 s, bets and raises 3.4 / 4.0 / 4.3 / 3.9 s. He enters the advised amount to the chip in 98% of them, which takes about 1.7 s.
+  - The solve on a sandbox core with 8 workers: before the flop 0.3 to 0.4 s, flop 0.6 (facing a bet) to 1.0 s, turn 1.6 s (its clock), river 0.3 (facing) to 0.8 s. His time follows it: about 0.7 s more for each second of solve.
+  - The game's clock was 23 s a turn until December and is 13 s in the newest hands (7 and 10 s in between), so `turnMs` (a tenth of it) is 1.3 s now.
 
 ## Which seat to take
 

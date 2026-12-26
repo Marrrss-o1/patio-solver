@@ -594,6 +594,23 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
     (plain +0.03 ± 0.13), where they said +0.52 ± 0.14 without the numbers. His own bot said the same: +0.10 ± 0.13. The numbers make the bigger pots worth more, which is what the small open had saved. It stays because it is not worse (the bar was 0), not because it is shown to be better.
   - Off again if the price on 40 or more new button spots against him (with the seat numbers on) is below 0, or if he re-raises the smaller opens over 0.25 by 2 SE. `openCut` in the hand log says which open it was and by how much the older solver had it ahead.
 
+## Smaller opens at bigger tables
+
+- Tried on 26 Dec at tables of three and more and **out for everybody, closed until new hands**: hero first in, today's open to 5bb or more (one dealt hand in four there) as the biggest raise under 5bb. Two halves of real spots with other cards dealt in, rules set before each. Private: sims/2026-12-26-smallopen/.
+  - Half A, for the design (859 hands in 344 spots before #2500): +0.22 ± 0.13bb a hand; with Mark still to act +0.31 ± 0.15 (698), without him -0.18 ± 0.24. The candidate it gave: Mark and one or two others still to act, and the older solver has today's open under 0.25bb ahead: +0.48 ± 0.16 a changed hand on the hands it was picked from.
+  - Half B, the judge (spots since #2500, fresh cards, read once): **+0.036 ± 0.126bb** (1,221 changed hands in 100 spots; plain +0.057 ± 0.129; the bar was +2 SE); friends folding 10 points more +0.09, 10 fewer -0.02; first half in time -0.08 ± 0.15, second +0.16 ± 0.20. So what half A saw was chance.
+  - The form of the switch (`pfOpenCap` entries with `lead` and `left`) was tested bit-identical when off and stays out of the code.
+  - Useful later: the simulator's bots fold 5 to 10 points too little to first raises at these tables. One setting a size puts that right (0.29 / 0.41 / 0.52 / 0.44 to 2.5 / 3.5 / 5 / 8bb, the friends the same; sims/2026-12-26-smallopen/bp-open.json).
+
+## Limps in place of raises, first in
+
+- Not built (26 Dec), and closed without a test: the gain is the friend model's own error. First in without a blind at tables of three and more the advice raises, folds, or calls the big blind where it would fold (`limp`); just calling with a hand it raises has never been an option.
+  - What the friend model says: at three and four players strong hands lose by the call (-0.8 to -1.6bb) and medium ones are even. At five and more (40 dealt hands in each of his 192 first-in spots there) the call beats today's raise by 0.25bb or more for 1,169 of 2,787 raises, by 0.6 to 0.8bb each, mostly hands of the
+    50th to 90th percentile opened to 2.5bb: 0.42 to 0.49 bb/100 over all his hands.
+  - What the prices of 23 Dec say about the same options (sims/2026-12-23-preflop/, no new runs): for the limps the model is right (63 hands of `ol`: 0.51 said, 0.55 ± 0.10 priced corrected, 1.16 plain). For small raises first in it is too low, by 0.56 ± 0.15bb corrected and 1.61 ± 0.16 plain for raises to 2.5 or 3bb (330 hands). In
+    the 52 hands where it likes the limp by 0.25bb or more over today's raise, that raise was worth 0.65 ± 0.39bb (corrected) or 1.98 ± 0.43 (plain) more than it says, and the limp's lead of 0.48 is gone: -0.1 and -0.9bb. With no margin (123 hands) -0.5 ± 0.24 and -1.0 ± 0.27.
+  - By size the model's error for first raises runs from +0.56 (2.5 to 3bb) over +0.18 (3 to 4.4) and -0.23 (4.4 to 6) to -1.84 ± 0.23 (over 6), corrected. The advice doesn't use it for first raises, only for the limp where it would fold and against a raise with several friends left.
+
 ## Preflop flop edge
 
 - Preflop flop edge (v1.8.13, `PF_FLOP_EDGE` 0.06, `input.pfFlopEdge`: false turns it off, a number replaces it): at the
