@@ -590,7 +590,9 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
   - Then one more bar, **added after that read** (it could only make the change harder to pass; the reason was written down before the read): his bot folded 0.39 to Marwin's bets after a small open where the real Tada folded 0.43 (44 bets), and folds cost Marwin there. With `openFold` putting that right: **+0.50 ± 0.13bb** (409, 16 pieces). There
     is no further version.
   - What it can't show: all his hands at tables of two come from three sessions, the guard is a bot made for this test, and neither his results nor his answers can confirm half a big blind.
-  - Off again if the price on 40 or more new button spots against him is below 0, or if he re-raises the smaller opens over 0.25 by 2 SE. `openCut` in the hand log says which open it was and by how much the older solver had it ahead.
+  - **With Tada's seat numbers on (v1.9.7) little of it is left** (26 Dec, rule set before, 14 pieces, read once; private: sims/2026-12-26-openseat/): the same 1,374 dealt hands of half B, both versions with the six numbers for hero's later play and the judge at Tada's own levels: **+0.08 ± 0.12bb** a changed hand
+    (plain +0.03 ± 0.13), where they said +0.52 ± 0.14 without the numbers. His own bot said the same: +0.10 ± 0.13. The numbers make the bigger pots worth more, which is what the small open had saved. It stays because it is not worse (the bar was 0), not because it is shown to be better.
+  - Off again if the price on 40 or more new button spots against him (with the seat numbers on) is below 0, or if he re-raises the smaller opens over 0.25 by 2 SE. `openCut` in the hand log says which open it was and by how much the older solver had it ahead.
 
 ## Preflop flop edge
 

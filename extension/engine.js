@@ -3175,9 +3175,9 @@
   // By depth (`byDepth`, on since v1.9.5; { byDepth: false } is the rule by trust above, v1.9.4 bit for bit, and what `prior`, `from`,
   // `to` and `low` belong to; { byDepth: true } or an object, which replaces DEEP_SHOVE_DEPTH's numbers): in
   // place of the trust and the ramp, the share of the tight kind grows with the depth of the all-in, and every shown one
-  // moves the player's own share at its own depth (deepShoveShare, deepShoveOwn). The 51 shown all-in re-raises to hand 4,425: the
-  // usual read is right up to 45bb (29 of them), at 45-60bb it is half and half (6), and from 60bb on 14 of 16 were 88+ or AJ+
-  // (Mark 8 of 8, the others 6 of 8). The trust counts every show from 20bb alike, so wide short ones had taken it to 0 for
+  // moves the player's own share at its own depth (deepShoveShare, deepShoveOwn). The 55 shown all-in re-raises to hand 4,425: the
+  // usual read is right up to 45bb (29 of them), at 45-60bb it is half and half (8), and from 60bb on 15 of 18 were 88+, AJ+ or KQs
+  // (Mark 8 of 9, the others 7 of 9). The trust counts every show from 20bb alike, so wide short ones had taken it to 0 for
   // Mark and others: their 100bb+ all-ins read as wide as 25bb ones, and a tight player's short ones as tight as his deep ones.
   // Against that rule, each hand scored before it counted: +8.7 +- 3.2 nats on the 21 shows since hand 2,500, +0.3 +- 4.1 on the 30 before.
   // Simulator (25 Dec, the bots' all-ins over a raise fitted to the logs, same reads, by Marwin's table sizes): +0.78 +- 0.16 bb/100 on v19r,
@@ -3212,6 +3212,8 @@
   // On Marwin's real spots with other cards for him (24-25 Dec) 4bb in place of 6bb with less than 0.64 was worth +0.83 +- 0.15bb and,
   // on the half nothing was picked from, +0.52 +- 0.14bb a hand against Tada; against everybody else nothing. In the simulator, 25 Dec:
   // +0.39 +- 0.10bb a changed hand on Tada's own bot, +0.50 +- 0.13bb once it folds after the flop as often as Tada did there.
+  // With his betting by seat known (FRIEND_POLICY.seat, v1.9.7) hero earns more in the bigger pots, and little of that is left:
+  // +0.08 +- 0.12bb on the same real spots, +0.10 +- 0.13 on his bot. Kept as not worse.
   const PF_OPEN_CAP = { tada: { to: 5, under: 0.64 } };
   // Raise-to (bb) where a raiser's own read of re-raises has faded into continueRule's old rule (see continueRule).
   const PF_RAISED_READ_BB = 30;
@@ -10743,10 +10745,14 @@
   // change, 102 to a check or a call). Simulator, same reads, fresh cards: +2.35 +- 0.49 bb/100 (v19r; v18r +3.69 +- 0.92; 2 / 3 / 4 / 5
   // players +1.6, +4.3, +3.1, -0.1). On the turn the same step is worth 0. The result's policy.step says where it changed the pick
   // (`on`), or on the flop would.
-  // `seat` (off): { tada: true }: the friend tagged Tada opens the betting alone with hero at his own level for each street, first to
-  // act and after hero's check apart (FP_SEAT), wherever the policy asks: this street, the later ones, and what his checks and
-  // bets so far say about his cards. `modes` gives it his own rate only after hero's check on this street, and only with a made hand.
-  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: { 3: 1 }, seat: null, pf: null };
+  // `seat` (on since v1.9.7 as { tada: 2 }; null turns it off): the friend tagged Tada opens the betting alone with hero at his own level for
+  // each street, first to act and after hero's check apart (FP_SEAT), wherever the policy asks: this street, the later ones, and what
+  // his checks and bets so far say about his cards. `modes` gives it his own rate only after hero's check on this street, and only with
+  // a made hand. The number is the biggest table it acts at (true: every table). True failed its guard, the usual Tada bot at tables of two
+  // to four (-1.93 +- 1.29 bb/100). At tables of two alone, the one reopening: Tada's own bot +23.3 +- 4.1 (built with this very habit), the
+  // usual one +0.3 +- 0.9, his logged spots there with other cards dealt in +0.048 +- 0.016bb a decision (+0.019 +- 0.017 if he calls with
+  // hands as strong as he showed).
+  const FRIEND_POLICY = { on: true, streets: [3, 4, 5], opps: { 0: 8, 3: 4, 4: 4, 5: 4 }, walk: { 3: 2, 4: 3, 5: 3 }, cards: null, w: [0.7, 0.85], guard: { 3: 0.5, 4: 0.5, 5: 0.5 }, tree: { 4: 0.5, 5: 0.5 }, tilt: FP_TILT, own: true, modes: { tada: true, mark: false }, params: null, pre: 'policy', menu: FP_TREE, preflop: true, w0: 0.7, margin0: 0, lone: false, many: 1.01, fair: 1, big: null, limp: 0.25, vote: null, step: { 3: 1 }, seat: { tada: 2 }, pf: null };
   const policyWeight = (cfg, k, n) => { const w = n === 0 ? cfg.w0 : Array.isArray(cfg.w) ? cfg.w[Math.min(cfg.w.length, k) - 1] : cfg.w; return w == null || !isFinite(w) ? 1 : clamp(+w, 0, 1); };
   const policyStreet = (cfg, n) => (n ? cfg.streets.includes(n) : !!cfg.preflop);
   const policyGuard = (cfg, n, k) => (n ? (cfg.guard && cfg.guard[n]) || 0 : (cfg.fair || 0) / (k + 1));

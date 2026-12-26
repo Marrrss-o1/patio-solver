@@ -208,7 +208,7 @@ for (const [stack, allin] of [[1, true], [2, true], [3, false], [4, false], [5, 
   // Two arms of --fork-share that differ in the friend policy alone: B asks A's analysis for its pick (agents.js). The same block as with
   // two full solves and as with two trackers; here Tada's own betting by seat (FRIEND_POLICY.seat) on a tagged bot.
   process.env.BOTPROFILES = path.join(__dirname, 'profiles-v19r.json');
-  const tk = Object.assign({}, base, { hands: '8', block: '8', dup: '0', players: '2', bots: 'home:f5', tada: 'f5', warm: '120', seed: '12', 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{"policy":{"step":null}}', 'b-opts': '{"policy":{"step":null,"seat":{"tada":true}}}' });
+  const tk = Object.assign({}, base, { hands: '8', block: '8', dup: '0', players: '2', bots: 'home:f5', tada: 'f5', warm: '120', seed: '12', 'fork-rollouts': '2', 'fork-hands': true, 'a-opts': '{"policy":{"step":null,"seat":null}}', 'b-opts': '{"policy":{"step":null,"seat":{"tada":true}}}' });
   const own = playBlock(buildConfig(tk), 0), twin = playBlock(buildConfig(Object.assign({ 'fork-share': true }, tk)), 0);
   // --fork-skip pre: B not asked before the flop, at a table of three.
   const t3 = Object.assign({}, tk, { hands: '6', block: '6', players: '3', bots: 'home:f5,friends', seed: '22', 'fork-share': true }), al = playBlock(buildConfig(t3), 0), al2 = playBlock(buildConfig(Object.assign({ 'fork-skip': 'pre' }, t3)), 0);
