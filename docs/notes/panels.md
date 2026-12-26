@@ -71,20 +71,21 @@ Notes for Claude, moved word for word from `CLAUDE.md` on 24 Dec 2026; that file
 
 ## Solving ahead
 
-- `SOLVE_AHEAD` in extension/overlay.js, computer only, **off** (v1.9.8, 26 Dec; it goes on only with an OK of its own; test pages: `data-patio-solver-ahead="on"` on `<html>`). While the friend right before hero is on turn, the spots his likeliest actions would put hero in are worked out, so the full solve is there when hero's turn starts. An answer
+- `SOLVE_AHEAD` in extension/overlay.js, computer only, **on** since v1.9.8 (26 Dec; a test page turns it off with `data-patio-solver-ahead="off"` on `<html>`). While the friend right before hero is on turn, the spots his likeliest actions would put hero in are worked out, so the full solve is there when hero's turn starts. An answer
   is used only when the spot hero really gets is the same in every number; any other is thrown away and the decision is solved as always.
   - extension/ahead.js (pure JS): `guesses` plays the friend's likely actions on a copy of the tracker and takes the solver input from there; `key` is that input as text without the seed, the clock, think times (`tt`, never read by the engine) and this hand's own time stamps. The likely actions are what he did in the same kind of spot
     in the stored hands (from 6 of them on, else everybody's), with his sizes as chips here: at most two, each done in 20% or more. `firstToAct`: hero under the gun, from his cards on (about a second). At a new card there is nothing to guess before the card.
   - extension/offscreen.js: `solveAhead` works them out one at a time, only while no real decision is being solved. A real decision takes the finished answer, waits for the one being worked out if it is the right one, or drops them all. A new hand, the end of the hand, hero's action, the next friend's turn and a second panel drop them too.
-  - The hand log (both panels, on or off): `advice.wait`, ms from the start of hero's turn to the advice; `advice.ahead` when it was worked out ahead. The panel's "Thinking" line then says "before your turn".
+  - The hand log: `advice.wait` (both panels), ms from the start of hero's turn to the advice; `advice.ahead`: true when it was worked out ahead (the panel's "Thinking" line then says "before your turn"), false when other spots were and this one had to be solved, missing when nothing was guessed.
+  - Watch: it was switched on because the logs' own times say it helps, and only new hands show it. Off again (`SOLVE_AHEAD = false`) if it saves less than 0.25 s a hand over 200 hands played on the computer: the time saved where `ahead` is true, less what was lost where it is false, each against the usual wait on that street (private: kit/newhands/waits.js, Q17).
   - Checked: all 4,425 logged hands replayed with and without guesses: 9,862 solver inputs and every read at the end the same to the last digit, so guessing leaves no trace. When the friend did what was guessed (5,642 decisions) the spot was the same in every number 5,637 times; in the other 5 the host changed a stack while the friend was
     thinking (3) or a list held hands with odd time stamps (2), and they are not used. The solver's whole answer for the guessed and the real spot (same seed, fixed iterations so that no clock decides) was the same to the last digit in all 1,756 pairs tried,
     every street, two and more players.
     test/ahead.test.js (npm test) has the same on random hands; test/harness-ahead.js plays a hand in the real extension: a slow friend, a quick one, other sizes than guessed, a new hand in the middle.
   - Worth: a guess is right for 87% / 26% / 19% / 15% of hero's decisions before the flop / flop / turn / river at tables of two and 77% / 42% / 38% / 33% at bigger ones (since #2500). With the friends' own think times he would wait 0.7 s a hand less at tables of two and 0.9 s at bigger ones on a sandbox core, about 0.5 and 0.6 s on a
     faster computer, and his own time follows by about 0.7 s a second: 1 to 2% more hands an hour. The solver works about 1.6 s more a hand.
-  - Known cost: Chrome lets a worker that is stopped in the middle of a solve run on for up to 2 s, so when the friend acts while a wrong guess is being worked out (56 of 4,346 decisions) the real solve shares the processor with it and comes up to half a second later. A stop flag in shared memory would end that and needs an isolated page (COOP / COEP in the
-    manifest); not worth it for 1.3% of decisions.
+  - Known cost: Chrome lets a worker that is stopped in the middle of a solve run on for up to 2 s, so when the friend acts while a wrong guess is being worked out (56 of 4,346 decisions) the real solve shares the processor with it and comes up to half a second later (in about 1 of 80 decisions). A stop flag in shared memory would end that and needs an isolated page (COOP / COEP in the
+    manifest); not worth it for so few.
   - The phone has none of it: its userscript differs from v1.9.7 by `advice.wait` and the predictor's `fork` alone.
 
 ## Phone

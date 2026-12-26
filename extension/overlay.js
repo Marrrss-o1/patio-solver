@@ -928,14 +928,14 @@
     if (advice) advice.stale = true;
     render();
     const old = ui.picks === 'old', input = Object.assign({}, built.input, timeLeftMs > 0 ? { timeLeftMs } : {}, old ? { policy: false } : {});
-    const k = guessed.length ? PatioAhead.key(input) : null, g = k && guessed.find((x) => x.key === k);
+    const sent = guessed.length, k = sent ? PatioAhead.key(input) : null, g = k && guessed.find((x) => x.key === k);
     guessed = []; guessFor = null; // the solver drops the others itself
     const res = await analyze(input, g ? g.id : undefined);
     if (id !== reqId) return;
     thinking = false;
     if (!res || !res.ok) { status = 'Solver error: ' + (res && res.error); advice = null; render(); return; }
     if (old) res.result.policy = { used: false, why: 'old picks' }; // for the hand log
-    if (res.ahead) res.result.ahead = true; // for the hand log
+    if (sent) res.result.ahead = !!res.ahead; // for the hand log: worked out ahead, or other spots were
     advice = { result: res.result, ctx: built, stale: false, ms: res.ms, workers: res.workers, ahead: !!res.ahead };
     note(advice);
     render();
@@ -945,9 +945,9 @@
   // While a friend is on turn right before you, the spots his likeliest actions would put you in are sent to the solver, so
   // the full solve can be there the moment your turn starts (ahead.js; docs/notes/panels.md, "Solving ahead"). An answer is
   // used only when the spot you really get is the same in every number (its key); any other is dropped, and the decision is
-  // solved as always. Off until it has an OK of its own. Test pages: data-patio-solver-ahead="on" on <html>.
-  const SOLVE_AHEAD = false;
-  const aheadOn = () => SOLVE_AHEAD || htmlAttr('data-patio-solver-ahead') === 'on';
+  // solved as always. On since v1.9.8. A test page turns it off with data-patio-solver-ahead="off" on <html>.
+  const SOLVE_AHEAD = true;
+  const aheadOn = () => SOLVE_AHEAD && htmlAttr('data-patio-solver-ahead') !== 'off';
   const sendAhead = TEST ? TEST.ahead || (() => {}) : (list) => { try { chrome.runtime.sendMessage({ type: 'ahead', list }, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
   let guessed = [], guessId = 0, guessFor = null; // the spots sent, their number, and the hand, who is on turn and the actions so far they are for
   function guessAhead(make) {

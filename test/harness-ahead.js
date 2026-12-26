@@ -1,6 +1,6 @@
 // Solving ahead (extension/ahead.js, overlay.js SOLVE_AHEAD) in the real extension: a made-up heads-up hand played several times on a fake table
-// page with the switch on, with different waits before the friend acts and other actions than the guessed ones.
-// Usage: node test/harness-ahead.js        (about 2 minutes; OFF=1 plays the same with the switch off)
+// page, with different waits before the friend acts and other actions than the guessed ones.
+// Usage: node test/harness-ahead.js        (about 2 minutes; OFF=1 plays the same with it turned off)
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const ext = path.join(__dirname, '..', 'extension'), out = path.join(__dirname, 'out');
@@ -11,7 +11,7 @@ const OFF = !!process.env.OFF;
   const ctx = await chromium.launchPersistentContext(path.join(require('os').tmpdir(), 'pwahead' + Date.now()), {
     headless: false, args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`], viewport: { width: 1280, height: 860 },
   });
-  await ctx.route('https://pokerpatio.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html${OFF ? '' : ' data-patio-solver-ahead="on"'}><body style="background:#1d5c3a"></body></html>` }));
+  await ctx.route('https://pokerpatio.com/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><html${OFF ? ' data-patio-solver-ahead="off"' : ''}><body style="background:#1d5c3a"></body></html>` }));
   const page = await ctx.newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto('https://pokerpatio.com/mp?game=test');
@@ -56,7 +56,7 @@ const OFF = !!process.env.OFF;
   const show = (g) => g.map((x) => `${x.i} ${x.ms} ms${x.before ? ' (ahead)' : ''}`).join(', ');
   const last = () => sw.evaluate(() => new Promise((res) => chrome.storage.local.get(null, (all) => {
     const h = Object.keys(all).filter((k) => k.startsWith('patioSolverHand:')).map((k) => all[k]).sort((a, b) => a.t - b.t).pop();
-    res(h && (h.advice || []).map((a) => ({ street: a.street, pot: a.pot, toCall: a.toCall, wait: a.wait, ahead: !!a.ahead, text: a.text })));
+    res(h && (h.advice || []).map((a) => ({ street: a.street, pot: a.pot, toCall: a.toCall, wait: a.wait, ahead: a.ahead, text: a.text })));
   })));
   // 1. The first two plays fill the hand log, so the friend's sizes in this hand are known ones.
   let g = await play(300); console.log('first play:', show(g));
@@ -64,7 +64,7 @@ const OFF = !!process.env.OFF;
   // 2. Time to think: every spot is ready when the turn starts, except the first (the fixture deals the cards at once).
   g = await play(9000); console.log('slow friend:', show(g));
   const st = await state();
-  if (OFF) check('switch off: nothing worked out ahead', g.every((x) => !x.before) && st && !st.ahead);
+  if (OFF) { const log = await last(); check('turned off: nothing worked out ahead', g.every((x) => !x.before) && st && !st.ahead && !!log && log.every((a) => a.ahead === undefined && a.wait > 0)); }
   else {
     check('slow friend: the flop, turn and river are there at once', g.filter((x) => x.i > 9).every((x) => x.before && x.ms < 400), show(g));
     const log = await last(); console.log('log:', JSON.stringify(log));
@@ -84,7 +84,7 @@ const OFF = !!process.env.OFF;
       };
       g = await play(w, { change: fix }); console.log('other sizes, wait ' + w + ':', show(g));
       const l = await last(), t = l && l.find((a) => a.street === 4), r = l && l.find((a) => a.street === 5);
-      check('a wrong guess is never shown (wait ' + w + ')', !!t && !!r && t.toCall === T && r.toCall === R && !t.ahead && !r.ahead && g.filter((x) => x.i > 20).every((x) => !x.before), JSON.stringify(l && l.map((a) => [a.street, a.toCall, a.text, a.wait, a.ahead])));
+      check('a wrong guess is never shown (wait ' + w + ')', !!t && !!r && t.toCall === T && r.toCall === R && t.ahead === false && r.ahead === false && g.filter((x) => x.i > 20).every((x) => !x.before), JSON.stringify(l && l.map((a) => [a.street, a.toCall, a.text, a.wait, a.ahead])));
     }
     // 5. The hand ends, or a new one starts, while a spot is being worked out: nothing goes on.
     await play(300, { stopAt: 24 });
