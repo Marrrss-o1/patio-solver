@@ -35,7 +35,14 @@ function runHere(input) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (!msg || msg.type !== 'analyze' || msg.target === 'offscreen') return false;
+  if (!msg || msg.target === 'offscreen') return false;
+  // Spots to work out while a friend is on turn (ahead.js), for the offscreen page only: this worker has one core.
+  if (msg.type === 'ahead') {
+    const tab = sender && sender.tab ? sender.tab.id : null;
+    ensureOffscreen().then((ok) => (ok ? chrome.runtime.sendMessage({ target: 'offscreen', type: 'ahead', list: msg.list, tab }) : null)).catch(() => null);
+    return false;
+  }
+  if (msg.type !== 'analyze') return false;
   (async () => {
     try {
       if (await ensureOffscreen()) {
@@ -43,7 +50,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         try {
           // The tab lets the offscreen page drop a decision the same table has moved past.
           const tab = sender && sender.tab ? sender.tab.id : null;
-          r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', input: msg.input, tab });
+          r = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'analyze', input: msg.input, tab, guess: msg.guess });
         } catch (e) {
           // The offscreen page is gone (it crashed or was closed): make a new one next time
           // instead of solving here, on one core, for the rest of the session.

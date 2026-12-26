@@ -95,54 +95,102 @@ function supersede(req) {
   }
 }
 
-async function analyze(input, tab) {
+// One analysis on the whole pool, for `req` (cancelled when something newer replaces it).
+async function solve(input, req) {
+  const t0 = Date.now();
+  const total = (input.iterations || 24000) * POWER.mc;
+  // When a solver decides, the Monte Carlo only feeds the equity readout, so a small share does.
+  const solver = typeof PokerEngine !== 'undefined' ? PokerEngine.solvableSpot(Object.assign({ flopSolver: FLOP_SOLVER }, input)) : null;
+  const per = solver ? 3000 : Math.ceil(total / CORES);
+  const planSamples = 500 * POWER.plan;
+  const turn = solver === 'turn';
+  // The friend policy's flops (and turns against several friends): going through the cards to come is the most work it has,
+  // so each worker takes a share of them and the final pass adds them up (elsewhere it takes a few hundredths of a second
+  // there).
+  const share = typeof PokerEngine !== 'undefined' && PokerEngine.policyShared(input);
+  const parts = await Promise.all(pool.map((slot, i) => run(slot, {
+    mode: 'partial',
+    input: Object.assign({}, input, {
+      iterations: per, planSamples, riverSolver: false, preflopSolver: false,
+      turnSolver: turn, turnTimeMs: turnMs(input), turnIterations: 20000,
+      flopSolver: solver === 'flop', flopTimeMs: turnMs(input), flopIterations: 20000,
+      seed: ((input.seed >>> 0) + i * 2654435761) >>> 0,
+    }, share ? { policyShare: { k: i, of: pool.length }, policyMs: POLICY_MS } : {}),
+  }, req)));
+  if (req.cancelled) return Object.assign({}, SUPERSEDED);
+  const bad = parts.find((p) => !p.ok);
+  if (bad) return bad;
+  const solvedMerge = parts.map((p) => p.solved).filter(Boolean);
+  const fin = await run(finalSlot, {
+    mode: 'final',
+    input: Object.assign({}, input, {
+      merge: parts.map((p) => p.partial), planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
+      riverIterations: (input.riverIterations || 250) * POWER.river,
+      preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true,
+    }, turn ? { turnRedoMs: turnMs(input) } : {}, share ? { policyParts: parts.map((p) => p.policy).filter(Boolean), policyMs: POLICY_FINAL_MS } : {}),
+  }, req);
+  if (req.cancelled) return Object.assign({}, SUPERSEDED);
+  if (fin.ok) { fin.ms = Date.now() - t0; fin.workers = CORES; fin.iterationsTotal = per * CORES; fin.kernels = !!fin.kernels && parts.every((p) => p.kernels); }
+  return fin;
+}
+
+// Solving ahead (ahead.js; off unless the panel sends spots): a table's likely next spots while a friend is on turn, the
+// likeliest first, one at a time. The panel names one (`guess`) with a real decision only when that spot is the same in
+// every number; everything else here is dropped the moment a real decision comes, at any table.
+const ahead = new Map(); // tab -> { list: [{ id, input }], done: Map(id -> answer), now: { id, req, answer } | null }
+function dropAhead(tab) {
+  const a = ahead.get(tab);
+  if (!a) return;
+  ahead.delete(tab);
+  a.list = [];
+  if (a.now) supersede(a.now.req);
+}
+async function solveAhead(tab, list) {
+  dropAhead(tab);
+  if (!list || !list.length || running.size) return;
+  const a = { list: list.slice(), done: new Map(), now: null };
+  ahead.set(tab, a);
+  while (ahead.get(tab) === a && a.list.length) {
+    const g = a.list.shift(), req = { cancelled: false };
+    const now = a.now = { id: g.id, req, answer: solve(g.input, req).catch((e) => ({ ok: false, error: String((e && e.message) || e) })) };
+    const r = await now.answer;
+    if (ahead.get(tab) !== a) return;
+    a.now = null;
+    if (r && r.ok) a.done.set(g.id, r);
+  }
+}
+
+async function analyze(input, tab, guess) {
   const t0 = Date.now();
   const prev = running.get(tab);
   if (prev) supersede(prev);
-  const req = { cancelled: false };
+  // This spot as it was worked out ahead: ready, or the one being solved right now.
+  const a = guess ? ahead.get(tab) : null;
+  const ready = a && a.done.get(guess);
+  const now = a && !ready && a.now && a.now.id === guess ? a.now : null;
+  if (now) a.now = null;
+  for (const k of [...ahead.keys()]) dropAhead(k);
+  if (ready) return Object.assign({}, ready, { ahead: true, waited: Date.now() - t0 });
+  const req = now ? now.req : { cancelled: false };
   running.set(tab, req);
   try {
-    const total = (input.iterations || 24000) * POWER.mc;
-    // When a solver decides, the Monte Carlo only feeds the equity readout, so a small share does.
-    const solver = typeof PokerEngine !== 'undefined' ? PokerEngine.solvableSpot(Object.assign({ flopSolver: FLOP_SOLVER }, input)) : null;
-    const per = solver ? 3000 : Math.ceil(total / CORES);
-    const planSamples = 500 * POWER.plan;
-    const turn = solver === 'turn';
-    // The friend policy's flops (and turns against several friends): going through the cards to come is the most work it has,
-    // so each worker takes a share of them and the final pass adds them up (elsewhere it takes a few hundredths of a second
-    // there).
-    const share = typeof PokerEngine !== 'undefined' && PokerEngine.policyShared(input);
-    const parts = await Promise.all(pool.map((slot, i) => run(slot, {
-      mode: 'partial',
-      input: Object.assign({}, input, {
-        iterations: per, planSamples, riverSolver: false, preflopSolver: false,
-        turnSolver: turn, turnTimeMs: turnMs(input), turnIterations: 20000,
-        flopSolver: solver === 'flop', flopTimeMs: turnMs(input), flopIterations: 20000,
-        seed: ((input.seed >>> 0) + i * 2654435761) >>> 0,
-      }, share ? { policyShare: { k: i, of: pool.length }, policyMs: POLICY_MS } : {}),
-    }, req)));
-    if (req.cancelled) return Object.assign({}, SUPERSEDED);
-    const bad = parts.find((p) => !p.ok);
-    if (bad) return bad;
-    const solvedMerge = parts.map((p) => p.solved).filter(Boolean);
-    const fin = await run(finalSlot, {
-      mode: 'final',
-      input: Object.assign({}, input, {
-        merge: parts.map((p) => p.partial), planSamples, solvedMerge: solvedMerge.length ? solvedMerge : undefined,
-        riverIterations: (input.riverIterations || 250) * POWER.river,
-        preflopIterations: 300 * POWER.preflop, preflopTimeMs: PREFLOP_MS, power: true,
-      }, turn ? { turnRedoMs: turnMs(input) } : {}, share ? { policyParts: parts.map((p) => p.policy).filter(Boolean), policyMs: POLICY_FINAL_MS } : {}),
-    }, req);
-    if (req.cancelled) return Object.assign({}, SUPERSEDED);
-    if (fin.ok) { fin.ms = Date.now() - t0; fin.workers = CORES; fin.iterationsTotal = per * CORES; fin.kernels = !!fin.kernels && parts.every((p) => p.kernels); }
-    return fin;
+    if (now) {
+      const r = await now.answer;
+      if (req.cancelled) return Object.assign({}, SUPERSEDED);
+      if (r.ok) return Object.assign({}, r, { ahead: true, waited: Date.now() - t0 });
+      // It failed: solved as any other decision.
+    }
+    return await solve(input, req);
   } finally {
     if (running.get(tab) === req) running.delete(tab);
   }
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (!msg || msg.target !== 'offscreen' || msg.type !== 'analyze') return false;
-  analyze(msg.input, msg.tab == null ? null : msg.tab).then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) }));
+  if (!msg || msg.target !== 'offscreen') return false;
+  if (msg.type === 'ahead') { solveAhead(msg.tab == null ? null : msg.tab, msg.list); return false; }
+  if (msg.type === 'state') { reply({ ahead: ahead.size, running: running.size, busy: pool.filter((x) => x.jobs.size).length + (finalSlot.jobs.size ? 1 : 0) }); return false; } // the harness
+  if (msg.type !== 'analyze') return false;
+  analyze(msg.input, msg.tab == null ? null : msg.tab, msg.guess).then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;
 });

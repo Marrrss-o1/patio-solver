@@ -75,10 +75,11 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
   gain (-5.7 ± 4.5bb a changed answer, 16; -3.3 ± 1.5 on the other set, 6).
 - Open limps (v1.9.3): at 40 of them, more raised than 0.40 / 0.46 / 0.74 (3 / 4 / 5+ players) plus 2 SE, or their results well under the
   price (`kit/newhands/limps.js`). The calls that became folds facing a raise, the weak part of v1.9.3.
+- Solving ahead (v1.9.8, `advice.wait` and `advice.ahead` in the log): off again if it saves less than 0.25 s a hand over 200 hands on the computer.
 - Older ones: `grep -rniE "\bwatch\b|revisit" docs/notes`.
 - `--fork` on a change known to be neutral has never been checked (AFTER_CALL_TREE's first changed hands came out 2.1 SE worse in the classic run).
 
-## How a decision is made (v1.9.7)
+## How a decision is made (v1.9.7, unchanged in v1.9.8)
 
 1. **Hook and tracker.** `extension/hook.js` (or the userscript's hook) forwards the game's socket events. `src/tracker.js` keeps the hand, the
    chips and every player's tally by account (linked accounts read as one, counts fade by 0.3% a hand), and builds `solverInput`.
@@ -93,7 +94,8 @@ built or tried. The full notes, with the numbers behind each line, are in `docs/
    play against it. The pick is by the mix of the two, 0.7 policy heads-up and 0.85 against several, under the no-bluff guard; on the flop with one friend
    left the policy alone says whether the best bet or raise beats the check or call (`step`). Five or more friends: the older solver alone.
 5. **On the computer** the offscreen page shares the work over its workers (`offscreen.js`), adds it up in one final pass, and the panel shows it about 1.6 s
-   after the turn starts, 3.8 s at most. The phone does the same with fewer cores.
+   after the turn starts, 3.8 s at most, or at once where that very spot was worked out while the friend before him was on turn (`ahead.js`).
+   The phone does the same with fewer cores, and nothing ahead.
 
 EVs are in chips in the engine and in big blinds a decision in the notes; simulator results are bb/100, luck-corrected, ± one standard error.
 
@@ -123,6 +125,8 @@ extension/               Chrome MV3 extension (Load unpacked on this folder).
                          twice over 20 s with no socket event); both panels show a red dot and say Poker Patio may
                          have changed (advice still runs). test/harness-watchdog.js checks both builds.
   overlay.js             Isolated-world panel (shadow DOM), owns the tracker, stores reads in chrome.storage.
+  ahead.js               Solving ahead (computer only): the spots a friend's likely actions would give hero, worked out while the
+                         friend is on turn, and the key that says whether the real spot is one of them (docs/notes: Solving ahead).
   handlog.js             Hand log storage: one chrome.storage key per hand (unlimitedStorage), newest 1,000 kept.
                          Exports (v1.8.21): "Hand log" opens a list: New hands (since the export mark, `nextMark`),
                          one session (45-minute breaks, `sessions`) or everything; one hand per line (`toFile`).
@@ -215,7 +219,7 @@ Playwright harnesses write screenshots to `test/out/` (gitignored). Always rebui
 
 ## Everything built or tried, one line each
 
-On and off are as shipped in v1.9.7; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
+On and off are as shipped in v1.9.8; numbers are bb/100 in the simulator unless they say otherwise. The older solver's switches after the flop now
 move only its share of the mix (above). `docs/switches.md` has every input switch in one table.
 
 **`docs/notes/friend-policy.md`**, the friend model that picks the play after the flop, and the yardsticks made from logged hands
@@ -343,6 +347,7 @@ move only its share of the mix (above). `docs/switches.md` has every input switc
 - **Bet-size flag**: The panel says when he bets under 60% of the advice.
 - **Raises read as raise-by**: Display only (`actionParts`).
 - **Reads files**: Copying the reads between the computer and the phone by hand.
+- **Solving ahead**: `SOLVE_AHEAD`, computer only, **on** (v1.9.8): the likeliest spots are worked out while the friend before hero is on turn and used only when the real one is the same in every number. Advice bit-identical; 0.5 to 0.9 s less waiting a hand expected, up to 0.5 s more in 1 decision of 80.
 - **Phone**: The full solve on the phone's cores, its storage and limits (v1.8.51).
 - **Safety and legality**: The private-table gate fails closed; the big blind; what test/fuzz.js proves.
 
